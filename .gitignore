@@ -1,0 +1,36 @@
+# env / secrets
+.env
+*.key
+*.pem
+secrets/
+
+# Go
+/bin/
+*.test
+coverage.out
+
+# Rust
+target/
+pkg/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Node
+node_modules/
+.next/
+out/
+web/src/verifier-wasm/
+
+# Contracts
+artifacts/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

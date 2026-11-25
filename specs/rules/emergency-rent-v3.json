@@ -1,0 +1,15 @@
+{
+  "rule_id": "emergency-rent",
+  "version": 3,
+  "description": "Rent arrears support for low-income households",
+  "facts_schema": "specs/facts/rent-v1.json",
+  "eligible": "facts.monthly_income_usd < 300.0 && facts.arrears_months >= 1",
+  "amount": "facts.arrears_usd < 250.0 ? facts.arrears_usd : 250.0",
+  "reasons": {
+    "income_too_high": "!(facts.monthly_income_usd < 300.0)",
+    "no_arrears": "!(facts.arrears_months >= 1)"
+  },
+  "human_review_above_usd": 200,
+  "approved_by": "did:key:REPLACE_WITH_PROGRAM_LEAD",
+  "effective_from": "2026-12-01T00:00:00Z"
+}

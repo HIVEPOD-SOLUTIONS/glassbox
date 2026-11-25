@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://glassbox.example/specs/model-manifest.schema.json",
+  "title": "Model manifest",
+  "description": "The inference service refuses to load weights whose digest does not match a manifest recorded on the log.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["model", "digest", "source", "license", "parent", "changes", "signed_with"],
+  "properties": {
+    "model": { "type": "string" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "source": { "type": "string", "description": "<publisher/repo@revision>" },
+    "license": { "type": "string" },
+    "parent": { "type": ["string", "null"] },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type", "tool", "output_digest"],
+        "properties": {
+          "type": { "type": "string" },
+          "tool": { "type": "string" },
+          "output_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "signed_with": { "type": "string" }
+  }
+}

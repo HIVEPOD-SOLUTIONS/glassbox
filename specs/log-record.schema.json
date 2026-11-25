@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://glassbox.example/specs/log-record.schema.json",
+  "title": "Glassbox log record envelope (v1)",
+  "description": "Canonicalised with RFC 8785 (JCS) before hashing/signing. sig covers JCS(envelope without sig). leaf_hash = SHA-256(0x00 || JCS(envelope)). body must never contain personal data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "type", "ts", "charity", "subject", "body", "signer", "sig"],
+  "properties": {
+    "v": { "const": 1 },
+    "type": {
+      "enum": [
+        "rule.publish",
+        "donation.received",
+        "case.decision",
+        "delegation.grant",
+        "delegation.revoke",
+        "agent.action",
+        "gateway.block",
+        "payout.sent",
+        "appeal.opened",
+        "appeal.resolved",
+        "model.manifest",
+        "inference.receipt",
+        "checkpoint.anchor"
+      ]
+    },
+    "ts": { "type": "string", "format": "date-time" },
+    "charity": { "$ref": "#/$defs/did" },
+    "subject": { "type": "string", "minLength": 1, "description": "ULID (optionally prefixed, e.g. case_01J...) of the thing this record is about" },
+    "body": { "type": "object" },
+    "prev": { "$ref": "#/$defs/hash", "description": "Optional: previous record about the same subject" },
+    "signer": { "$ref": "#/$defs/did" },
+    "sig": { "$ref": "#/$defs/sig" }
+  },
+  "$defs": {
+    "did": { "type": "string", "pattern": "^did:[a-z0-9]+:.+$" },
+    "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "sig": { "type": "string", "pattern": "^ed25519:[A-Za-z0-9+/=_-]+$" }
+  }
+}

@@ -1,0 +1,9 @@
+# Sandbox profile for the treasury.pay tool (spec section 8).
+tool: treasury.pay
+image: ghcr.io/glassbox/tools/treasury-pay@sha256:REPLACE_WITH_DIGEST  # pinned digest
+runtime: runsc                                                          # gVisor
+network: ["me-rpc.internal:443"]                                        # explicit egress allowlist
+filesystem: read_only
+secrets: ["treasury_operator_key"]                                      # mounted only for this tool
+timeout_s: 30
+memory_mb: 256

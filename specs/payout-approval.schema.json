@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://glassbox.example/specs/payout-approval.schema.json",
+  "title": "Payout approval (signed by the rules service)",
+  "description": "The gateway and the treasury contract both require tool arguments to match this exactly. sig covers JCS(approval without sig).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["case_id", "amount_usd", "recipient_commitment", "decision_leaf", "expires", "sig"],
+  "properties": {
+    "case_id": { "type": "string" },
+    "amount_usd": { "type": "number", "exclusiveMinimum": 0 },
+    "recipient_commitment": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "decision_leaf": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "expires": { "type": "string", "format": "date-time" },
+    "sig": { "type": "string", "pattern": "^ed25519:[A-Za-z0-9+/=_-]+$" }
+  }
+}

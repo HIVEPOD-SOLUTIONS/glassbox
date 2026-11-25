@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://glassbox.example/specs/facts/rent-v1.json",
+  "title": "Facts for emergency rent support (v1)",
+  "description": "The intake agent's structured output must match this schema. Anything outside it is dropped. The applicant confirms these facts before any rule runs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["monthly_income_usd", "arrears_months", "arrears_usd", "household_size"],
+  "properties": {
+    "monthly_income_usd": { "type": "number", "minimum": 0 },
+    "arrears_months": { "type": "integer", "minimum": 0 },
+    "arrears_usd": { "type": "number", "minimum": 0 },
+    "household_size": { "type": "integer", "minimum": 1 }
+  }
+}

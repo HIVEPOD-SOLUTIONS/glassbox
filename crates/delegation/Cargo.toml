@@ -1,0 +1,12 @@
+[package]
+name = "glassbox-delegation"
+description = "Biscuit delegation tokens for Glassbox agents: issue, attenuate, verify, revoke"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Add when implementing: biscuit-auth, ed25519-dalek, sha2, serde, serde_json
+
+[dev-dependencies]
+# proptest: caps can never be exceeded for any sequence of payouts

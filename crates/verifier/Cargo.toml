@@ -1,0 +1,12 @@
+[package]
+name = "glassbox-verifier"
+description = "Verifies Glassbox record signatures and Merkle inclusion/consistency proofs; compiles to WASM for the browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Add when implementing: sha2, ed25519-dalek, serde, serde_json, serde_jcs, wasm-bindgen

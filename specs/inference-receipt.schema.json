@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://glassbox.example/specs/inference-receipt.schema.json",
+  "title": "Inference receipt",
+  "description": "Hackathon receipts are mode=unattested with attestation=null. Say so plainly in the demo and README.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["model_digest", "code_digest", "prompt_template_version", "input_hash", "output_hash", "attestation", "mode", "ts", "signer", "sig"],
+  "properties": {
+    "model_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "code_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "prompt_template_version": { "type": "string" },
+    "input_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "output_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "attestation": { "type": ["object", "null"] },
+    "mode": { "enum": ["unattested", "tdx+h100-cc", "sev-snp+h100-cc"] },
+    "ts": { "type": "string", "format": "date-time" },
+    "signer": { "type": "string" },
+    "sig": { "type": "string", "pattern": "^ed25519:[A-Za-z0-9+/=_-]+$" }
+  }
+}
