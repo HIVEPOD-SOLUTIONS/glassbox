@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -100,6 +101,10 @@ func main() {
 	check(os.MkdirAll("secrets", 0o700))
 	b, _ := json.MarshalIndent(out, "", "  ")
 	check(os.WriteFile("secrets/seed.json", b, 0o600))
+	if os.Getenv("GLASSBOX_DEV_KEYS") == "1" {
+		// Dev only: lets you sign rule.publish records from the web rule builder.
+		fmt.Printf("dev programme lead signing seed (base64): %s\n", base64.StdEncoding.EncodeToString(lead.Priv.Seed()))
+	}
 	fmt.Printf("seeded. tracking page: /track/%v\ntokens written to secrets/seed.json\n", don["tracking_token"])
 	_ = pgx.ErrNoRows
 }

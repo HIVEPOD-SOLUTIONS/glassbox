@@ -4,15 +4,16 @@
 import { useState } from "react";
 import { leafHash } from "@/lib/jcs";
 import { BlockIcon, CheckIcon, ClockIcon, InfoIcon } from "@/components/icons";
-import { LOG } from "@/lib/demo-data";
+import { recentEntries } from "@/lib/api";
 
 export default function VerifyPage() {
   const [json, setJson] = useState("");
   const [hash, setHash] = useState("");
   const [state, setState] = useState<{ ok: boolean; computed: string } | { error: string } | null>(null);
 
-  function load() {
-    const e = LOG[2];
+  async function load() {
+    const e = (await recentEntries(1))?.entries[0];
+    if (!e) return setState({ error: "The log is not reachable right now." });
     setJson(JSON.stringify(e.record, null, 2));
     setHash(e.leaf_hash);
     setState(null);
@@ -53,7 +54,7 @@ export default function VerifyPage() {
           Check
         </button>
         <button className="btn btn-secondary btn-block" onClick={load}>
-          Load a sample record
+          Load the latest record from the log
         </button>
       </div>
 

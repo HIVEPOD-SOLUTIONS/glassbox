@@ -1,35 +1,44 @@
 "use client";
 
 import { useState } from "react";
-import { leafHash as compute } from "@/lib/jcs";
+import type { LogEntry } from "@/lib/demo-data";
+import { checkEntry, type EntryCheck } from "@/lib/verify";
 import { BlockIcon, CheckIcon, ClockIcon } from "@/components/icons";
 
-export function RecordVerify({ record, leafHash }: { record: unknown; leafHash: string }) {
+const label = (v: boolean | "unsupported" | null, yes: string, no: string, unknown: string) =>
+  v === true ? [true, yes] : v === false ? [false, no] : [null, unknown];
+
+export function RecordVerify({ entry }: { entry: LogEntry }) {
   const [busy, setBusy] = useState(false);
-  const [ok, setOk] = useState<boolean | null>(null);
+  const [res, setRes] = useState<EntryCheck | null>(null);
 
   async function run() {
     setBusy(true);
-    setOk((await compute(record)) === leafHash);
+    setRes(await checkEntry(entry));
     setBusy(false);
   }
+
+  const rows = res && [
+    label(res.hash, "Record hash matches the log", "Hash mismatch: this record was changed", ""),
+    label(res.signature, "Signature verifies against the signer's key", "Signature does not verify", "This browser cannot check Ed25519 signatures yet"),
+    label(res.checkpoint, "Checkpoint is signed by the log", "Checkpoint signature does not verify", "Checkpoint could not be checked"),
+    label(res.inclusion, `Record is in the log at size ${res.size}`, "Record is not in the log", "Inclusion proof unavailable"),
+  ];
 
   return (
     <section className="stack-12">
       <button className="btn btn-primary btn-block" onClick={run} disabled={busy} aria-busy={busy}>
         {busy && <span className="spinner" aria-hidden />}
-        {ok === null ? "Verify in this browser" : "Verify again"}
+        {res === null ? "Verify in this browser" : "Verify again"}
       </button>
-      {ok !== null && (
+      {rows && (
         <div className="panel stack-8 fade-in" role="status">
-          <p className={`status ${ok ? "status-ok" : "status-error"}`}>
-            {ok ? <CheckIcon /> : <BlockIcon />}
-            {ok ? "Record hash matches the log" : "Hash mismatch: this record was changed"}
-          </p>
-          <p className="status status-quiet">
-            <ClockIcon />
-            Signature and inclusion-proof checks run once the WASM verifier is built
-          </p>
+          {rows.map(([ok, text], i) => (
+            <p key={i} className={`status ${ok === true ? "status-ok" : ok === false ? "status-error" : "status-quiet"}`}>
+              {ok === true ? <CheckIcon /> : ok === false ? <BlockIcon /> : <ClockIcon />}
+              {text as string}
+            </p>
+          ))}
         </div>
       )}
     </section>

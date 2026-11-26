@@ -1,27 +1,42 @@
 "use client";
 
 // Donor flow: choose a programme (by rule, not by story) and an amount, then get a tracking link.
-// Payment is not connected yet, so this issues a sample link and sends nothing.
-import { useState } from "react";
+// Payment is not connected yet: the gift is recorded on the log as reported, and no money is charged.
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { PROGRAMS } from "@/lib/demo-data";
+import { getPrograms, send, type Program } from "@/lib/api";
 import { formatUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon, InfoIcon } from "@/components/icons";
 
 const PRESETS = [10, 25, 50, 100];
 
 export default function DonatePage() {
-  const [program, setProgram] = useState(PROGRAMS[0].id);
+  const [programs, setPrograms] = useState<Program[] | null>(null);
+  const [program, setProgram] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    getPrograms().then((p) => {
+      setPrograms(p ?? []);
+      if (p?.length) setProgram(p[0].id);
+    });
+  }, []);
   const [amount, setAmount] = useState("25");
   const [error, setError] = useState("");
-  const [done, setDone] = useState<{ amount: number; program: string } | null>(null);
+  const [done, setDone] = useState<{ amount: number; program: string; token: string } | null>(null);
 
-  function submit() {
+  async function submit() {
     const n = Number(amount);
     if (!Number.isFinite(n) || n < 1) return setError("Enter an amount of $1 or more");
     if (n > 10000) return setError("Gifts above $10,000 need a call with the charity");
     setError("");
-    setDone({ amount: n, program: PROGRAMS.find((p) => p.id === program)!.name });
+    setBusy(true);
+    try {
+      const r = await send<{ tracking_token: string }>("/v1/donations", { program, amount: n, currency: "USD" });
+      setDone({ amount: n, program: programs?.find((p) => p.id === program)?.description ?? program, token: r.tracking_token });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
   }
 
   if (done) {
@@ -31,15 +46,15 @@ export default function DonatePage() {
         <div className="panel stack-8">
           <p className="status status-ok">
             <CheckIcon />
-            Sample gift of {formatUsd(done.amount)} to {done.program}
+            Gift of {formatUsd(done.amount)} recorded for {done.program}
           </p>
           <p className="small">
-            In the live app you would get a private link here. It shows the rule that released your gift, the decision
-            it funded and the payout, each with a receipt you can check yourself.
+            Save your private tracking link. It shows each decision and payout your gift funds, with receipts you can
+            check yourself. Anyone with the link can see it, so keep it to yourself.
           </p>
         </div>
-        <Link href="/track/demo" className="btn btn-primary btn-block">
-          Open the sample tracking page
+        <Link href={`/track/${done.token}`} className="btn btn-primary btn-block">
+          Open my tracking page
         </Link>
         <button className="btn btn-secondary btn-block" onClick={() => setDone(null)}>
           Give again
@@ -59,7 +74,9 @@ export default function DonatePage() {
         <legend className="label" style={{ marginBottom: 8, padding: 0 }}>
           Programme
         </legend>
-        {PROGRAMS.map((p) => (
+        {programs === null && <p className="small">Loading programmes</p>}
+        {programs?.length === 0 && <p className="small">No programme is accepting gifts right now.</p>}
+        {programs?.map((p) => (
           <label key={p.id} className="panel" style={{ display: "block", cursor: "pointer" }}>
             <span style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
               <input
@@ -72,10 +89,10 @@ export default function DonatePage() {
               />
               <span>
                 <span className="row-title" style={{ display: "block" }}>
-                  {p.name}
+                  {p.description}
                 </span>
                 <span className="small" style={{ display: "block" }}>
-                  {p.blurb}
+                  Payments above ${p.human_review_above_usd} are checked by a named staff member.
                 </span>
                 <span className="caption" style={{ display: "block" }}>
                   Rule: {p.rule}
@@ -117,13 +134,13 @@ export default function DonatePage() {
         <p className="small">Overhead taken from your gift: {formatUsd(0)}. Payout fees are shown on your receipt.</p>
       </div>
 
-      <button className="btn btn-primary btn-block" onClick={submit}>
-        Give
+      <button className="btn btn-primary btn-block" onClick={submit} disabled={busy || !program} aria-busy={busy}>
+        {busy ? "Recording" : "Give"}
       </button>
 
       <p className="notice">
         <InfoIcon />
-        <span>Payments are not connected yet. This creates a sample tracking link and charges nothing.</span>
+        <span>Payments are not connected yet. Your gift is recorded on the public log as reported, and nothing is charged.</span>
       </p>
     </main>
   );

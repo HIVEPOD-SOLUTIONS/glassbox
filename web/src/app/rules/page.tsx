@@ -1,48 +1,51 @@
 "use client";
 
-// Rule browser: plain-language reading of each published version next to its code, and what changed.
-import { useState } from "react";
-import { RULE_VERSIONS } from "@/lib/demo-data";
+// Rule browser: each published version next to the code that decides, and what changed.
+import { useEffect, useState } from "react";
+import { getRules, type PublishedRule } from "@/lib/api";
 import { formatTs, formatUsd } from "@/lib/format";
+import Link from "next/link";
 
-type V = (typeof RULE_VERSIONS)[number];
+type R = PublishedRule["rule"];
 
-const FIELDS: { key: keyof V; label: string; fmt: (n: number) => string }[] = [
-  { key: "incomeLimit", label: "Income limit per month", fmt: (n) => formatUsd(n) },
-  { key: "minArrears", label: "Minimum months behind", fmt: (n) => String(n) },
-  { key: "maxAward", label: "Maximum award", fmt: (n) => formatUsd(n) },
-  { key: "reviewAbove", label: "Staff review above", fmt: (n) => formatUsd(n) },
+const SETTINGS: { label: string; get: (r: R) => string }[] = [
+  { label: "Who is eligible", get: (r) => r.eligible },
+  { label: "How the amount is set", get: (r) => r.amount },
+  { label: "Staff review above", get: (r) => formatUsd(r.human_review_above_usd) },
+  { label: "Takes effect", get: (r) => formatTs(r.effective_from) },
 ];
 
-function plain(v: V) {
-  return `A household can receive help if its monthly income is under ${formatUsd(v.incomeLimit)} and it is at least ${
-    v.minArrears
-  } month${v.minArrears === 1 ? "" : "s"} behind on rent. The award equals the rent owed, up to ${formatUsd(
-    v.maxAward,
-  )}. Awards above ${formatUsd(v.reviewAbove)} are checked by a named staff member before payment.`;
-}
-
-function code(v: V) {
-  return `eligible: facts.monthly_income_usd < ${v.incomeLimit}.0 && facts.arrears_months >= ${v.minArrears}\namount:   facts.arrears_usd < ${v.maxAward}.0 ? facts.arrears_usd : ${v.maxAward}.0`;
-}
-
 export default function RulesPage() {
+  const [rules, setRules] = useState<PublishedRule[] | null>(null);
   const [sel, setSel] = useState(0);
-  const v = RULE_VERSIONS[sel];
-  const prev = RULE_VERSIONS[sel + 1];
+  useEffect(() => {
+    getRules().then((r) => setRules(r ?? []));
+  }, []);
+
+  if (rules === null) return <main className="col-wide" style={{ paddingTop: 16 }}><p className="small">Loading rules</p></main>;
+  if (rules.length === 0)
+    return (
+      <main className="col-wide stack-16" style={{ paddingTop: 16 }}>
+        <h1 className="page-heading">Rules</h1>
+        <p className="support">No rule has been published yet, or the service is not reachable.</p>
+      </main>
+    );
+
+  const v = rules[Math.min(sel, rules.length - 1)];
+  const prev = rules.find((r) => r.rule_id === v.rule_id && r.version === v.version - 1);
 
   return (
     <main className="col-wide stack-24" style={{ paddingTop: 16 }}>
       <div className="stack-8">
-        <h1 className="page-heading">Emergency rent support</h1>
-        <p className="support">Every version is signed and logged before it applies to anyone.</p>
+        <h1 className="page-heading">{v.rule.description || v.rule_id}</h1>
+        <p className="support">Every version is signed by a named person and logged before it applies to anyone.</p>
       </div>
 
       <div className="segments" role="group" aria-label="Rule version">
-        {RULE_VERSIONS.map((r, i) => (
-          <button key={r.version} className="segment" aria-pressed={sel === i} onClick={() => setSel(i)}>
-            v{r.version}
-            {i === 0 ? " (current)" : ""}
+        {rules.map((r, i) => (
+          <button key={r.id} className="segment" aria-pressed={sel === i} onClick={() => setSel(i)}>
+            {r.rule_id} v{r.version}
+            {r.status === "published" ? " (current)" : ""}
           </button>
         ))}
       </div>
@@ -52,18 +55,31 @@ export default function RulesPage() {
           <h2 id="plain" className="section-heading">
             In plain language
           </h2>
-          <p className="support">{plain(v)}</p>
-          <p className="caption">
-            Published {formatTs(v.published)} by <span className="mono">{v.signer}</span>
+          <p className="support">
+            {v.rule.description}. Awards above {formatUsd(v.rule.human_review_above_usd)} are checked by a named staff
+            member before payment.
           </p>
-          <p className="small">{v.note}</p>
+          <p className="caption">
+            Approved by <span className="mono">{v.approved_by || v.rule.approved_by}</span>
+          </p>
+          {v.log_index !== null && (
+            <Link href={`/explorer/${v.log_index}`} className="text-action">
+              See the signed publication record
+            </Link>
+          )}
+          <p className="caption">Source hash</p>
+          <p className="mono">{v.source_hash}</p>
         </section>
 
         <section className="panel stack-12" aria-labelledby="code">
           <h2 id="code" className="section-heading">
             The code that decides
           </h2>
-          <pre className="code">{code(v)}</pre>
+          <pre className="code">{`eligible: ${v.rule.eligible}\namount:   ${v.rule.amount}${
+            Object.keys(v.rule.reasons).length
+              ? "\n\nreasons:\n" + Object.entries(v.rule.reasons).map(([k, e]) => `  ${k}: ${e}`).join("\n")
+              : ""
+          }`}</pre>
           <p className="caption">The server evaluates exactly this source. The AI never makes the decision.</p>
         </section>
       </div>
@@ -82,16 +98,16 @@ export default function RulesPage() {
               </tr>
             </thead>
             <tbody>
-              {FIELDS.map((f) => {
-                const a = v[f.key] as number;
-                const b = prev ? (prev[f.key] as number) : undefined;
+              {SETTINGS.map((f) => {
+                const a = f.get(v.rule);
+                const b = prev ? f.get(prev.rule) : undefined;
                 const changed = b !== undefined && a !== b;
                 return (
-                  <tr key={f.key}>
+                  <tr key={f.label}>
                     <td>{f.label}</td>
-                    {prev && <td>{f.fmt(b!)}</td>}
-                    <td className={changed ? "diff-up" : undefined}>
-                      {f.fmt(a)}
+                    {prev && <td className="mono">{b}</td>}
+                    <td className={changed ? "diff-up mono" : "mono"}>
+                      {a}
                       {changed ? " (changed)" : ""}
                     </td>
                   </tr>

@@ -826,3 +826,9 @@ func (a *App) resolveAppeal(w http.ResponseWriter, r *http.Request, s Staff) err
 	lib.WriteJSON(w, http.StatusOK, map[string]any{"status": "resolved", "log_index": idx})
 	return nil
 }
+
+// me reports who the staff credentials belong to; the web app uses it to sign people in.
+func (a *App) me(w http.ResponseWriter, _ *http.Request, s Staff) error {
+	lib.WriteJSON(w, http.StatusOK, s)
+	return nil
+}

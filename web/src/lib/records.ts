@@ -28,7 +28,8 @@ export function describeRecord(r: LogRecord): RecordSummary {
     case "payout.sent":
       return { title: "Payout sent", detail: `Via ${b.rail}, ref ${b.tx_ref}`, amount: formatUsd(Number(b.amount)) };
     case "checkpoint.anchor":
-      return { title: "Log anchored on ME Network", detail: `${b.log_size} records, tx ${b.tx_hash}` };
+      const chain = b.chain === "me-testnet" || b.chain === "me" ? "ME Network" : `${b.chain} chain (simulated)`;
+      return { title: `Log anchored on ${chain}`, detail: `${b.log_size} records, tx ${b.tx_hash}` };
     default:
       return { title: r.type, detail: r.subject };
   }

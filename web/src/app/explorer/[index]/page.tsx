@@ -1,21 +1,20 @@
 // Single record: plain-language summary, the signed envelope, and an in-browser hash check.
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CHECKPOINT, getRecord, LOG } from "@/lib/demo-data";
+import { getEntry, recentEntries } from "@/lib/api";
 import { describeRecord } from "@/lib/records";
 import { formatTs } from "@/lib/format";
 import { RecordVerify } from "./verify";
 
-export function generateStaticParams() {
-  return LOG.map((e) => ({ index: String(e.index) }));
-}
+export const dynamic = "force-dynamic";
 
 export default async function RecordPage({ params }: { params: Promise<{ index: string }> }) {
   const { index } = await params;
-  const entry = getRecord(Number(index));
+  const entry = Number.isInteger(Number(index)) ? await getEntry(Number(index)) : null;
   if (!entry) notFound();
+  const anchors = (await recentEntries(500, "checkpoint.anchor"))?.entries ?? [];
+  const anchor = [...anchors].reverse().find((a) => Number(a.record.body.log_size) > entry.index) ?? null;
   const d = describeRecord(entry.record);
-  const anchored = entry.index <= CHECKPOINT.anchored.atIndex;
 
   return (
     <main className="col stack-24" style={{ paddingTop: 16 }}>
@@ -40,8 +39,8 @@ export default async function RecordPage({ params }: { params: Promise<{ index: 
           <p className="mono">{entry.record.signer}</p>
         </div>
         <div>
-          <p className="caption">Anchored on {CHECKPOINT.anchored.chain}</p>
-          <p className="mono">{anchored ? CHECKPOINT.anchored.tx : "Not yet anchored"}</p>
+          <p className="caption">Anchored on {String(anchor?.record.body.chain ?? "no chain yet")}</p>
+          <p className="mono">{String(anchor?.record.body.tx_hash ?? "Not yet anchored")}</p>
         </div>
         <div>
           <p className="caption">Leaf hash</p>
@@ -54,7 +53,7 @@ export default async function RecordPage({ params }: { params: Promise<{ index: 
         <pre className="code">{JSON.stringify(entry.record, null, 2)}</pre>
       </section>
 
-      <RecordVerify record={entry.record} leafHash={entry.leaf_hash} />
+      <RecordVerify entry={entry} />
     </main>
   );
 }

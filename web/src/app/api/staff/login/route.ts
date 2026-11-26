@@ -1,0 +1,17 @@
+import { NextResponse } from "next/server";
+import { callApi, COOKIE_ID, COOKIE_TOKEN } from "@/lib/staff-server";
+
+// Checks the credentials against the API, then keeps them in httpOnly cookies.
+// A stand-in for passkey sign-in: the API still authorises every call by role.
+export async function POST(req: Request) {
+  const { staff_id, token } = (await req.json().catch(() => ({}))) as { staff_id?: string; token?: string };
+  if (!staff_id || !token) return NextResponse.json({ error: "Enter your staff ID and access token." }, { status: 400 });
+  const res = await callApi("/v1/me", { headers: { Authorization: `Bearer ${token}`, "X-Staff-Id": staff_id } }).catch(() => null);
+  if (!res) return NextResponse.json({ error: "Could not reach the Glassbox service." }, { status: 502 });
+  if (!res.ok) return NextResponse.json({ error: "Those credentials were not accepted." }, { status: 401 });
+  const out = NextResponse.json(await res.json());
+  const opts = { httpOnly: true, sameSite: "strict" as const, secure: process.env.NODE_ENV === "production", path: "/", maxAge: 60 * 60 * 8 };
+  out.cookies.set(COOKIE_ID, staff_id, opts);
+  out.cookies.set(COOKIE_TOKEN, token, opts);
+  return out;
+}

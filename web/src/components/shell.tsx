@@ -7,7 +7,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Sidebar } from "./sidebar";
 import { NavIcon } from "./nav-icons";
 import { GlassboxMark } from "./icons";
-import { REVIEW_QUEUE } from "@/lib/demo-data";
+import { staffCall } from "@/lib/staff";
 
 const KEY = "glassbox.sidebar.collapsed";
 
@@ -39,7 +39,11 @@ export function Shell({ children }: { children: ReactNode }) {
     } catch {}
   }
 
-  const pending = REVIEW_QUEUE.length;
+  const [pending, setPending] = useState(0);
+  useEffect(() => {
+    // Only signed-in reviewers get a count; everyone else sees none.
+    staffCall<unknown[]>("/v1/review-queue").then((q) => setPending(q.length), () => setPending(0));
+  }, [path]);
 
   return (
     <div className={`shell${collapsed ? " collapsed" : ""}${drawer ? " drawer-open" : ""}`}>
@@ -95,8 +99,8 @@ export function Shell({ children }: { children: ReactNode }) {
               {NavIcon.bell()}
               {pending > 0 && <span className="count">{pending}</span>}
             </Link>
-            <span className="env-pill" title="Every figure is sample data. Nothing here moves real money.">
-              Sample data
+            <span className="env-pill" title="Connected to a development stack. Payouts and anchoring are simulated.">
+              Dev stack
             </span>
           </div>
         </header>

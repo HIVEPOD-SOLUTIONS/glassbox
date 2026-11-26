@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { HeroAmount } from "@/components/amount";
 import { RecordRow } from "@/components/record-row";
-import { LOG, TREASURY } from "@/lib/demo-data";
+import { getTreasury, recentEntries } from "@/lib/api";
 import { formatUsd } from "@/lib/format";
 
 const PRINCIPLES = [
@@ -19,14 +19,17 @@ const PRINCIPLES = [
   },
 ];
 
-export default function Home() {
-  const recent = [...LOG].reverse().slice(0, 4);
+export const dynamic = "force-dynamic";
+
+export default async function Home() {
+  const [treasury, log] = await Promise.all([getTreasury(), recentEntries(4)]);
+  const recent = log?.entries ?? [];
   return (
     <main className="col stack-24">
       <section>
-        <HeroAmount value={TREASURY.donated} label="Donated to Emergency rent support" />
+        <HeroAmount value={treasury?.donated ?? 0} label="Donated so far" />
         <p className="caption num" style={{ marginTop: -12, marginBottom: 20 }}>
-          {formatUsd(TREASURY.paidOut)} paid out so far. Sample data.
+          {treasury ? `${formatUsd(treasury.paid_out)} paid out so far.` : "The Glassbox service is not reachable right now."}
         </p>
         <div className="actions">
           <Link href="/donate" className="btn btn-primary btn-compact">
@@ -37,8 +40,8 @@ export default function Home() {
           </Link>
         </div>
         <p style={{ marginTop: 8 }}>
-          <Link href="/track/demo" className="text-action">
-            Track a donation
+          <Link href="/explorer" className="text-action">
+            Browse the public ledger
           </Link>
         </p>
       </section>
@@ -68,11 +71,15 @@ export default function Home() {
             View all
           </Link>
         </div>
-        <ul className="rows">
-          {recent.map((e) => (
-            <RecordRow key={e.index} entry={e} />
-          ))}
-        </ul>
+        {recent.length === 0 ? (
+          <p className="small">{log ? "No records yet." : "The log is not reachable right now."}</p>
+        ) : (
+          <ul className="rows">
+            {recent.map((e) => (
+              <RecordRow key={e.index} entry={e} />
+            ))}
+          </ul>
+        )}
       </section>
     </main>
   );

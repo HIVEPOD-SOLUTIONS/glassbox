@@ -1,89 +1,130 @@
 "use client";
 
-// Charity dashboard: treasury, review queue, rules, agent permissions, blocked actions.
-import { useState } from "react";
+// Charity dashboard: treasury, review queue, cases, appeals, rules, agent permissions, blocked actions.
+// Everything here reads and writes the real API as the signed-in staff member.
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { HeroAmount } from "@/components/amount";
 import { RecordRow } from "@/components/record-row";
-import { BlockIcon, CheckIcon, InfoIcon } from "@/components/icons";
-import { DELEGATIONS, LOG, REPORT, REVIEW_QUEUE, TREASURY } from "@/lib/demo-data";
-import { RULE } from "@/lib/rules";
+import { StaffGate } from "@/components/staff-gate";
+import { BlockIcon, CheckIcon } from "@/components/icons";
+import type { LogEntry } from "@/lib/demo-data";
+import { getRules, getTreasury, recentEntries, type PublishedRule, type Treasury } from "@/lib/api";
+import { staffCall, type StaffMember } from "@/lib/staff";
 import { formatTs, formatUsd } from "@/lib/format";
 
+type QueueItem = { decision_id: string; case_id: string; amount: number; opened: string };
+type CaseRow = { case_id: string; program: string; channel: string; status: string; created_at: string; identity_status: string; outcome: string; amount: number; reason_code: string };
+type Appeal = { id: string; case_id: string; status: string; opened_at: string; reason: string; outcome: string; decision_reason_code: string };
+type Delegation = {
+  id: string;
+  agent_did: string;
+  caps: { tools: string[]; per_tx_cents?: number; per_period_cents?: number; period_secs?: number };
+  expires_at: string;
+  revoked_at: string | null;
+  spent_in_period_usd: number;
+};
+
 export default function CharityPage() {
-  const [revoked, setRevoked] = useState<Record<string, boolean>>({});
-  const [reviewed, setReviewed] = useState<Record<string, "approved" | "declined">>({});
-  const blocks = LOG.filter((e) => e.record.type === "gateway.block");
+  return <StaffGate>{(staff, signOut) => <Dashboard staff={staff} signOut={signOut} />}</StaffGate>;
+}
+
+const can = (s: StaffMember, ...roles: string[]) => roles.includes(s.role);
+
+function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void }) {
+  const [treasury, setTreasury] = useState<Treasury | null>(null);
+  const [rule, setRule] = useState<PublishedRule | null>(null);
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [cases, setCases] = useState<CaseRow[]>([]);
+  const [appeals, setAppeals] = useState<Appeal[]>([]);
+  const [delegations, setDelegations] = useState<Delegation[]>([]);
+  const [blocks, setBlocks] = useState<LogEntry[]>([]);
+  const [error, setError] = useState("");
+
+  const reload = useCallback(async () => {
+    const reviewer = can(staff, "reviewer", "program_lead", "admin");
+    const [t, rs, c, d, b, q, a] = await Promise.all([
+      getTreasury(),
+      getRules(),
+      staffCall<CaseRow[]>("/v1/cases").catch(() => []),
+      staffCall<Delegation[]>("/v1/delegations").catch(() => []),
+      recentEntries(50, "gateway.block"),
+      reviewer ? staffCall<QueueItem[]>("/v1/review-queue").catch(() => []) : [],
+      reviewer ? staffCall<Appeal[]>("/v1/appeals").catch(() => []) : [],
+    ]);
+    setTreasury(t);
+    setRule(rs?.find((r) => r.status === "published") ?? null);
+    setCases(c);
+    setDelegations(d);
+    setBlocks(b?.entries ?? []);
+    setQueue(q);
+    setAppeals(a);
+  }, [staff]);
+  useEffect(() => void reload(), [reload]);
+
+  async function act(fn: () => Promise<unknown>) {
+    setError("");
+    try {
+      await fn();
+      await reload();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  const decided = cases.filter((c) => c.outcome);
+  const approved = decided.filter((c) => c.outcome === "approved").length;
 
   return (
     <main className="col-wide stack-24">
       <section className="col" style={{ padding: 0 }}>
-        <HeroAmount value={TREASURY.balance} label="Treasury balance" />
+        <HeroAmount value={treasury?.balance ?? 0} label="Treasury balance" />
         <div className="actions" style={{ marginTop: -8 }}>
           <div className="panel" style={{ padding: 16 }}>
             <p className="label">Donated</p>
-            <p className="row-value" style={{ textAlign: "left", fontSize: 20 }}>
-              {formatUsd(TREASURY.donated)}
-            </p>
+            <p className="row-value" style={{ textAlign: "left", fontSize: 20 }}>{formatUsd(treasury?.donated ?? 0)}</p>
           </div>
           <div className="panel" style={{ padding: 16 }}>
             <p className="label">Paid out</p>
-            <p className="row-value" style={{ textAlign: "left", fontSize: 20 }}>
-              {formatUsd(TREASURY.paidOut)}
-            </p>
+            <p className="row-value" style={{ textAlign: "left", fontSize: 20 }}>{formatUsd(treasury?.paid_out ?? 0)}</p>
           </div>
         </div>
       </section>
 
-      <p className="notice">
-        <InfoIcon />
-        <span>Sample data. Actions on this page change only what you see and send nothing.</span>
+      <p className="small" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+        Signed in as <strong>{staff.display_name}</strong> ({staff.role.replace("_", " ")}).
+        <button className="text-action" onClick={signOut}>Sign out</button>
       </p>
+      {error && (
+        <p className="status status-error" role="alert">
+          <BlockIcon size={14} />
+          {error}
+        </p>
+      )}
 
       <div className="grid-2">
         <section className="panel" aria-labelledby="review">
           <div className="panel-head">
-            <h2 id="review" className="section-heading">
-              Needs review
-            </h2>
-            <span className="caption num">{REVIEW_QUEUE.length}</span>
+            <h2 id="review" className="section-heading">Needs review</h2>
+            <span className="caption num">{queue.length}</span>
           </div>
-          {REVIEW_QUEUE.length === 0 ? (
+          {queue.length === 0 ? (
             <p className="small">No cases are waiting for a person to review.</p>
           ) : (
             <ul className="rows">
-              {REVIEW_QUEUE.map((c) => (
-                <li key={c.caseId} className="row">
+              {queue.map((c) => (
+                <li key={c.decision_id} className="row">
                   <div className="row-main">
-                    <p className="row-title mono" style={{ fontSize: 13 }}>
-                      {c.caseId}
-                    </p>
-                    <p className="small">{c.reason}</p>
+                    <p className="row-title mono" style={{ fontSize: 13 }}>{c.case_id}</p>
+                    <p className="small">Over the review threshold</p>
                     <p className="caption">{formatTs(c.opened)}</p>
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
                     <span className="row-value">{formatUsd(c.amount)}</span>
-                    {reviewed[c.caseId] ? (
-                      <span className={`status ${reviewed[c.caseId] === "approved" ? "status-ok" : "status-error"}`}>
-                        {reviewed[c.caseId] === "approved" ? <CheckIcon size={14} /> : <BlockIcon size={14} />}
-                        {reviewed[c.caseId] === "approved" ? "Approved by you" : "Declined by you"}
-                      </span>
-                    ) : (
-                      <span style={{ display: "flex", gap: 8 }}>
-                        <button
-                          className="btn btn-primary btn-compact"
-                          onClick={() => setReviewed({ ...reviewed, [c.caseId]: "approved" })}
-                        >
-                          Approve
-                        </button>
-                        <button
-                          className="btn btn-secondary btn-compact"
-                          onClick={() => setReviewed({ ...reviewed, [c.caseId]: "declined" })}
-                        >
-                          Decline
-                        </button>
-                      </span>
-                    )}
+                    <span style={{ display: "flex", gap: 8 }}>
+                      <button className="btn btn-primary btn-compact" onClick={() => act(() => staffCall(`/v1/decisions/${c.decision_id}/review`, "POST", { approve: true }))}>Approve</button>
+                      <button className="btn btn-secondary btn-compact" onClick={() => act(() => staffCall(`/v1/decisions/${c.decision_id}/review`, "POST", { approve: false }))}>Decline</button>
+                    </span>
                   </div>
                 </li>
               ))}
@@ -93,136 +134,185 @@ export default function CharityPage() {
 
         <section className="panel" aria-labelledby="rules">
           <div className="panel-head">
-            <h2 id="rules" className="section-heading">
-              Published rule
-            </h2>
-            <span className="caption">v{RULE.version}</span>
+            <h2 id="rules" className="section-heading">Published rule</h2>
+            <span className="caption">{rule ? `v${rule.version}` : ""}</span>
           </div>
-          <p className="row-title">{RULE.rule_id}</p>
-          <p className="small" style={{ marginBottom: 12 }}>
-            Rent arrears support for low-income households. Staff review above {formatUsd(RULE.human_review_above_usd)}.
-          </p>
-          <pre className="code">{`eligible: ${RULE.eligible}\namount:   ${RULE.amount}`}</pre>
+          {rule ? (
+            <>
+              <p className="row-title">{rule.rule_id}</p>
+              <p className="small" style={{ marginBottom: 12 }}>
+                {rule.rule.description}. Staff review above {formatUsd(rule.rule.human_review_above_usd)}.
+              </p>
+              <pre className="code">{`eligible: ${rule.rule.eligible}\namount:   ${rule.rule.amount}`}</pre>
+            </>
+          ) : (
+            <p className="small">No rule is published.</p>
+          )}
           <div style={{ display: "flex", gap: 16, marginTop: 8, flexWrap: "wrap" }}>
-            <Link href="/charity/rules/new" className="text-action">
-              Draft a new version
-            </Link>
-            <Link href="/rules" className="text-action">
-              Version history
-            </Link>
+            {can(staff, "program_lead", "admin") && <Link href="/charity/rules/new" className="text-action">Draft a new version</Link>}
+            <Link href="/rules" className="text-action">Version history</Link>
           </div>
         </section>
       </div>
 
+      <section className="panel" aria-labelledby="cases">
+        <div className="panel-head">
+          <h2 id="cases" className="section-heading">Cases</h2>
+          <span className="caption num">{cases.length}</span>
+        </div>
+        {cases.length === 0 ? (
+          <p className="small">No applications yet.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr><th>Case</th><th>Status</th><th>Decision</th><th>Identity</th><th /></tr>
+              </thead>
+              <tbody>
+                {cases.map((c) => (
+                  <tr key={c.case_id}>
+                    <td className="mono">{c.case_id.slice(0, 14)}…</td>
+                    <td>{c.status}</td>
+                    <td>{c.outcome ? `${c.outcome}${c.amount ? ` ${formatUsd(c.amount)}` : ""}` : "none yet"}</td>
+                    <td>{c.identity_status}</td>
+                    <td>
+                      {c.identity_status !== "verified" && c.outcome === "approved" && can(staff, "reviewer", "program_lead", "admin") && (
+                        <button className="btn btn-secondary btn-compact" onClick={() => act(() => staffCall(`/v1/applications/${c.case_id}/verify-identity`, "POST"))}>
+                          Verify identity
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="panel" aria-labelledby="appeals">
+        <div className="panel-head">
+          <h2 id="appeals" className="section-heading">Appeals</h2>
+          <span className="caption num">{appeals.filter((a) => a.status === "open").length} open</span>
+        </div>
+        {appeals.length === 0 ? (
+          <p className="small">No appeals.</p>
+        ) : (
+          <ul className="rows">
+            {appeals.map((a) => (
+              <li key={a.id} className="row" style={{ flexWrap: "wrap" }}>
+                <div className="row-main">
+                  <p className="row-title mono" style={{ fontSize: 13 }}>{a.case_id}</p>
+                  <p className="small">&ldquo;{a.reason}&rdquo;</p>
+                  <p className="caption">{formatTs(a.opened_at)} / declined for {a.decision_reason_code.replace(/_/g, " ")}</p>
+                </div>
+                {a.status === "open" ? (
+                  <span style={{ display: "flex", gap: 8 }}>
+                    <button className="btn btn-secondary btn-compact" onClick={() => act(() => staffCall(`/v1/appeals/${a.id}/resolve`, "POST", { outcome: "upheld", reason: "Decision stands" }))}>Uphold</button>
+                    <button
+                      className="btn btn-primary btn-compact"
+                      onClick={() => {
+                        const v = window.prompt("Amount to award in USD");
+                        const n = Number(v);
+                        if (v && n > 0) act(() => staffCall(`/v1/appeals/${a.id}/resolve`, "POST", { outcome: "overturned", amount_usd: n, reason: "Overturned on appeal" }));
+                      }}
+                    >
+                      Overturn
+                    </button>
+                  </span>
+                ) : (
+                  <span className="tag">{a.outcome}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <section className="panel" aria-labelledby="report">
         <div className="panel-head">
-          <h2 id="report" className="section-heading">
-            Report from the ledger
-          </h2>
-          <span className="caption">{REPORT.period}</span>
+          <h2 id="report" className="section-heading">Report from the ledger</h2>
         </div>
         <div className="table-wrap">
           <table className="table">
             <tbody>
-              <tr><td>Donated</td><td>{formatUsd(REPORT.donated)}</td></tr>
-              <tr><td>Paid to recipients</td><td>{formatUsd(REPORT.paidOut)}</td></tr>
-              <tr><td>Overhead</td><td>{formatUsd(REPORT.overhead)}</td></tr>
-              <tr><td>Decisions</td><td>{REPORT.decisions} ({REPORT.approved} approved)</td></tr>
+              <tr><td>Donated</td><td>{formatUsd(treasury?.donated ?? 0)}</td></tr>
+              <tr><td>Paid to recipients</td><td>{formatUsd(treasury?.paid_out ?? 0)}</td></tr>
+              <tr><td>Decisions</td><td>{decided.length} ({approved} approved)</td></tr>
             </tbody>
           </table>
         </div>
-        <p className="caption" style={{ marginTop: 8 }}>
-          Every figure can be recomputed from the public ledger.{" "}
-          <Link href="/fairness" className="text-action" style={{ minHeight: 0 }}>
-            See fairness
-          </Link>
-        </p>
+        <p className="caption" style={{ marginTop: 8 }}>Every figure can be recomputed from the public ledger.</p>
       </section>
 
       <section className="panel" aria-labelledby="agents">
         <div className="panel-head">
-          <h2 id="agents" className="section-heading">
-            Agent permissions
-          </h2>
-          <span className="caption">Reissued every 24 hours</span>
+          <h2 id="agents" className="section-heading">Agent permissions</h2>
+          <span className="caption">Short-lived; reissue before they expire</span>
         </div>
-        <ul className="rows">
-          {DELEGATIONS.map((d) => {
-            const isRevoked = revoked[d.id];
-            const pct = d.perPeriod ? Math.min(100, (d.spent / d.perPeriod) * 100) : 0;
-            return (
-              <li key={d.id} className="row" style={{ flexWrap: "wrap" }}>
-                <div className="row-main" style={{ minWidth: 220 }}>
-                  <p className="row-title">{d.agent}</p>
-                  <p className="small">{d.tools.join(", ")}</p>
-                  {d.perPeriod > 0 ? (
-                    <>
-                      <p className="caption num">
-                        Up to {formatUsd(d.perTx)} per payout. {formatUsd(d.spent)} of {formatUsd(d.perPeriod)} used in{" "}
-                        {d.periodLabel}.
-                      </p>
-                      <div
-                        role="meter"
-                        aria-label={`${d.agent} period spend`}
-                        aria-valuemin={0}
-                        aria-valuemax={d.perPeriod}
-                        aria-valuenow={d.spent}
-                        style={{ height: 4, borderRadius: 2, background: "var(--bg-3)", marginTop: 8, maxWidth: 320 }}
-                      >
-                        <div style={{ width: `${pct}%`, height: "100%", borderRadius: 2, background: "var(--sage)" }} />
-                      </div>
-                    </>
-                  ) : (
-                    <p className="caption">Cannot move money</p>
-                  )}
-                  <p className="mono status-quiet" style={{ marginTop: 6 }}>
-                    {d.id}
-                  </p>
-                </div>
-                <div style={{ display: "flex", alignItems: "center" }}>
-                  {isRevoked ? (
-                    <span className="status status-error">
-                      <BlockIcon />
-                      Revoked
-                    </span>
-                  ) : (
-                    <span style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                      <span className="status status-ok">
-                        <CheckIcon />
-                        Active
+        {delegations.length === 0 ? (
+          <p className="small">No permissions have been granted.</p>
+        ) : (
+          <ul className="rows">
+            {delegations.map((d) => {
+              const perPeriod = (d.caps.per_period_cents ?? 0) / 100;
+              const perTx = (d.caps.per_tx_cents ?? 0) / 100;
+              const pct = perPeriod ? Math.min(100, (d.spent_in_period_usd / perPeriod) * 100) : 0;
+              const expired = new Date(d.expires_at) < new Date();
+              const off = !!d.revoked_at || expired;
+              return (
+                <li key={d.id} className="row" style={{ flexWrap: "wrap" }}>
+                  <div className="row-main" style={{ minWidth: 220 }}>
+                    <p className="row-title">{d.caps.tools.join(", ")}</p>
+                    <p className="mono status-quiet" style={{ fontSize: 12 }}>{d.agent_did.slice(0, 28)}…</p>
+                    {perPeriod > 0 ? (
+                      <>
+                        <p className="caption num">
+                          Up to {formatUsd(perTx)} per payout. {formatUsd(d.spent_in_period_usd)} of {formatUsd(perPeriod)} used.
+                        </p>
+                        <div role="meter" aria-label="Period spend" aria-valuemin={0} aria-valuemax={perPeriod} aria-valuenow={d.spent_in_period_usd}
+                          style={{ height: 4, borderRadius: 2, background: "var(--bg-3)", marginTop: 8, maxWidth: 320 }}>
+                          <div style={{ width: `${pct}%`, height: "100%", borderRadius: 2, background: "var(--sage)" }} />
+                        </div>
+                      </>
+                    ) : (
+                      <p className="caption">Cannot move money</p>
+                    )}
+                    <p className="mono status-quiet" style={{ marginTop: 6 }}>{d.id} / expires {formatTs(d.expires_at)}</p>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center" }}>
+                    {off ? (
+                      <span className="status status-error"><BlockIcon />{d.revoked_at ? "Revoked" : "Expired"}</span>
+                    ) : (
+                      <span style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                        <span className="status status-ok"><CheckIcon />Active</span>
+                        {can(staff, "admin") && (
+                          <button
+                            className="btn btn-danger btn-compact"
+                            onClick={() => window.confirm("Revoke this permission? It stops working straight away.") && act(() => staffCall(`/v1/delegations/${d.id}/revoke`, "POST"))}
+                          >
+                            Revoke
+                          </button>
+                        )}
                       </span>
-                      <button
-                        className="btn btn-danger btn-compact"
-                        onClick={() => {
-                          if (window.confirm(`Revoke ${d.agent}? It will stop being able to act straight away.`)) setRevoked({ ...revoked, [d.id]: true });
-                        }}
-                      >
-                        Revoke
-                      </button>
-                    </span>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </section>
 
       <section className="panel" aria-labelledby="blocks">
         <div className="panel-head">
-          <h2 id="blocks" className="section-heading">
-            Blocked by the gateway
-          </h2>
+          <h2 id="blocks" className="section-heading">Blocked by the gateway</h2>
           <span className="caption num">{blocks.length}</span>
         </div>
         {blocks.length === 0 ? (
           <p className="small">No agent actions have been refused.</p>
         ) : (
-          <ul className="rows">
-            {blocks.map((e) => (
-              <RecordRow key={e.index} entry={e} />
-            ))}
-          </ul>
+          <ul className="rows">{blocks.map((e) => <RecordRow key={e.index} entry={e} />)}</ul>
         )}
       </section>
     </main>

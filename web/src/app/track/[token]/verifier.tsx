@@ -4,10 +4,13 @@ import { useState } from "react";
 import type { LogEntry } from "@/lib/demo-data";
 import { describeRecord } from "@/lib/records";
 import { formatTs, shortHash } from "@/lib/format";
-import { leafHash } from "@/lib/jcs";
+import { checkEntry, type EntryCheck } from "@/lib/verify";
 import { BlockIcon, CheckIcon, ClockIcon, InfoIcon } from "@/components/icons";
 
-type Result = { hashOk: boolean; computed: string };
+type Result = EntryCheck & { ok: boolean };
+
+const good = (v: boolean | "unsupported" | null) => v === true;
+const bad = (v: boolean | "unsupported" | null) => v === false;
 
 export function TrackVerifier({ entries }: { entries: LogEntry[] }) {
   const [busy, setBusy] = useState(false);
@@ -17,14 +20,16 @@ export function TrackVerifier({ entries }: { entries: LogEntry[] }) {
     setBusy(true);
     const out: Record<number, Result> = {};
     for (const e of entries) {
-      const computed = await leafHash(e.record);
-      out[e.index] = { hashOk: computed === e.leaf_hash, computed };
+      const c = await checkEntry(e);
+      out[e.index] = { ...c, ok: c.hash && c.signature !== false && !bad(c.checkpoint) && !bad(c.inclusion) };
     }
     setResults(out);
     setBusy(false);
   }
 
-  const allOk = results && Object.values(results).every((r) => r.hashOk);
+  const allOk = results && Object.values(results).every((r) => r.ok);
+  const verified = results ? Object.values(results).filter((r) => good(r.inclusion) && r.signature === true).length : 0;
+  const noEd = results && Object.values(results).some((r) => r.signature === "unsupported");
 
   return (
     <>
@@ -52,15 +57,15 @@ export function TrackVerifier({ entries }: { entries: LogEntry[] }) {
                   </p>
                   {r && (
                     <p className="fade-in" style={{ marginTop: 6 }}>
-                      {r.hashOk ? (
+                      {r.ok ? (
                         <span className="status status-ok">
                           <CheckIcon />
-                          Record hash matches
+                          {good(r.inclusion) ? "Hash, signature and log inclusion verified" : "Hash matches; log proof unavailable"}
                         </span>
                       ) : (
                         <span className="status status-error">
                           <BlockIcon />
-                          Hash mismatch: this record was changed
+                          {!r.hash ? "Hash mismatch: this record was changed" : r.signature === false ? "Signature does not verify" : "Not part of the log"}
                         </span>
                       )}
                     </p>
@@ -83,15 +88,17 @@ export function TrackVerifier({ entries }: { entries: LogEntry[] }) {
           <div className="panel stack-8 fade-in" role="status">
             <p className={`status ${allOk ? "status-ok" : "status-error"}`}>
               {allOk ? <CheckIcon /> : <BlockIcon />}
-              {allOk ? "All record hashes match the log" : "At least one record does not match"}
+              {allOk ? `${verified} of ${entries.length} records fully verified` : "At least one record failed a check"}
             </p>
+            {noEd && (
+              <p className="status status-quiet">
+                <ClockIcon />
+                This browser cannot check Ed25519 signatures yet. Update it, or use the standalone verifier.
+              </p>
+            )}
             <p className="status status-quiet">
               <ClockIcon />
-              Signature and inclusion-proof checks run once the WASM verifier is built
-            </p>
-            <p className="status status-quiet">
-              <ClockIcon />
-              Anchor check against ME Network needs the deployed anchor contract
+              Anchor check against ME Network needs the deployed anchor contract. Local anchors are simulated.
             </p>
           </div>
         )}
@@ -99,7 +106,7 @@ export function TrackVerifier({ entries }: { entries: LogEntry[] }) {
         <p className="notice">
           <InfoIcon />
           <span>
-            Hashes are computed here with SHA-256 over the canonical record, so you do not have to trust our server.
+            Hashes, signatures and Merkle proofs are computed here, so you do not have to trust our server.
             Recipients appear only as hash commitments, never by name.
           </span>
         </p>
