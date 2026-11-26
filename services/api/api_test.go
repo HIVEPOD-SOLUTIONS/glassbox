@@ -323,6 +323,12 @@ func TestEndToEndCaseFlow(t *testing.T) {
 	if tr["paid_out"] != 180.0 {
 		t.Fatalf("tracking paid_out: %v", tr["paid_out"])
 	}
+	// The signed approval for the paid case comes back so the browser can check it.
+	if aps, _ := tr["approvals"].([]any); len(aps) != 1 {
+		t.Fatalf("tracking approvals: %v", tr["approvals"])
+	} else if ap, _ := aps[0].(map[string]any)["approval"].(map[string]any); ap["sig"] == "" || ap["sig"] == nil {
+		t.Fatalf("tracking approval has no signature: %v", ap)
+	}
 	if code, _ := e.call("GET", "/track/trk_wrong", nil, nil); code != 404 {
 		t.Fatalf("unknown tracking token: %d", code)
 	}

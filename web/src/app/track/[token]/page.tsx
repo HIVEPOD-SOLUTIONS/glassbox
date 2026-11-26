@@ -33,7 +33,7 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
           {t.donation.program}. {formatUsd(t.paid_out)} of it has reached a recipient.
         </p>
       </section>
-      <TrackVerifier entries={entries} />
+      <TrackVerifier entries={entries} approvals={t.approvals ?? []} />
     </main>
   );
 }

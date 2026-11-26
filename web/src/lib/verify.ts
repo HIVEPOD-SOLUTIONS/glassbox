@@ -6,7 +6,7 @@
  */
 import type { LogEntry } from "./demo-data";
 import { jcs, leafHash } from "./jcs";
-import { LOG_BASE, type Checkpoint } from "./api";
+import { LOG_BASE, type Checkpoint, type ConsistencyProof, type SignedApproval } from "./api";
 import { loadVerifier, parseVerdict } from "./wasm-verifier";
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -83,8 +83,85 @@ export type EntryCheck = {
   signature: boolean | "unsupported";
   checkpoint: boolean | "unsupported" | null; // checkpoint signed by the log
   inclusion: boolean | null;
+  /** The log only grew since the last head this browser saw; null on a first visit. */
+  consistency: boolean | null;
   size?: number;
+  pinnedSize?: number;
 };
+
+const PIN_KEY = "glassbox.checkpoint";
+
+function readPin(): Checkpoint | null {
+  try {
+    const raw = localStorage.getItem(PIN_KEY);
+    return raw ? (JSON.parse(raw) as Checkpoint) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Drop the remembered head, e.g. after a development log was reset on purpose. */
+export function forgetPinnedHead() {
+  try {
+    localStorage.removeItem(PIN_KEY);
+  } catch {
+    /* nothing stored */
+  }
+}
+
+function writePin(cp: Checkpoint) {
+  try {
+    localStorage.setItem(PIN_KEY, JSON.stringify(cp));
+  } catch {
+    /* storage blocked: consistency just starts over next visit */
+  }
+}
+
+/**
+ * Check that the log's current head extends the head this browser last verified, using an
+ * RFC 9162 consistency proof. A log that rewrote history cannot produce one. Returns null when
+ * there is nothing to compare against or the proof cannot be fetched. The new head is pinned only
+ * when it is consistent, so a bad head never replaces a good one.
+ */
+export async function checkConsistency(head: Checkpoint): Promise<{ ok: boolean | null; pinnedSize?: number }> {
+  const wasm = await loadVerifier();
+  if (!wasm) return { ok: null };
+  const pinned = readPin();
+  if (!pinned || pinned.log_id !== head.log_id || pinned.size === 0) {
+    writePin(head);
+    return { ok: null };
+  }
+  const out = { pinnedSize: pinned.size };
+  if (head.size < pinned.size) return { ok: false, ...out };
+  if (head.size === pinned.size) return { ok: head.root === pinned.root, ...out };
+  try {
+    const res = await fetch(`${LOG_BASE}/v1/proof/consistency?from=${pinned.size}&to=${head.size}`, { cache: "no-store" });
+    if (!res.ok) return { ok: null, ...out };
+    const p = (await res.json()) as ConsistencyProof;
+    const ok =
+      p.from_root === pinned.root &&
+      p.to_root === head.root &&
+      wasm.verifyConsistency(pinned.size, head.size, pinned.root, head.root, JSON.stringify(p.proof));
+    if (ok) writePin(head);
+    return { ok, ...out };
+  } catch {
+    return { ok: null, ...out };
+  }
+}
+
+export type ApprovalCheck = { ok: boolean | null; error?: string };
+
+/**
+ * Check a payout approval: the rules service's signature over it and that it is for this case.
+ * An approval is spent and past its expiry by the time it is shown, so it is checked as of its own
+ * expiry instant; what matters here is who signed it and what it binds, not whether it is still live.
+ */
+export async function checkApproval(a: SignedApproval, rulesDid: string): Promise<ApprovalCheck> {
+  const wasm = await loadVerifier();
+  if (!wasm) return { ok: null };
+  const v = parseVerdict(wasm.verifyApproval(JSON.stringify(a.approval), rulesDid, a.case_id, a.approval.expires));
+  return { ok: v.ok, error: v.error };
+}
 
 /** Run every check we can for one entry. Network failures leave a check null rather than failing it. */
 export async function checkEntry(e: LogEntry, cp?: Checkpoint | null): Promise<EntryCheck> {
@@ -94,6 +171,7 @@ export async function checkEntry(e: LogEntry, cp?: Checkpoint | null): Promise<E
     signature: await verifySignature(e.record),
     checkpoint: null,
     inclusion: null,
+    consistency: null,
   };
   try {
     const head = cp ?? ((await (await fetch(`${LOG_BASE}/checkpoint`, { cache: "no-store" })).json()) as Checkpoint);
@@ -101,6 +179,11 @@ export async function checkEntry(e: LogEntry, cp?: Checkpoint | null): Promise<E
       ? parseVerdict(wasm.verifyCheckpoint(JSON.stringify(head))).ok
       : await verifyEd25519(head.signer, head.sig, new TextEncoder().encode(head.signed_note));
     out.size = head.size;
+    if (out.checkpoint === true) {
+      const c = await checkConsistency(head);
+      out.consistency = c.ok;
+      out.pinnedSize = c.pinnedSize;
+    }
     if (e.index < head.size) {
       const p = await (await fetch(`${LOG_BASE}/v1/proof/inclusion?index=${e.index}&size=${head.size}`, { cache: "no-store" })).json();
       out.inclusion = p.leaf_hash === e.leaf_hash && (await verifyInclusion(e.leaf_hash, e.index, head.size, p.proof, head.root));

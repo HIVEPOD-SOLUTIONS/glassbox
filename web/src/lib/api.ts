@@ -94,17 +94,32 @@ export type Decision = {
   needs_human: boolean;
   log_index: number | null;
 };
+export type SignedApproval = {
+  case_id: string;
+  approval: {
+    case_id: string;
+    amount_usd: number;
+    recipient_commitment: string;
+    decision_leaf: string;
+    expires: string;
+    sig: string;
+  };
+};
 export type Tracking = {
   donation: { id: string; program: string; currency: string; amount: number; created_at: string };
   paid_out: number;
   entries: LogEntry[];
   anchor: LogEntry | null;
+  approvals?: SignedApproval[];
 };
+export type Charity = { id: string; name: string; root_did: string; rules_did: string; api_did: string };
+export type ConsistencyProof = { from: number; to: number; from_root: string; to_root: string; proof: string[] };
 
 export const getTreasury = () => get<Treasury>(API_BASE, "/v1/treasury");
 export const getPrograms = () => get<Program[]>(API_BASE, "/v1/programs");
 export const getRules = () => get<PublishedRule[]>(API_BASE, "/v1/rules");
 export const getTracking = (token: string) => get<Tracking>(API_BASE, `/track/${encodeURIComponent(token)}`);
+export const getCharity = () => get<Charity>(API_BASE, "/v1/charity");
 export const getCheckpoint = () => get<Checkpoint>(LOG_BASE, "/checkpoint");
 export const getEntry = (i: number) => get<LogEntry>(LOG_BASE, `/v1/entries/${i}`);
 

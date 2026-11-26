@@ -1,4 +1,4 @@
-import { jcs } from "./jcs";
+import { canonical } from "./canon";
 
 // PKCS#8 prefix for an Ed25519 private key; the 32-byte seed follows it.
 const PKCS8 = Uint8Array.from([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20]);
@@ -14,6 +14,6 @@ export async function signRecord<T extends { sig?: string }>(record: Omit<T, "si
   pkcs8.set(PKCS8);
   pkcs8.set(seed, PKCS8.length);
   const key = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, ["sign"]);
-  const sig = new Uint8Array(await crypto.subtle.sign("Ed25519", key, new TextEncoder().encode(jcs(record))));
+  const sig = new Uint8Array(await crypto.subtle.sign("Ed25519", key, new TextEncoder().encode(await canonical(record))));
   return { ...record, sig: "ed25519:" + btoa(String.fromCharCode(...sig)) } as T;
 }

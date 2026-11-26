@@ -79,6 +79,11 @@ func (a *App) track(w http.ResponseWriter, r *http.Request) error {
 	}
 	cases := []string{}
 	var paidOut float64
+	type signedApproval struct {
+		CaseID   string    `json:"case_id"`
+		Approval *Approval `json:"approval"`
+	}
+	approvals := []signedApproval{}
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		if err := tx.QueryRow(r.Context(), `SELECT id, program, currency, amount::float8, created_at FROM donations WHERE tracking_token_hash=$1`, hashToken(r.PathValue("token"))).
 			Scan(&don.ID, &don.Program, &don.Currency, &don.Amount, &don.At); err != nil {
@@ -99,7 +104,17 @@ func (a *App) track(w http.ResponseWriter, r *http.Request) error {
 			cases = append(cases, c)
 			paidOut += amt
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		// The rules service's signed approval for each paid case, so the browser can check it.
+		for _, c := range cases {
+			if ap, _, _, err := a.loadApproval(r.Context(), tx, c); err == nil {
+				approvals = append(approvals, signedApproval{CaseID: c, Approval: ap})
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -134,7 +149,7 @@ func (a *App) track(w http.ResponseWriter, r *http.Request) error {
 	}
 	lib.WriteJSON(w, http.StatusOK, map[string]any{
 		"donation": map[string]any{"id": don.ID, "program": don.Program, "currency": don.Currency, "amount": don.Amount, "created_at": don.At.UTC().Format(time.RFC3339)},
-		"paid_out": paidOut, "entries": entries, "anchor": anchor,
+		"paid_out": paidOut, "entries": entries, "anchor": anchor, "approvals": approvals,
 	})
 	return nil
 }

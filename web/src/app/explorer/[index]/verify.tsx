@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { LogEntry } from "@/lib/demo-data";
-import { checkEntry, type EntryCheck } from "@/lib/verify";
+import { checkEntry, forgetPinnedHead, type EntryCheck } from "@/lib/verify";
 import { BlockIcon, CheckIcon, ClockIcon } from "@/components/icons";
 
 const label = (v: boolean | "unsupported" | null, yes: string, no: string, unknown: string) =>
@@ -23,6 +23,12 @@ export function RecordVerify({ entry }: { entry: LogEntry }) {
     label(res.signature, "Signature verifies against the signer's key", "Signature does not verify", "This browser cannot check Ed25519 signatures yet"),
     label(res.checkpoint, "Checkpoint is signed by the log", "Checkpoint signature does not verify", "Checkpoint could not be checked"),
     label(res.inclusion, `Record is in the log at size ${res.size}`, "Record is not in the log", "Inclusion proof unavailable"),
+    label(
+      res.consistency,
+      `Log only grew since you last checked (size ${res.pinnedSize} to ${res.size})`,
+      `Log does not extend the head this browser saw at size ${res.pinnedSize}: history was rewritten, or the log was reset`,
+      "First visit: this head is now remembered, so the next check can prove the log only grew",
+    ),
   ];
 
   return (
@@ -39,6 +45,11 @@ export function RecordVerify({ entry }: { entry: LogEntry }) {
               {text as string}
             </p>
           ))}
+          {res?.consistency === false && (
+            <button className="btn btn-secondary" onClick={() => (forgetPinnedHead(), setRes(null))}>
+              Forget the remembered log head
+            </button>
+          )}
         </div>
       )}
     </section>
