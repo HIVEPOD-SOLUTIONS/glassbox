@@ -1,0 +1,674 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"regexp"
+	"sort"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"glassbox/lib"
+	"glassbox/lib/delegation"
+)
+
+func cents(usd float64) int64 { return lib.Cents(usd) }
+
+var currencyRe = regexp.MustCompile(`^[A-Z]{3,5}$`)
+
+// ---- donations and tracking ----
+
+func (a *App) createDonation(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Program  string  `json:"program"`
+		Amount   float64 `json:"amount"`
+		Currency string  `json:"currency"`
+		DonorRef string  `json:"donor_ref"`
+		ChainTx  string  `json:"chain_tx"`
+	}
+	if !lib.ReadJSON(w, r, &in) {
+		return nil
+	}
+	if in.Currency == "" {
+		in.Currency = "USD"
+	}
+	switch {
+	case !(in.Amount > 0) || in.Amount > 1e9 || cents(in.Amount) <= 0:
+		return fail(http.StatusBadRequest, "amount must be positive")
+	case !currencyRe.MatchString(in.Currency):
+		return fail(http.StatusBadRequest, "currency must be an upper-case code such as USD")
+	}
+	id, token := lib.NewID("don"), newToken("trk_")
+	var idx uint64
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		if _, _, err := a.activeRule(r.Context(), tx, in.Program); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `INSERT INTO donations (id, charity_id, program, amount, currency, donor_ref, tracking_token_hash, chain_tx)
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,NULLIF($8,''))`, id, a.charityID, in.Program, in.Amount, in.Currency, in.DonorRef, hashToken(token), in.ChainTx); err != nil {
+			return err
+		}
+		var err error
+		idx, _, err = a.record(r.Context(), a.apiKey, "donation.received", id, map[string]any{
+			"donation_id": id, "amount": in.Amount, "currency": in.Currency, "program": in.Program, "tracking_commitment": "sha256:" + hashToken(token)}, "")
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `UPDATE donations SET log_index=$2 WHERE id=$1`, id, int64(idx))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	lib.WriteJSON(w, http.StatusCreated, map[string]any{"donation_id": id, "tracking_token": token, "log_index": idx})
+	return nil
+}
+
+// track returns everything the log holds about where one donation went. The browser re-verifies
+// each record's signature and inclusion proof itself.
+func (a *App) track(w http.ResponseWriter, r *http.Request) error {
+	var don struct {
+		ID, Program, Currency string
+		Amount                float64
+		At                    time.Time
+	}
+	cases := []string{}
+	var paidOut float64
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		if err := tx.QueryRow(r.Context(), `SELECT id, program, currency, amount::float8, created_at FROM donations WHERE tracking_token_hash=$1`, hashToken(r.PathValue("token"))).
+			Scan(&don.ID, &don.Program, &don.Currency, &don.Amount, &don.At); err != nil {
+			return err
+		}
+		rows, err := tx.Query(r.Context(), `SELECT DISTINCT ap.id, al.amount::float8 FROM allocations al JOIN payouts p ON p.id=al.payout_id
+			JOIN decisions d ON d.id=p.decision_id JOIN applications ap ON ap.id=d.application_id WHERE al.donation_id=$1 AND p.status='sent'`, don.ID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c string
+			var amt float64
+			if err := rows.Scan(&c, &amt); err != nil {
+				return err
+			}
+			cases = append(cases, c)
+			paidOut += amt
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return err
+	}
+	byIndex := map[uint64]lib.Entry{}
+	for _, subject := range append([]string{don.ID}, cases...) {
+		es, err := a.ledger.Entries(r.Context(), 0, 500, subject, "")
+		if err != nil {
+			return err
+		}
+		for _, e := range es {
+			byIndex[e.Index] = e
+		}
+	}
+	entries := make([]lib.Entry, 0, len(byIndex))
+	var last uint64
+	for _, e := range byIndex {
+		entries = append(entries, e)
+		last = max(last, e.Index)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Index < entries[j].Index })
+
+	// The first anchor that covers the newest record.
+	var anchor *lib.Entry
+	if anchors, err := a.ledger.Entries(r.Context(), 0, 500, "", "checkpoint.anchor"); err == nil {
+		for i := range anchors {
+			if size, _ := anchors[i].Record.Body["log_size"].(float64); uint64(size) > last {
+				anchor = &anchors[i]
+				break
+			}
+		}
+	}
+	lib.WriteJSON(w, http.StatusOK, map[string]any{
+		"donation": map[string]any{"id": don.ID, "program": don.Program, "currency": don.Currency, "amount": don.Amount, "created_at": don.At.UTC().Format(time.RFC3339)},
+		"paid_out": paidOut, "entries": entries, "anchor": anchor,
+	})
+	return nil
+}
+
+func (a *App) treasury(w http.ResponseWriter, r *http.Request) error {
+	type prog struct {
+		ID      string  `json:"id"`
+		Donated float64 `json:"donated"`
+		PaidOut float64 `json:"paid_out"`
+		Balance float64 `json:"balance"`
+	}
+	byProg := map[string]*prog{}
+	get := func(id string) *prog {
+		if byProg[id] == nil {
+			byProg[id] = &prog{ID: id}
+		}
+		return byProg[id]
+	}
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `SELECT program, SUM(amount)::float8 FROM donations GROUP BY program`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var p string
+			var v float64
+			if err := rows.Scan(&p, &v); err != nil {
+				rows.Close()
+				return err
+			}
+			get(p).Donated = v
+		}
+		rows.Close()
+		rows, err = tx.Query(r.Context(), `SELECT ap.program, SUM(p.amount)::float8 FROM payouts p JOIN decisions d ON d.id=p.decision_id
+			JOIN applications ap ON ap.id=d.application_id WHERE p.status='sent' GROUP BY ap.program`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p string
+			var v float64
+			if err := rows.Scan(&p, &v); err != nil {
+				return err
+			}
+			get(p).PaidOut = v
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return err
+	}
+	out := []prog{}
+	var total prog
+	for _, p := range byProg {
+		p.Balance = p.Donated - p.PaidOut
+		total.Donated += p.Donated
+		total.PaidOut += p.PaidOut
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	lib.WriteJSON(w, http.StatusOK, map[string]any{"donated": total.Donated, "paid_out": total.PaidOut, "balance": total.Donated - total.PaidOut, "programs": out})
+	return nil
+}
+
+func (a *App) programs(w http.ResponseWriter, r *http.Request) error {
+	out := []map[string]any{}
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `SELECT DISTINCT ON (rule_id) rule_id, version, body FROM rules WHERE status='published' ORDER BY rule_id, version DESC`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var v int
+			var body []byte
+			if err := rows.Scan(&id, &v, &body); err != nil {
+				return err
+			}
+			c, err := ParseRule(body)
+			if err != nil {
+				return err
+			}
+			out = append(out, map[string]any{"id": id, "description": c.def.Description, "rule": id + "@" + itoa(v), "human_review_above_usd": c.def.HumanReviewAbove})
+		}
+		return rows.Err()
+	})
+	lib.WriteJSON(w, http.StatusOK, out)
+	return err
+}
+
+func (a *App) charity(w http.ResponseWriter, r *http.Request) error {
+	var name string
+	if err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(), `SELECT name FROM charities WHERE id=$1`, a.charityID).Scan(&name)
+	}); err != nil {
+		return err
+	}
+	lib.WriteJSON(w, http.StatusOK, map[string]string{"id": a.charityID, "name": name, "root_did": a.charityDID, "rules_did": a.rulesKey.DID, "api_did": a.apiKey.DID})
+	return nil
+}
+
+// ---- delegations ----
+
+type delegationIn struct {
+	AgentDID   string   `json:"agent_did"`
+	Tools      []string `json:"tools"`
+	PerTxUSD   float64  `json:"per_tx_usd"`
+	PerPeriod  float64  `json:"per_period_usd"`
+	PeriodSecs int64    `json:"period_secs"`
+	TTLSecs    int64    `json:"ttl_secs"`
+}
+
+func (a *App) createDelegation(w http.ResponseWriter, r *http.Request, s Staff) error {
+	var in delegationIn
+	if !lib.ReadJSON(w, r, &in) {
+		return nil
+	}
+	if _, err := lib.PubFromDID(in.AgentDID); err != nil {
+		return fail(http.StatusBadRequest, "agent_did: %v", err)
+	}
+	if in.TTLSecs == 0 {
+		in.TTLSecs = 24 * 3600 // tokens are short-lived (spec 9)
+	}
+	if in.TTLSecs < 60 || in.TTLSecs > 7*24*3600 {
+		return fail(http.StatusBadRequest, "ttl_secs must be between 60 and 604800")
+	}
+	caps := delegation.Caps{Tools: in.Tools, PerTxCents: cents(in.PerTxUSD), PerPeriodCents: cents(in.PerPeriod), PeriodSecs: in.PeriodSecs}
+	expiry := time.Now().Add(time.Duration(in.TTLSecs) * time.Second).UTC().Truncate(time.Second)
+	token, err := delegation.Issue(a.charityKey.Priv, in.AgentDID, caps, expiry)
+	if err != nil {
+		return fail(http.StatusUnprocessableEntity, "%v", err)
+	}
+	id, th := lib.NewID("dlg"), lib.SHA256Hex(token)
+	capsJSON, _ := json.Marshal(caps)
+	var idx uint64
+	err = a.tx(r.Context(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO delegations (id, charity_id, agent_did, token_hash, caps, expires_at) VALUES ($1,$2,$3,$4,$5,$6)`,
+			id, a.charityID, in.AgentDID, th, capsJSON, expiry); err != nil {
+			return err
+		}
+		var err error
+		idx, _, err = a.record(r.Context(), a.charityKey, "delegation.grant", id, map[string]any{
+			"delegation_id": id, "agent": in.AgentDID, "token_hash": th, "granted_by": s.ID,
+			"caps":   map[string]any{"tools": caps.Tools, "per_tx_usd": in.PerTxUSD, "per_period_usd": in.PerPeriod, "period_secs": in.PeriodSecs},
+			"expiry": expiry.Format(time.RFC3339)}, "")
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(r.Context(), `UPDATE delegations SET log_index=$2 WHERE id=$1`, id, int64(idx))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	// The token is returned once; only its hash is stored.
+	lib.WriteJSON(w, http.StatusCreated, map[string]any{"id": id, "token": base64.URLEncoding.EncodeToString(token), "token_hash": th, "expires_at": expiry, "log_index": idx})
+	return nil
+}
+
+func (a *App) revokeDelegation(w http.ResponseWriter, r *http.Request, s Staff) error {
+	id := r.PathValue("id")
+	var idx uint64
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		var th string
+		var revoked *time.Time
+		if err := tx.QueryRow(r.Context(), `SELECT token_hash, revoked_at FROM delegations WHERE id=$1 FOR UPDATE`, id).Scan(&th, &revoked); err != nil {
+			return err
+		}
+		if revoked != nil {
+			return fail(http.StatusConflict, "already revoked")
+		}
+		if _, err := tx.Exec(r.Context(), `UPDATE delegations SET revoked_at=now() WHERE id=$1`, id); err != nil {
+			return err
+		}
+		var err error
+		idx, _, err = a.record(r.Context(), a.charityKey, "delegation.revoke", id, map[string]any{"delegation_id": id, "token_hash": th, "revoked_by": s.ID}, "")
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	lib.WriteJSON(w, http.StatusOK, map[string]any{"id": id, "status": "revoked", "log_index": idx})
+	return nil
+}
+
+func (a *App) listDelegations(w http.ResponseWriter, r *http.Request, _ Staff) error {
+	out := []map[string]any{}
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `SELECT d.id, d.agent_did, d.caps, d.expires_at, d.revoked_at, d.log_index,
+			COALESCE((SELECT SUM(p.amount) FROM payouts p WHERE p.status IN ('sent','pending')
+				AND p.created_at > now() - make_interval(secs => COALESCE((d.caps->>'period_secs')::int, 0))),0)::float8
+			FROM delegations d ORDER BY d.expires_at DESC`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, agent string
+			var caps []byte
+			var exp time.Time
+			var rev *time.Time
+			var idx *int64
+			var spent float64
+			if err := rows.Scan(&id, &agent, &caps, &exp, &rev, &idx, &spent); err != nil {
+				return err
+			}
+			out = append(out, map[string]any{"id": id, "agent_did": agent, "caps": json.RawMessage(caps), "expires_at": exp, "revoked_at": rev, "log_index": idx, "spent_in_period_usd": spent})
+		}
+		return rows.Err()
+	})
+	lib.WriteJSON(w, http.StatusOK, out)
+	return err
+}
+
+// ---- internal: trusted facts for the gateway ----
+
+// PayoutContext is everything the gateway may treat as true about a payout request. It comes
+// from the database and the rules service's signed approval, never from the agent.
+type PayoutContext struct {
+	DelegationID      string          `json:"delegation_id"`
+	Known             bool            `json:"delegation_known"`
+	Revoked           bool            `json:"revoked"`
+	Caps              delegation.Caps `json:"caps"`
+	Approval          *Approval       `json:"approval,omitempty"`
+	ApprovalValid     bool            `json:"approval_valid"`
+	ApprovalProblem   string          `json:"approval_problem,omitempty"`
+	AmountCents       int64           `json:"amount_cents"`
+	RecipientVerified bool            `json:"recipient_verified"`
+	PeriodTotalCents  int64           `json:"period_total_cents"` // sent + pending in the period, excluding this payout
+	AlreadyPaid       bool            `json:"already_paid"`
+}
+
+func (a *App) loadApproval(ctx context.Context, tx pgx.Tx, caseID string) (ap *Approval, decisionID string, usedAt *time.Time, err error) {
+	var payload []byte
+	err = tx.QueryRow(ctx, `SELECT a.payload, a.decision_id, a.used_at FROM approvals a JOIN decisions d ON d.id=a.decision_id
+		WHERE d.application_id=$1 ORDER BY a.expires_at DESC LIMIT 1`, caseID).Scan(&payload, &decisionID, &usedAt)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	ap = &Approval{}
+	return ap, decisionID, usedAt, json.Unmarshal(payload, ap)
+}
+
+func (a *App) payoutContext(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		CaseID    string `json:"case_id"`
+		TokenHash string `json:"token_hash"`
+	}
+	if !lib.ReadJSON(w, r, &in) {
+		return nil
+	}
+	pc := PayoutContext{}
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		var caps []byte
+		var exp time.Time
+		var revoked *time.Time
+		err := tx.QueryRow(r.Context(), `SELECT id, caps, expires_at, revoked_at FROM delegations WHERE token_hash=$1`, in.TokenHash).Scan(&pc.DelegationID, &caps, &exp, &revoked)
+		if err == nil {
+			pc.Known, pc.Revoked = true, revoked != nil || time.Now().After(exp)
+			_ = json.Unmarshal(caps, &pc.Caps)
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		ap, decisionID, used, err := a.loadApproval(r.Context(), tx, in.CaseID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			pc.ApprovalProblem = "no approval exists for this case"
+			return nil
+		} else if err != nil {
+			return err
+		}
+		pc.Approval = ap
+		pc.AmountCents = cents(ap.AmountUSD)
+		if err := ap.Verify(a.rulesKey.DID, in.CaseID, time.Now()); err != nil {
+			pc.ApprovalProblem = err.Error()
+		} else if used != nil {
+			pc.ApprovalProblem = "approval already used"
+		} else {
+			pc.ApprovalValid = true
+		}
+		var ident string
+		if err := tx.QueryRow(r.Context(), `SELECT r.identity_status FROM applications ap JOIN recipients r ON r.id=ap.recipient_id WHERE ap.id=$1`, in.CaseID).Scan(&ident); err != nil {
+			return err
+		}
+		pc.RecipientVerified = ident == "verified"
+		if err := tx.QueryRow(r.Context(), `SELECT COALESCE(SUM(amount),0)*100 FROM payouts WHERE status IN ('sent','pending') AND created_at > now() - make_interval(secs => $1)`,
+			float64(pc.Caps.PeriodSecs)).Scan(&pc.PeriodTotalCents); err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM payouts WHERE decision_id=$1 AND status='sent'`, decisionID).Scan(&n); err != nil {
+			return err
+		}
+		pc.AlreadyPaid = n > 0
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	lib.WriteJSON(w, http.StatusOK, pc)
+	return nil
+}
+
+// delegationStatus lets the gateway check revocation for tools that move no money.
+func (a *App) delegationStatus(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		TokenHash string `json:"token_hash"`
+	}
+	if !lib.ReadJSON(w, r, &in) {
+		return nil
+	}
+	out := map[string]any{"known": false, "revoked": false}
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		var id string
+		var exp time.Time
+		var revoked *time.Time
+		var caps []byte
+		err := tx.QueryRow(r.Context(), `SELECT id, expires_at, revoked_at, caps FROM delegations WHERE token_hash=$1`, in.TokenHash).Scan(&id, &exp, &revoked, &caps)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		out = map[string]any{"known": true, "delegation_id": id, "revoked": revoked != nil || time.Now().After(exp), "caps": json.RawMessage(caps)}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	lib.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+type reserveIn struct {
+	CaseID         string `json:"case_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+	Rail           string `json:"rail"`
+}
+
+// reservePayout creates the one payout row a decision can ever have. The amount comes from the
+// signed approval. Retrying returns the existing row; only a failed payout is re-armed.
+func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
+	var in reserveIn
+	if !lib.ReadJSON(w, r, &in) {
+		return nil
+	}
+	if in.CaseID == "" || in.IdempotencyKey == "" || in.Rail == "" {
+		return fail(http.StatusBadRequest, "case_id, idempotency_key and rail are required")
+	}
+	out := map[string]any{}
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		ap, decisionID, used, err := a.loadApproval(r.Context(), tx, in.CaseID)
+		if err != nil {
+			return err
+		}
+		var id, status string
+		var txRef *string
+		var amount float64
+		err = tx.QueryRow(r.Context(), `SELECT id, status, tx_ref, amount::float8 FROM payouts WHERE decision_id=$1 FOR UPDATE`, decisionID).Scan(&id, &status, &txRef, &amount)
+		switch {
+		case err == nil:
+			existing := true
+			if status == "failed" {
+				if _, err := tx.Exec(r.Context(), `UPDATE payouts SET status='pending' WHERE id=$1`, id); err != nil {
+					return err
+				}
+				status, existing = "pending", false
+			}
+			out = map[string]any{"payout_id": id, "status": status, "existing": existing, "tx_ref": txRef, "amount_usd": amount}
+			return nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+		if used != nil {
+			return fail(http.StatusConflict, "approval already used")
+		}
+		var program string
+		if err := tx.QueryRow(r.Context(), `SELECT program FROM applications WHERE id=$1`, in.CaseID).Scan(&program); err != nil {
+			return err
+		}
+		var available float64
+		if err := tx.QueryRow(r.Context(), `SELECT COALESCE((SELECT SUM(amount) FROM donations WHERE program=$1),0)::float8
+			- COALESCE((SELECT SUM(p.amount) FROM payouts p JOIN decisions d ON d.id=p.decision_id JOIN applications x ON x.id=d.application_id
+				WHERE x.program=$1 AND p.status IN ('sent','pending')),0)::float8`, program).Scan(&available); err != nil {
+			return err
+		}
+		if cents(available) < cents(ap.AmountUSD) {
+			return fail(http.StatusConflict, "insufficient funds in the %s pool", program)
+		}
+		id = lib.NewID("pay")
+		_, err = tx.Exec(r.Context(), `INSERT INTO payouts (id, charity_id, decision_id, amount, rail, idempotency_key, status) VALUES ($1,$2,$3,$4,$5,$6,'pending')`,
+			id, a.charityID, decisionID, ap.AmountUSD, in.Rail, in.IdempotencyKey)
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.Code == "23505" {
+			return fail(http.StatusConflict, "idempotency key already used for another payout")
+		}
+		out = map[string]any{"payout_id": id, "status": "pending", "existing": false, "amount_usd": ap.AmountUSD}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	lib.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// completePayout records the connector's result. On success the approval is spent, the case is
+// marked paid and the money is traced back to the donations that funded it (first in, first out).
+func (a *App) completePayout(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Status   string `json:"status"` // sent | failed
+		TxRef    string `json:"tx_ref"`
+		LogIndex *int64 `json:"log_index"`
+	}
+	if !lib.ReadJSON(w, r, &in) {
+		return nil
+	}
+	if in.Status != "sent" && in.Status != "failed" {
+		return fail(http.StatusBadRequest, "status must be sent or failed")
+	}
+	id := r.PathValue("id")
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		var decisionID, status, appID, program string
+		var amount float64
+		if err := tx.QueryRow(r.Context(), `SELECT p.decision_id, p.status, p.amount::float8, d.application_id, ap.program
+			FROM payouts p JOIN decisions d ON d.id=p.decision_id JOIN applications ap ON ap.id=d.application_id WHERE p.id=$1 FOR UPDATE OF p`, id).
+			Scan(&decisionID, &status, &amount, &appID, &program); err != nil {
+			return err
+		}
+		if status == "sent" {
+			return nil // idempotent
+		}
+		if in.Status == "failed" {
+			_, err := tx.Exec(r.Context(), `UPDATE payouts SET status='failed' WHERE id=$1`, id)
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `UPDATE payouts SET status='sent', tx_ref=$2, log_index=$3 WHERE id=$1`, id, in.TxRef, in.LogIndex); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `UPDATE approvals SET used_at=now() WHERE decision_id=$1`, decisionID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `UPDATE applications SET status='paid' WHERE id=$1`, appID); err != nil {
+			return err
+		}
+		rows, err := tx.Query(r.Context(), `SELECT d.id, (d.amount - COALESCE((SELECT SUM(al.amount) FROM allocations al WHERE al.donation_id=d.id),0))::float8
+			FROM donations d WHERE d.program=$1 ORDER BY d.created_at, d.id FOR UPDATE OF d`, program)
+		if err != nil {
+			return err
+		}
+		type slot struct {
+			id  string
+			rem float64
+		}
+		var slots []slot
+		for rows.Next() {
+			var s slot
+			if err := rows.Scan(&s.id, &s.rem); err != nil {
+				rows.Close()
+				return err
+			}
+			slots = append(slots, s)
+		}
+		rows.Close()
+		left := cents(amount)
+		for _, s := range slots {
+			if left <= 0 {
+				break
+			}
+			take := min(left, cents(s.rem))
+			if take <= 0 {
+				continue
+			}
+			if _, err := tx.Exec(r.Context(), `INSERT INTO allocations (id, charity_id, donation_id, payout_id, amount) VALUES ($1,$2,$3,$4,$5)`,
+				lib.NewID("alc"), a.charityID, s.id, id, float64(take)/100); err != nil {
+				return err
+			}
+			left -= take
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	lib.WriteJSON(w, http.StatusOK, map[string]string{"status": in.Status})
+	return nil
+}
+
+// recordAgentAction stores the gateway's audit row (the signed record is on the log).
+func (a *App) recordAgentAction(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		DelegationID string `json:"delegation_id"`
+		Tool         string `json:"tool"`
+		ArgsHash     string `json:"args_hash"`
+		ResultHash   string `json:"result_hash"`
+		Decision     string `json:"decision"`
+		FailedCheck  string `json:"failed_check"`
+		LogIndex     *int64 `json:"log_index"`
+	}
+	if !lib.ReadJSON(w, r, &in) {
+		return nil
+	}
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), `INSERT INTO agent_actions (id, charity_id, delegation_id, tool, args_hash, result_hash, decision, failed_check, log_index)
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,NULLIF($8,''),$9)`, lib.NewID("act"), a.charityID, in.DelegationID, in.Tool, in.ArgsHash, in.ResultHash, in.Decision, in.FailedCheck, in.LogIndex)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *App) listActions(w http.ResponseWriter, r *http.Request, _ Staff) error {
+	out := []map[string]any{}
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `SELECT delegation_id, tool, decision, COALESCE(failed_check,''), log_index, ts FROM agent_actions ORDER BY ts DESC LIMIT 200`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var dlg, tool, dec, fc string
+			var idx *int64
+			var ts time.Time
+			if err := rows.Scan(&dlg, &tool, &dec, &fc, &idx, &ts); err != nil {
+				return err
+			}
+			out = append(out, map[string]any{"delegation_id": dlg, "tool": tool, "decision": dec, "failed_check": fc, "log_index": idx, "ts": ts.UTC().Format(time.RFC3339)})
+		}
+		return rows.Err()
+	})
+	lib.WriteJSON(w, http.StatusOK, out)
+	return err
+}

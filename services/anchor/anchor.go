@@ -1,0 +1,225 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"glassbox/lib"
+)
+
+// Anchorer writes a checkpoint to an external chain and returns the tx hash. The chain is behind
+// this interface so other connectors can be added without touching the core.
+type Anchorer interface {
+	Chain() string
+	Anchor(ctx context.Context, cp lib.Checkpoint) (txHash string, err error)
+}
+
+// MockAnchorer is the local-development chain: it records nothing anywhere and says so in the tx hash.
+type MockAnchorer struct{}
+
+func (MockAnchorer) Chain() string { return "mock" }
+
+func (MockAnchorer) Anchor(_ context.Context, cp lib.Checkpoint) (string, error) {
+	h := lib.SHA256Hex([]byte(cp.Note))
+	return "MOCK-" + h[7:23], nil
+}
+
+// MEAnchorer will execute glassbox-anchor's Anchor message on ME Network. It stays unwired until
+// the chain details in docs/verify-checklist.md are confirmed.
+type MEAnchorer struct{ RPCURL, Contract string }
+
+func (MEAnchorer) Chain() string { return "me-testnet" }
+
+func (a MEAnchorer) Anchor(context.Context, lib.Checkpoint) (string, error) {
+	if a.RPCURL == "" || a.Contract == "" {
+		return "", errors.New("ME anchorer is not configured (ME_RPC_URL, ME_ANCHOR_CONTRACT)")
+	}
+	return "", errors.New("ME anchorer not implemented: confirm the anchor contract interface first")
+}
+
+// State survives restarts so a checkpoint is never anchored twice.
+type State struct {
+	AnchoredSize uint64 `json:"anchored_size"` // size of the last checkpoint anchored
+	AnchoredRoot string `json:"anchored_root"`
+	SeenSize     uint64 `json:"seen_size"` // log size right after our own checkpoint.anchor record
+	TxHash       string `json:"tx_hash"`
+	AnchoredAt   string `json:"anchored_at"`
+}
+
+type Worker struct {
+	log       *lib.LogClient
+	logURL    string
+	logSigner string // expected checkpoint signer DID
+	signer    *lib.Signer
+	charity   string
+	anchorer  Anchorer
+	every     time.Duration
+	minNew    uint64 // anchor early once this many new records exist
+	statePath string
+	httpc     *http.Client
+
+	mu       sync.Mutex
+	state    State
+	lastTick time.Time
+	lastErr  string
+}
+
+func (w *Worker) load() error {
+	if w.statePath == "" {
+		return nil
+	}
+	b, err := os.ReadFile(w.statePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &w.state)
+}
+
+func (w *Worker) save() error {
+	if w.statePath == "" {
+		return nil
+	}
+	b, _ := json.Marshal(w.state)
+	tmp := w.statePath + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o640); err != nil {
+		return err
+	}
+	return os.Rename(tmp, w.statePath)
+}
+
+// Tick checks the log and anchors its head when it has moved. force skips the "enough records"
+// threshold, which the timer sets.
+func (w *Worker) Tick(ctx context.Context, force bool) error {
+	cp, err := w.log.Checkpoint(ctx)
+	if err != nil {
+		return fmt.Errorf("fetch checkpoint: %w", err)
+	}
+	if err := cp.Verify(); err != nil {
+		return fmt.Errorf("checkpoint is not validly signed: %w", err)
+	}
+	if w.logSigner != "" && cp.Signer != w.logSigner {
+		return fmt.Errorf("checkpoint signed by %s, expected the log's key %s", cp.Signer, w.logSigner)
+	}
+	w.mu.Lock()
+	st := w.state
+	w.mu.Unlock()
+
+	// Records added since the last anchor, not counting our own checkpoint.anchor record.
+	if cp.Size <= st.SeenSize {
+		return nil
+	}
+	if !force && cp.Size-st.SeenSize < w.minNew {
+		return nil
+	}
+
+	// The log must only ever have grown: check the new head against the last one we anchored.
+	if st.AnchoredSize > 0 {
+		var proof struct {
+			FromRoot string   `json:"from_root"`
+			ToRoot   string   `json:"to_root"`
+			Proof    []string `json:"proof"`
+		}
+		url := fmt.Sprintf("%s/v1/proof/consistency?from=%d&to=%d", w.logURL, st.AnchoredSize, cp.Size)
+		if err := w.getJSON(ctx, url, &proof); err != nil {
+			return fmt.Errorf("consistency proof: %w", err)
+		}
+		r1, e1 := lib.ParseHash(st.AnchoredRoot)
+		r2, e2 := lib.ParseHash(cp.Root)
+		path := make([][]byte, len(proof.Proof))
+		for i, p := range proof.Proof {
+			b, err := lib.ParseHash(p)
+			if err != nil {
+				return err
+			}
+			path[i] = b
+		}
+		if e1 != nil || e2 != nil || !lib.VerifyConsistency(st.AnchoredSize, cp.Size, r1, r2, path) {
+			return fmt.Errorf("LOG INCONSISTENCY: the head at size %d is not an extension of the head anchored at size %d; refusing to anchor", cp.Size, st.AnchoredSize)
+		}
+	}
+
+	tx, err := w.anchorer.Anchor(ctx, cp)
+	if err != nil {
+		return fmt.Errorf("anchor on %s: %w", w.anchorer.Chain(), err)
+	}
+	rec := lib.NewRecord("checkpoint.anchor", w.charity, "log_"+cp.LogID, map[string]any{
+		"log_id": cp.LogID, "log_size": cp.Size, "root_hash": cp.Root, "chain": w.anchorer.Chain(), "tx_hash": tx, "checkpoint_signer": cp.Signer})
+	if err := rec.Sign(w.signer); err != nil {
+		return err
+	}
+	res, err := w.log.Append(ctx, rec)
+	if err != nil {
+		// The anchor happened; remember it so we do not anchor the same head again.
+		w.mu.Lock()
+		w.state = State{AnchoredSize: cp.Size, AnchoredRoot: cp.Root, SeenSize: st.SeenSize, TxHash: tx, AnchoredAt: time.Now().UTC().Format(time.RFC3339)}
+		_ = w.save()
+		w.mu.Unlock()
+		return fmt.Errorf("anchored at %s (%s) but could not log it: %w", tx, w.anchorer.Chain(), err)
+	}
+	w.mu.Lock()
+	w.state = State{AnchoredSize: cp.Size, AnchoredRoot: cp.Root, SeenSize: res.Index + 1, TxHash: tx, AnchoredAt: time.Now().UTC().Format(time.RFC3339)}
+	err = w.save()
+	w.mu.Unlock()
+	log.Printf("anchored log size %d on %s: %s (record %d)", cp.Size, w.anchorer.Chain(), tx, res.Index)
+	return err
+}
+
+func (w *Worker) getJSON(ctx context.Context, url string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := w.httpc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: %d %s", url, resp.StatusCode, b)
+	}
+	return json.Unmarshal(b, out)
+}
+
+// Run polls the log: it anchors every `every`, or sooner once `minNew` records have piled up.
+func (w *Worker) Run(ctx context.Context, poll time.Duration) {
+	var lastAnchor = time.Now()
+	t := time.NewTicker(poll)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			force := time.Since(lastAnchor) >= w.every
+			err := w.Tick(ctx, force)
+			w.mu.Lock()
+			w.lastTick, w.lastErr = time.Now(), ""
+			if err != nil {
+				w.lastErr = err.Error()
+			}
+			w.mu.Unlock()
+			if err != nil {
+				log.Printf("anchor: %v", err)
+			} else if force {
+				lastAnchor = time.Now()
+			}
+		}
+	}
+}
+
+func (w *Worker) status(rw http.ResponseWriter, _ *http.Request) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	lib.WriteJSON(rw, http.StatusOK, map[string]any{"chain": w.anchorer.Chain(), "state": w.state, "last_tick": w.lastTick, "last_error": w.lastErr})
+}

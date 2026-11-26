@@ -1,0 +1,9 @@
+# Intake agent writes unconfirmed facts into the case API. The applicant confirms them later.
+tool: facts.save_draft
+image: ghcr.io/glassbox/tools/facts-save-draft@sha256:REPLACE_WITH_DIGEST
+runtime: runsc
+network: ["api.internal:8080"]
+filesystem: read_only
+secrets: []
+timeout_s: 10
+memory_mb: 128

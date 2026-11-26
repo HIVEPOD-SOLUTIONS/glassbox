@@ -1,56 +1,65 @@
-// Command anchor is a worker that, every N seconds or M records, fetches the
-// latest signed checkpoint from the log service and anchors it on ME Network
-// via the glassbox-anchor contract, then logs checkpoint.anchor.
-//
-// The chain is behind the Anchorer interface so other connectors can be added
-// without touching the core.
+// Command anchor is a worker that, every N seconds or M records, fetches the latest signed
+// checkpoint from the log service, checks it (signature, and a consistency proof against the last
+// head it anchored, so a rewritten log is caught), anchors it on a chain through the Anchorer
+// interface and logs checkpoint.anchor. See spec sections 7 and 10.1.
 package main
 
 import (
 	"context"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
+	"path/filepath"
 	"time"
+
+	"glassbox/lib"
 )
 
-// Checkpoint is a signed log head.
-type Checkpoint struct {
-	LogID      string
-	Size       uint64
-	Root       []byte
-	SignedNote string
-}
-
-// Anchorer writes a checkpoint to an external chain and returns the tx hash.
-type Anchorer interface {
-	Anchor(ctx context.Context, cp Checkpoint) (txHash string, err error)
-}
-
 func main() {
-	every := time.Duration(envInt("ANCHOR_EVERY_SECONDS", 300)) * time.Second
+	signer, err := lib.SignerFromEnv(lib.RoleAnchor)
+	if err != nil {
+		log.Fatal(err)
+	}
+	logSigner := os.Getenv("LOG_SIGNER_DID")
+	if logSigner == "" && os.Getenv("GLASSBOX_DEV_KEYS") == "1" {
+		logSigner = lib.DevSigner(lib.RoleLog).DID
+	}
+	if logSigner == "" {
+		log.Fatal("LOG_SIGNER_DID is required: the anchor must know which key signs the log's checkpoints")
+	}
+	charity := os.Getenv("CHARITY_DID")
+	if charity == "" && os.Getenv("GLASSBOX_DEV_KEYS") == "1" {
+		charity = lib.DevSigner(lib.RoleCharity).DID
+	}
+	if charity == "" {
+		log.Fatal("CHARITY_DID is required")
+	}
+
+	var anchorer Anchorer = MockAnchorer{}
+	if os.Getenv("ANCHOR_CHAIN") == "me" {
+		anchorer = MEAnchorer{RPCURL: os.Getenv("ME_RPC_URL"), Contract: os.Getenv("ME_ANCHOR_CONTRACT")}
+	}
+	logURL := lib.EnvOr("LOG_URL", "http://localhost:8081")
+	dataDir := lib.EnvOr("ANCHOR_DATA_DIR", "./data")
+	_ = os.MkdirAll(dataDir, 0o750)
+	w := &Worker{
+		log: lib.NewLogClient(logURL, os.Getenv("INTERNAL_TOKEN")), logURL: logURL, logSigner: logSigner, signer: signer, charity: charity,
+		anchorer: anchorer, every: time.Duration(lib.EnvInt("ANCHOR_EVERY_SECONDS", 300)) * time.Second,
+		minNew: uint64(lib.EnvInt("ANCHOR_EVERY_RECORDS", 100)), statePath: filepath.Join(dataDir, "state.json"), httpc: &http.Client{Timeout: 15 * time.Second},
+	}
+	if err := w.load(); err != nil {
+		log.Fatal(err)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-
-	log.Printf("anchor worker: every %s", every)
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			// TODO: GET {LOG_URL}/checkpoint; skip if size <= last anchored;
-			// call the ME connector; append checkpoint.anchor; publish checkpoint.anchored.
-			log.Println("anchor tick (not implemented)")
-		}
-	}
-}
-
-func envInt(k string, def int) int {
-	if v, err := strconv.Atoi(os.Getenv(k)); err == nil && v > 0 {
-		return v
-	}
-	return def
+	go func() {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /healthz", func(rw http.ResponseWriter, _ *http.Request) { rw.Write([]byte("ok")) })
+		mux.HandleFunc("GET /status", w.status)
+		lib.Serve("anchor status", lib.EnvOr("ANCHOR_ADDR", ":8083"), mux)
+	}()
+	log.Printf("anchor worker: chain %s, every %s or %d records, signer %s", anchorer.Chain(), w.every, w.minNew, signer.DID)
+	w.Run(ctx, time.Duration(lib.EnvInt("ANCHOR_POLL_SECONDS", 5))*time.Second)
 }

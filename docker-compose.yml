@@ -1,4 +1,5 @@
 # Local stack. Infra plus the Go services; agents, web and a model server get added as they become runnable.
+# The API applies its own migrations on start. GLASSBOX_DEV_KEYS=1 (from .env) derives insecure dev keys.
 name: glassbox
 
 services:
@@ -11,7 +12,6 @@ services:
     ports: ["5432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./services/api/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-glassbox}"]
       interval: 5s
@@ -36,13 +36,19 @@ services:
     volumes: [miniodata:/data]
 
   log:
-    build: ./services/log
+    build:
+      context: .
+      dockerfile: services/log/Dockerfile
     env_file: [.env]
     ports: ["8081:8081"]
+    volumes: [logdata:/data]
+    environment: { LOG_DATA_DIR: /data }
     depends_on: [minio, nats]
 
   api:
-    build: ./services/api
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
     env_file: [.env]
     ports: ["8080:8080"]
     depends_on:
@@ -50,16 +56,24 @@ services:
       log: { condition: service_started }
 
   gateway:
-    build: ./services/gateway
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
     env_file: [.env]
     ports: ["8082:8082"]
     depends_on: [valkey, log]
 
   anchor:
-    build: ./services/anchor
+    build:
+      context: .
+      dockerfile: services/anchor/Dockerfile
     env_file: [.env]
+    volumes: [anchordata:/data]
+    environment: { ANCHOR_DATA_DIR: /data }
     depends_on: [log]
 
 volumes:
+  logdata:
+  anchordata:
   pgdata:
   miniodata:

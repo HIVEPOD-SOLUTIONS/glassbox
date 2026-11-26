@@ -1,6 +1,7 @@
 go 1.23
 
 use (
+	./lib
 	./services/log
 	./services/api
 	./services/gateway

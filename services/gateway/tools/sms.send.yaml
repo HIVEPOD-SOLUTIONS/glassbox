@@ -1,0 +1,9 @@
+# Sandbox profile for the sms.send tool. SMS_PROVIDER=simulator keeps messages in memory.
+tool: sms.send
+image: ghcr.io/glassbox/tools/sms-send@sha256:REPLACE_WITH_DIGEST
+runtime: runsc
+network: ["api.africastalking.com:443"]
+filesystem: read_only
+secrets: ["sms_api_key"]
+timeout_s: 10
+memory_mb: 128

@@ -1,0 +1,119 @@
+/**
+ * Client for the Glassbox API and log services. Server components call them from the Next server
+ * (API_URL / LOG_URL, which may be internal hostnames); browsers use the NEXT_PUBLIC_ ones.
+ * Reads return null when a service is unreachable so a page can say so instead of crashing.
+ */
+import type { LogEntry } from "./demo-data";
+
+const isServer = typeof window === "undefined";
+export const API_BASE =
+  (isServer ? process.env.API_URL : undefined) ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080";
+export const LOG_BASE =
+  (isServer ? process.env.LOG_URL : undefined) ?? process.env.NEXT_PUBLIC_LOG_URL ?? "http://localhost:8081";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+
+export async function get<T>(base: string, path: string): Promise<T | null> {
+  try {
+    const res = await fetch(base + path, { cache: "no-store" });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** Throws ApiError with the service's own message, which is written to be shown to people. */
+export async function send<T>(path: string, body: unknown, headers: Record<string, string> = {}): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(API_BASE + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body ?? {}),
+    });
+  } catch {
+    throw new ApiError("Could not reach the Glassbox service. Please try again.", 0);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error ?? `Request failed (${res.status})`, res.status);
+  return data as T;
+}
+
+export type Treasury = {
+  donated: number;
+  paid_out: number;
+  balance: number;
+  programs: { id: string; donated: number; paid_out: number; balance: number }[];
+};
+export type Program = { id: string; description: string; rule: string; human_review_above_usd: number };
+export type PublishedRule = {
+  id: string;
+  rule_id: string;
+  version: number;
+  status: "published" | "retired";
+  approved_by: string;
+  sig: string;
+  log_index: number | null;
+  source_hash: string;
+  rule: {
+    rule_id: string;
+    version: number;
+    description: string;
+    eligible: string;
+    amount: string;
+    reasons: Record<string, string>;
+    human_review_above_usd: number;
+    approved_by?: string;
+    effective_from: string;
+  };
+};
+export type Checkpoint = {
+  log_id: string;
+  size: number;
+  root: string;
+  ts: string;
+  signer: string;
+  sig: string;
+  signed_note: string;
+};
+export type Decision = {
+  id: string;
+  case_id: string;
+  outcome: "approved" | "denied";
+  amount: number;
+  reason_code: string;
+  reason_text: string;
+  needs_human: boolean;
+  log_index: number | null;
+};
+export type Tracking = {
+  donation: { id: string; program: string; currency: string; amount: number; created_at: string };
+  paid_out: number;
+  entries: LogEntry[];
+  anchor: LogEntry | null;
+};
+
+export const getTreasury = () => get<Treasury>(API_BASE, "/v1/treasury");
+export const getPrograms = () => get<Program[]>(API_BASE, "/v1/programs");
+export const getRules = () => get<PublishedRule[]>(API_BASE, "/v1/rules");
+export const getTracking = (token: string) => get<Tracking>(API_BASE, `/track/${encodeURIComponent(token)}`);
+export const getCheckpoint = () => get<Checkpoint>(LOG_BASE, "/checkpoint");
+export const getEntry = (i: number) => get<LogEntry>(LOG_BASE, `/v1/entries/${i}`);
+
+/** Newest-first window of the log. */
+export async function recentEntries(n: number, type = ""): Promise<{ size: number; entries: LogEntry[] } | null> {
+  const cp = await getCheckpoint();
+  if (!cp) return null;
+  const q = type ? `&type=${encodeURIComponent(type)}` : "";
+  const from = type ? 0 : Math.max(0, cp.size - n);
+  const res = await get<{ size: number; entries: LogEntry[] }>(LOG_BASE, `/v1/entries?from=${from}&limit=${Math.min(n, 500)}${q}`);
+  return res ? { size: cp.size, entries: [...res.entries].reverse() } : null;
+}

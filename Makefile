@@ -1,7 +1,7 @@
 # Glassbox top-level tasks. Requires GNU make, Docker, Go, Rust, Python 3.12, Node 22.
 .PHONY: help dev down seed demo test test-go test-rust test-py test-web redteam wasm fmt
 
-GO_SERVICES := services/log services/api services/gateway services/anchor
+GO_SERVICES := lib services/log services/api services/gateway services/anchor
 PY_PKGS     := agents redteam provenance
 
 help:
@@ -13,14 +13,18 @@ dev:
 down:
 	docker compose down
 
+# Needs `make dev` running. Reads .env; host ports are published by docker compose.
 seed:
-	cd services/api && go run ./cmd/seed
+	set -a; . ./.env; set +a; cd services/api && \
+	  DATABASE_URL=postgres://$$POSTGRES_USER:$$POSTGRES_PASSWORD@localhost:5432/$$POSTGRES_DB?sslmode=disable \
+	  API_URL=http://localhost:8080 LOG_URL=http://localhost:8081 go run ./cmd/seed
 
 demo:
 	cd agents && python -m glassbox_agents.demo
 
 test: test-go test-rust test-py test-web
 
+# API integration tests need Postgres: TEST_DATABASE_URL=postgres://... make test-go (skipped otherwise).
 test-go:
 	@for s in $(GO_SERVICES); do (cd $$s && go test ./...) || exit 1; done
 

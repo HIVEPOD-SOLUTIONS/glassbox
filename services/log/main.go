@@ -1,40 +1,54 @@
-// Command log is the Glassbox transparency log: an append-only Merkle log
-// (Trillian Tessera tiles on S3/MinIO) that issues signed checkpoints and
-// inclusion/consistency proofs. See spec sections 5 and 7.
+// Command log is the Glassbox transparency log: an append-only Merkle log (RFC 6962 hashing)
+// that issues signed checkpoints and inclusion/consistency proofs, and serves immutable hash
+// tiles so mirrors and verifiers can check it without trusting this process. Storage is a local
+// append-only file; swapping in Trillian Tessera tiles on S3/MinIO only touches store.go.
+// See spec sections 5 and 7.
 package main
 
 import (
 	"log"
-	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
+
+	"glassbox/lib"
 )
 
 func main() {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", ok)
-
-	// Internal: append a signed record; returns index + leaf hash.
-	mux.HandleFunc("POST /v1/entries", todo)
-	// Public, read-only.
-	mux.HandleFunc("GET /checkpoint", todo)
-	mux.HandleFunc("GET /tile/{level}/{index}", todo)
-	mux.HandleFunc("GET /v1/proof/inclusion", todo)   // ?index=&size=
-	mux.HandleFunc("GET /v1/proof/consistency", todo) // ?from=&to=
-
-	addr := envOr("LOG_ADDR", ":8081")
-	log.Printf("log service listening on %s", addr)
-	log.Fatal(http.ListenAndServe(addr, mux))
-}
-
-func ok(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) }
-
-func todo(w http.ResponseWriter, _ *http.Request) {
-	http.Error(w, "not implemented", http.StatusNotImplemented)
-}
-
-func envOr(k, def string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
+	signer, err := lib.SignerFromEnv(lib.RoleLog)
+	if err != nil {
+		log.Fatal(err)
 	}
-	return def
+	l, err := OpenLog(lib.EnvOr("LOG_ID", "glassbox"), signer, lib.EnvOr("LOG_DATA_DIR", "./data"))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	allowed := map[string]bool{}
+	for _, d := range strings.Split(os.Getenv("LOG_ALLOWED_SIGNERS"), ",") {
+		if d = strings.TrimSpace(d); d != "" {
+			allowed[d] = true
+		}
+	}
+	if os.Getenv("GLASSBOX_DEV_KEYS") == "1" {
+		for _, role := range []string{lib.RoleAPI, lib.RoleRules, lib.RoleGateway, lib.RoleAnchor, lib.RolePayout, lib.RoleCharity, lib.RoleProgLead} {
+			allowed[lib.DevSigner(role).DID] = true
+		}
+	}
+	signersFile := ""
+	if dir := lib.EnvOr("LOG_DATA_DIR", "./data"); dir != "" {
+		signersFile = filepath.Join(dir, "signers.txt")
+		if b, err := os.ReadFile(signersFile); err == nil {
+			for _, d := range strings.Fields(string(b)) {
+				allowed[d] = true
+			}
+		}
+	}
+	if len(allowed) == 0 {
+		log.Fatal("no allowed signers: set LOG_ALLOWED_SIGNERS (comma-separated DIDs)")
+	}
+
+	srv := &Server{log: l, allowed: allowed, appendTk: os.Getenv("INTERNAL_TOKEN"), signers: signersFile}
+	log.Printf("log %q signer %s size %d", lib.EnvOr("LOG_ID", "glassbox"), signer.DID, l.Size())
+	lib.Serve("log service", lib.EnvOr("LOG_ADDR", ":8081"), srv.Routes())
 }

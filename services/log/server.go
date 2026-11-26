@@ -1,0 +1,187 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strconv"
+	"sync"
+
+	"glassbox/lib"
+)
+
+type Server struct {
+	log      *Log
+	mu       sync.RWMutex
+	allowed  map[string]bool // signer DIDs allowed to append
+	appendTk string
+	signers  string // file persisting signers registered at runtime ("" = memory only)
+}
+
+func (s *Server) isAllowed(did string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.allowed[did]
+}
+
+// handleSigners lets the API register staff DIDs, so a named human can sign rule.publish records.
+func (s *Server) handleSigners(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		DID string `json:"did"`
+	}
+	if !lib.ReadJSON(w, r, &in) {
+		return
+	}
+	if _, err := lib.PubFromDID(in.DID); err != nil {
+		lib.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.allowed[in.DID] {
+		s.allowed[in.DID] = true
+		if s.signers != "" {
+			f, err := os.OpenFile(s.signers, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+			if err != nil {
+				lib.WriteError(w, http.StatusInternalServerError, "could not persist signer")
+				return
+			}
+			defer f.Close()
+			fmt.Fprintln(f, in.DID)
+		}
+	}
+	lib.WriteJSON(w, http.StatusOK, map[string]string{"did": in.DID})
+}
+
+func (s *Server) Routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+
+	// Internal: append a signed record; returns index + leaf hash.
+	mux.HandleFunc("POST /v1/entries", lib.BearerAuth(s.appendTk, s.handleAppend))
+	mux.HandleFunc("POST /v1/signers", lib.BearerAuth(s.appendTk, s.handleSigners))
+
+	// Public, read-only.
+	mux.HandleFunc("GET /checkpoint", s.handleCheckpoint)
+	mux.HandleFunc("GET /v1/entries", s.handleList)
+	mux.HandleFunc("GET /v1/entries/{index}", s.handleGet)
+	mux.HandleFunc("GET /tile/{level}/{index}", s.handleTile)
+	mux.HandleFunc("GET /v1/proof/inclusion", s.handleInclusion)
+	mux.HandleFunc("GET /v1/proof/consistency", s.handleConsistency)
+	return lib.CORS(mux)
+}
+
+func (s *Server) handleAppend(w http.ResponseWriter, r *http.Request) {
+	var rec lib.Record
+	if !lib.ReadJSON(w, r, &rec) {
+		return
+	}
+	if !s.isAllowed(rec.Signer) {
+		lib.WriteError(w, http.StatusForbidden, "signer is not allowed to append to this log")
+		return
+	}
+	e, dup, err := s.log.Append(rec)
+	switch {
+	case errors.Is(err, ErrBadRecord):
+		lib.WriteError(w, http.StatusBadRequest, err.Error())
+	case err != nil:
+		lib.WriteError(w, http.StatusInternalServerError, "append failed")
+	default:
+		status := http.StatusCreated
+		if dup {
+			status = http.StatusOK
+		}
+		lib.WriteJSON(w, status, lib.AppendResult{Index: e.Index, LeafHash: e.LeafHash})
+	}
+}
+
+func (s *Server) handleCheckpoint(w http.ResponseWriter, _ *http.Request) {
+	lib.WriteJSON(w, http.StatusOK, s.log.Checkpoint())
+}
+
+func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
+	i, err := strconv.ParseUint(r.PathValue("index"), 10, 64)
+	if err != nil {
+		lib.WriteError(w, http.StatusBadRequest, "bad index")
+		return
+	}
+	e, ok := s.log.Get(i)
+	if !ok {
+		lib.WriteError(w, http.StatusNotFound, "no such entry")
+		return
+	}
+	lib.WriteJSON(w, http.StatusOK, e)
+}
+
+func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	from, _ := strconv.ParseUint(q.Get("from"), 10, 64)
+	limit, err := strconv.Atoi(q.Get("limit"))
+	if err != nil || limit < 1 || limit > 500 {
+		limit = 100
+	}
+	lib.WriteJSON(w, http.StatusOK, map[string]any{
+		"size":    s.log.Size(),
+		"entries": s.log.List(from, limit, q.Get("subject"), q.Get("type")),
+	})
+}
+
+func (s *Server) handleTile(w http.ResponseWriter, r *http.Request) {
+	level, e1 := strconv.ParseUint(r.PathValue("level"), 10, 64)
+	index, e2 := strconv.ParseUint(r.PathValue("index"), 10, 64)
+	if e1 != nil || e2 != nil {
+		lib.WriteError(w, http.StatusBadRequest, "bad tile path")
+		return
+	}
+	data, full, err := s.log.Tile(level, index)
+	if err != nil {
+		lib.WriteError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if full {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	w.Write(data)
+}
+
+func (s *Server) handleInclusion(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	index, err := strconv.ParseUint(q.Get("index"), 10, 64)
+	if err != nil {
+		lib.WriteError(w, http.StatusBadRequest, "index is required")
+		return
+	}
+	size := s.log.Size()
+	if v := q.Get("size"); v != "" {
+		if size, err = strconv.ParseUint(v, 10, 64); err != nil {
+			lib.WriteError(w, http.StatusBadRequest, "bad size")
+			return
+		}
+	}
+	p, err := s.log.Inclusion(index, size)
+	if err != nil {
+		lib.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	lib.WriteJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) handleConsistency(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	from, e1 := strconv.ParseUint(q.Get("from"), 10, 64)
+	to, e2 := strconv.ParseUint(q.Get("to"), 10, 64)
+	if e1 != nil || e2 != nil {
+		lib.WriteError(w, http.StatusBadRequest, "from and to are required")
+		return
+	}
+	p, err := s.log.Consistency(from, to)
+	if err != nil {
+		lib.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	lib.WriteJSON(w, http.StatusOK, p)
+}

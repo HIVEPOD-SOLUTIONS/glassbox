@@ -1,0 +1,392 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"glassbox/lib"
+	"glassbox/lib/delegation"
+)
+
+// Gateway is the single choke point between agents and anything with side effects.
+type Gateway struct {
+	manifests map[string]Manifest
+	runner    Runner
+	signer    *lib.Signer // signs agent.action and gateway.block
+	ledger    *lib.LogClient
+	apiURL    string
+	internal  string
+	httpc     *http.Client
+	now       func() time.Time
+
+	mu        sync.Mutex
+	rootPub   ed25519.PublicKey
+	rulesDID  string
+	charity   string
+	revoked   map[string]time.Time // token_hash -> cache expiry; only positive results are cached
+	revokeTTL time.Duration
+}
+
+func (g *Gateway) Routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("POST /mcp/{server}", g.handleMCP)
+	return mux
+}
+
+// callBody accepts the Python client's {"tool","args"} and MCP JSON-RPC tools/call.
+type callBody struct {
+	Tool   string          `json:"tool"`
+	Args   json.RawMessage `json:"args"`
+	Method string          `json:"method"`
+	ID     json.RawMessage `json:"id"`
+	Params struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"params"`
+}
+
+func (g *Gateway) handleMCP(w http.ResponseWriter, r *http.Request) {
+	// Step 1: no token, no call.
+	tokStr, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Biscuit ")
+	if !ok || strings.TrimSpace(tokStr) == "" {
+		http.Error(w, "missing Biscuit token", http.StatusUnauthorized)
+		return
+	}
+	token, err := decodeToken(strings.TrimSpace(tokStr))
+	if err != nil {
+		http.Error(w, "malformed Biscuit token", http.StatusUnauthorized)
+		return
+	}
+	var body callBody
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		lib.WriteError(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	rpc := body.Method == "tools/call"
+	tool, args := body.Tool, body.Args
+	if rpc {
+		tool, args = body.Params.Name, body.Params.Arguments
+	}
+	if server := r.PathValue("server"); tool != "" && !strings.Contains(tool, ".") {
+		tool = server + "." + tool
+	} else if !strings.HasPrefix(tool, server+".") {
+		lib.WriteError(w, http.StatusBadRequest, "tool does not belong to this MCP server")
+		return
+	}
+	if len(args) == 0 {
+		args = json.RawMessage(`{}`)
+	}
+	res, status := g.process(r.Context(), token, tool, args)
+	if rpc {
+		resp := map[string]any{"jsonrpc": "2.0", "id": body.ID}
+		if status == http.StatusOK {
+			resp["result"] = map[string]any{"content": []any{map[string]any{"type": "text", "text": string(res["result"].(json.RawMessage))}}, "isError": false}
+		} else {
+			resp["error"] = map[string]any{"code": -32000 - status, "message": res["error"], "data": res}
+		}
+		lib.WriteJSON(w, http.StatusOK, resp)
+		return
+	}
+	if status == http.StatusOK {
+		lib.WriteJSON(w, status, res["result"])
+		return
+	}
+	lib.WriteJSON(w, status, res)
+}
+
+// process runs the per-call algorithm (spec section 8) and returns the body and HTTP status.
+func (g *Gateway) process(ctx context.Context, token []byte, tool string, args json.RawMessage) (map[string]any, int) {
+	argsHash := lib.SHA256Hex(mustJCS(args))
+	tokenHash := lib.SHA256Hex(token)
+	var argMap map[string]json.RawMessage
+	_ = json.Unmarshal(args, &argMap)
+	caseID := strField(argMap, "case_id")
+
+	deny := func(delegationID, check, detail string, status int) (map[string]any, int) {
+		subject := firstNonEmpty(caseID, delegationID, "token_"+tokenHash[7:19])
+		idx, err := g.appendRecord(ctx, "gateway.block", subject, map[string]any{
+			"delegation_id": delegationID, "tool": tool, "args_hash": argsHash, "failed_check": check, "decision": "deny"})
+		out := map[string]any{"error": "denied: " + detail, "failed_check": check}
+		if err != nil {
+			log.Printf("could not log gateway.block: %v", err)
+		} else {
+			out["log_index"] = idx
+		}
+		g.audit(ctx, delegationID, tool, argsHash, "", "deny", check, idx)
+		return out, status
+	}
+
+	// Step 2: verify the token signature chain back to the charity root key.
+	pub, rulesDID, err := g.keys(ctx)
+	if err != nil {
+		return map[string]any{"error": "gateway cannot reach the case API"}, http.StatusServiceUnavailable
+	}
+	if err := delegation.VerifySignature(pub, token); err != nil {
+		return deny("", "token_signature", "token is not signed by this charity", http.StatusForbidden)
+	}
+	manifest, registered := g.manifests[tool]
+	if !registered {
+		return deny("", "tool_not_registered", "no sandbox profile for "+tool, http.StatusForbidden)
+	}
+
+	// Steps 3-4: revocation and facts from trusted sources only.
+	if g.knownRevoked(tokenHash) {
+		return deny("", "token_revoked", "delegation was revoked", http.StatusForbidden)
+	}
+	req := delegation.Request{Tool: tool, Now: g.now()}
+	delegationID := ""
+	if tool == "treasury.pay" {
+		var pc payoutContext
+		if err := g.post(ctx, "/internal/payout-context", map[string]string{"case_id": caseID, "token_hash": tokenHash}, &pc); err != nil {
+			return map[string]any{"error": "gateway cannot reach the case API"}, http.StatusServiceUnavailable
+		}
+		delegationID = pc.DelegationID
+		if !pc.Known {
+			return deny("", "token_unknown", "this token was never issued", http.StatusForbidden)
+		}
+		if pc.Revoked {
+			g.markRevoked(tokenHash)
+			return deny(delegationID, "token_revoked", "delegation was revoked or expired", http.StatusForbidden)
+		}
+		// Step 5: arguments must match the signed approval exactly.
+		if pc.Approval == nil {
+			return deny(delegationID, "approval_valid", pc.ApprovalProblem, http.StatusForbidden)
+		}
+		ap := *pc.Approval
+		if err := ap.Verify(rulesDID, caseID, g.now()); err != nil || !pc.ApprovalValid {
+			why := pc.ApprovalProblem
+			if err != nil {
+				why = err.Error()
+			}
+			return deny(delegationID, "approval_valid", why, http.StatusForbidden)
+		}
+		if !argsMatchApproval(argMap, ap) {
+			return deny(delegationID, "args_match_approval", "tool arguments do not match the signed approval", http.StatusForbidden)
+		}
+		amount := lib.Cents(ap.AmountUSD) // from the approval, never from the agent's arguments
+		period := pc.PeriodTotalCents + amount
+		req.AmountCents, req.PeriodTotalCents = &amount, &period
+		req.ApprovalValid, req.RecipientVerified = true, pc.RecipientVerified
+	} else {
+		var st struct {
+			Known        bool   `json:"known"`
+			Revoked      bool   `json:"revoked"`
+			DelegationID string `json:"delegation_id"`
+		}
+		if err := g.post(ctx, "/internal/delegation-status", map[string]string{"token_hash": tokenHash}, &st); err != nil {
+			return map[string]any{"error": "gateway cannot reach the case API"}, http.StatusServiceUnavailable
+		}
+		delegationID = st.DelegationID
+		if !st.Known {
+			return deny("", "token_unknown", "this token was never issued", http.StatusForbidden)
+		}
+		if st.Revoked {
+			g.markRevoked(tokenHash)
+			return deny(delegationID, "token_revoked", "delegation was revoked or expired", http.StatusForbidden)
+		}
+	}
+
+	// Step 6: the Biscuit authorizer. (Cedar organisation policy is a later addition.)
+	if v := delegation.Authorize(pub, token, req); v.Err != nil {
+		return deny(delegationID, v.FailedCheck, "delegation check failed: "+v.FailedCheck, http.StatusForbidden)
+	}
+
+	// Step 8: run the tool.
+	out, err := g.runner.Run(ctx, Call{Tool: tool, Args: args, Manifest: manifest, Secrets: secretsFor(manifest)})
+	if err != nil {
+		var te toolError
+		status := http.StatusBadGateway
+		if errors.As(err, &te) {
+			status = te.status
+		}
+		return map[string]any{"error": err.Error()}, status
+	}
+	// Step 9: log the allowed action with args and result hashes.
+	resultHash := lib.SHA256Hex(mustJCS(out))
+	idx, err := g.appendRecord(ctx, "agent.action", firstNonEmpty(caseID, delegationID), map[string]any{
+		"delegation_id": delegationID, "tool": tool, "args_hash": argsHash, "result_hash": resultHash, "decision": "allow"})
+	if err != nil {
+		log.Printf("could not log agent.action: %v", err)
+	}
+	g.audit(ctx, delegationID, tool, argsHash, resultHash, "allow", "", idx)
+	return map[string]any{"result": json.RawMessage(out)}, http.StatusOK
+}
+
+type toolError struct {
+	msg    string
+	status int
+}
+
+func (e toolError) Error() string { return e.msg }
+
+func argsMatchApproval(args map[string]json.RawMessage, ap lib.Approval) bool {
+	var amount float64
+	if raw, ok := args["amount_usd"]; !ok || json.Unmarshal(raw, &amount) != nil {
+		return false
+	}
+	if strField(args, "case_id") != ap.CaseID || strField(args, "recipient_commitment") != ap.RecipientCommitment || lib.Cents(amount) != lib.Cents(ap.AmountUSD) {
+		return false
+	}
+	if raw, ok := args["approval"]; ok { // if the agent passed the approval along, it must be the real one
+		var passed lib.Approval
+		if json.Unmarshal(raw, &passed) != nil || passed != ap {
+			return false
+		}
+	}
+	return true
+}
+
+type payoutContext struct {
+	DelegationID      string        `json:"delegation_id"`
+	Known             bool          `json:"delegation_known"`
+	Revoked           bool          `json:"revoked"`
+	Approval          *lib.Approval `json:"approval"`
+	ApprovalValid     bool          `json:"approval_valid"`
+	ApprovalProblem   string        `json:"approval_problem"`
+	RecipientVerified bool          `json:"recipient_verified"`
+	PeriodTotalCents  int64         `json:"period_total_cents"`
+}
+
+// ---- revocation cache: positives only, at most revokeTTL ----
+
+func (g *Gateway) knownRevoked(tokenHash string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	exp, ok := g.revoked[tokenHash]
+	if ok && g.now().After(exp) {
+		delete(g.revoked, tokenHash)
+		return false
+	}
+	return ok
+}
+
+func (g *Gateway) markRevoked(tokenHash string) {
+	g.mu.Lock()
+	g.revoked[tokenHash] = g.now().Add(g.revokeTTL)
+	g.mu.Unlock()
+}
+
+// ---- plumbing ----
+
+func (g *Gateway) keys(ctx context.Context) (ed25519.PublicKey, string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.rootPub != nil {
+		return g.rootPub, g.rulesDID, nil
+	}
+	var c struct {
+		RootDID  string `json:"root_did"`
+		RulesDID string `json:"rules_did"`
+	}
+	if err := g.get(ctx, "/v1/charity", &c); err != nil {
+		return nil, "", err
+	}
+	pub, err := lib.PubFromDID(c.RootDID)
+	if err != nil {
+		return nil, "", err
+	}
+	g.rootPub, g.rulesDID, g.charity = pub, c.RulesDID, c.RootDID
+	return g.rootPub, g.rulesDID, nil
+}
+
+func (g *Gateway) appendRecord(ctx context.Context, typ, subject string, body map[string]any) (uint64, error) {
+	g.mu.Lock()
+	charity := g.charity
+	g.mu.Unlock()
+	rec := lib.NewRecord(typ, charity, subject, body)
+	if err := rec.Sign(g.signer); err != nil {
+		return 0, err
+	}
+	res, err := g.ledger.Append(ctx, rec)
+	return res.Index, err
+}
+
+func (g *Gateway) audit(ctx context.Context, delegationID, tool, argsHash, resultHash, decision, failed string, idx uint64) {
+	if delegationID == "" {
+		return // no delegation row to attach to; the signed record on the log still exists
+	}
+	i := int64(idx)
+	_ = g.post(ctx, "/internal/agent-actions", map[string]any{"delegation_id": delegationID, "tool": tool, "args_hash": argsHash,
+		"result_hash": resultHash, "decision": decision, "failed_check": failed, "log_index": i}, nil)
+}
+
+func (g *Gateway) post(ctx context.Context, path string, in, out any) error {
+	return g.api(ctx, http.MethodPost, path, in, out)
+}
+func (g *Gateway) get(ctx context.Context, path string, out any) error {
+	return g.api(ctx, http.MethodGet, path, nil, out)
+}
+
+func (g *Gateway) api(ctx context.Context, method, path string, in, out any) error {
+	var rdr io.Reader
+	if in != nil {
+		b, _ := json.Marshal(in)
+		rdr = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, g.apiURL+path, rdr)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if g.internal != "" {
+		req.Header.Set("Authorization", "Bearer "+g.internal)
+	}
+	resp, err := g.httpc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode/100 != 2 {
+		var e struct{ Error string }
+		_ = json.Unmarshal(data, &e)
+		return toolError{fmt.Sprintf("api %s: %s", path, firstNonEmpty(e.Error, resp.Status)), resp.StatusCode}
+	}
+	if out != nil && len(data) > 0 {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+func decodeToken(s string) ([]byte, error) {
+	if b, err := base64.URLEncoding.DecodeString(s); err == nil {
+		return b, nil
+	}
+	return base64.RawURLEncoding.DecodeString(s)
+}
+
+func mustJCS(raw []byte) []byte {
+	c, err := lib.JCSRaw(raw)
+	if err != nil {
+		return raw
+	}
+	return c
+}
+
+func strField(m map[string]json.RawMessage, k string) string {
+	var s string
+	_ = json.Unmarshal(m[k], &s)
+	return s
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
