@@ -26,7 +26,7 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
     <main className="col stack-24">
       <section>
         <HeroAmount value={t.amount} label="Your donation" />
-        <p className="caption num" style={{ textAlign: "center", marginTop: -20 }}>
+        <p className="caption num" style={{ marginTop: -12 }}>
           {t.program}. {formatUsd(t.paidOut)} of it has reached a recipient. Sample data.
         </p>
       </section>

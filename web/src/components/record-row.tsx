@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { LogEntry } from "@/lib/demo-data";
 import { describeRecord } from "@/lib/records";
 import { formatTs } from "@/lib/format";
@@ -39,6 +40,9 @@ export function RecordRow({ entry }: { entry: LogEntry }) {
           <p className="caption">Leaf hash</p>
           <p className="mono">{entry.leaf_hash}</p>
           <pre className="code">{JSON.stringify(entry.record, null, 2)}</pre>
+          <Link href={`/explorer/${entry.index}`} className="text-action">
+            Open record and verify
+          </Link>
         </div>
       </details>
     </li>

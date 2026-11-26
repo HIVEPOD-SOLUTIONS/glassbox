@@ -5,7 +5,7 @@ export function HeroAmount({ value, label }: { value: number; label: string }) {
   const { whole, fraction } = splitUsd(value);
   return (
     <div className="hero">
-      <p className="caption">{label}</p>
+      <span className="label">{label}</span>
       <p className="hero-amount" aria-label={`${label}: ${whole}${fraction}`}>
         {whole}
         <span className="fraction">{fraction}</span>

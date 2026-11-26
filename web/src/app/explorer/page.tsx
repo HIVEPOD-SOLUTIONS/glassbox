@@ -16,8 +16,20 @@ const FILTERS: { label: string; types: string[] | null }[] = [
 
 export default function ExplorerPage() {
   const [filter, setFilter] = useState(0);
+  const [query, setQuery] = useState("");
   const types = FILTERS[filter].types;
-  const rows = [...LOG].reverse().filter((e) => !types || types.includes(e.record.type));
+  const q = query.trim().toLowerCase();
+  const rows = [...LOG]
+    .reverse()
+    .filter((e) => !types || types.includes(e.record.type))
+    .filter(
+      (e) =>
+        !q ||
+        String(e.index) === q.replace("#", "") ||
+        e.leaf_hash.toLowerCase().includes(q) ||
+        e.record.subject.toLowerCase().includes(q) ||
+        e.record.type.includes(q),
+    );
 
   return (
     <main className="col-wide stack-24" style={{ paddingTop: 16 }}>
@@ -44,6 +56,17 @@ export default function ExplorerPage() {
           </div>
         </div>
       </section>
+
+      <label className="field search">
+        <span className="sr-only">Search records</span>
+        <input
+          className="input"
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search by record number, hash, case or donation code"
+        />
+      </label>
 
       <div className="segments" role="group" aria-label="Filter records">
         {FILTERS.map((f, i) => (

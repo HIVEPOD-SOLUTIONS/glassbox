@@ -2,15 +2,17 @@
 
 // Charity dashboard: treasury, review queue, rules, agent permissions, blocked actions.
 import { useState } from "react";
+import Link from "next/link";
 import { HeroAmount } from "@/components/amount";
 import { RecordRow } from "@/components/record-row";
 import { BlockIcon, CheckIcon, InfoIcon } from "@/components/icons";
-import { DELEGATIONS, LOG, REVIEW_QUEUE, TREASURY } from "@/lib/demo-data";
+import { DELEGATIONS, LOG, REPORT, REVIEW_QUEUE, TREASURY } from "@/lib/demo-data";
 import { RULE } from "@/lib/rules";
 import { formatTs, formatUsd } from "@/lib/format";
 
 export default function CharityPage() {
   const [revoked, setRevoked] = useState<Record<string, boolean>>({});
+  const [reviewed, setReviewed] = useState<Record<string, "approved" | "declined">>({});
   const blocks = LOG.filter((e) => e.record.type === "gateway.block");
 
   return (
@@ -18,15 +20,15 @@ export default function CharityPage() {
       <section className="col" style={{ padding: 0 }}>
         <HeroAmount value={TREASURY.balance} label="Treasury balance" />
         <div className="actions" style={{ marginTop: -8 }}>
-          <div className="panel" style={{ textAlign: "center", padding: 16 }}>
-            <p className="caption">Donated</p>
-            <p className="row-value" style={{ textAlign: "center" }}>
+          <div className="panel" style={{ padding: 16 }}>
+            <p className="label">Donated</p>
+            <p className="row-value" style={{ textAlign: "left", fontSize: 20 }}>
               {formatUsd(TREASURY.donated)}
             </p>
           </div>
-          <div className="panel" style={{ textAlign: "center", padding: 16 }}>
-            <p className="caption">Paid out</p>
-            <p className="row-value" style={{ textAlign: "center" }}>
+          <div className="panel" style={{ padding: 16 }}>
+            <p className="label">Paid out</p>
+            <p className="row-value" style={{ textAlign: "left", fontSize: 20 }}>
               {formatUsd(TREASURY.paidOut)}
             </p>
           </div>
@@ -59,7 +61,30 @@ export default function CharityPage() {
                     <p className="small">{c.reason}</p>
                     <p className="caption">{formatTs(c.opened)}</p>
                   </div>
-                  <span className="row-value">{formatUsd(c.amount)}</span>
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
+                    <span className="row-value">{formatUsd(c.amount)}</span>
+                    {reviewed[c.caseId] ? (
+                      <span className={`status ${reviewed[c.caseId] === "approved" ? "status-ok" : "status-error"}`}>
+                        {reviewed[c.caseId] === "approved" ? <CheckIcon size={14} /> : <BlockIcon size={14} />}
+                        {reviewed[c.caseId] === "approved" ? "Approved by you" : "Declined by you"}
+                      </span>
+                    ) : (
+                      <span style={{ display: "flex", gap: 8 }}>
+                        <button
+                          className="btn btn-primary btn-compact"
+                          onClick={() => setReviewed({ ...reviewed, [c.caseId]: "approved" })}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          className="btn btn-secondary btn-compact"
+                          onClick={() => setReviewed({ ...reviewed, [c.caseId]: "declined" })}
+                        >
+                          Decline
+                        </button>
+                      </span>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -78,8 +103,41 @@ export default function CharityPage() {
             Rent arrears support for low-income households. Staff review above {formatUsd(RULE.human_review_above_usd)}.
           </p>
           <pre className="code">{`eligible: ${RULE.eligible}\namount:   ${RULE.amount}`}</pre>
+          <div style={{ display: "flex", gap: 16, marginTop: 8, flexWrap: "wrap" }}>
+            <Link href="/charity/rules/new" className="text-action">
+              Draft a new version
+            </Link>
+            <Link href="/rules" className="text-action">
+              Version history
+            </Link>
+          </div>
         </section>
       </div>
+
+      <section className="panel" aria-labelledby="report">
+        <div className="panel-head">
+          <h2 id="report" className="section-heading">
+            Report from the ledger
+          </h2>
+          <span className="caption">{REPORT.period}</span>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <tbody>
+              <tr><td>Donated</td><td>{formatUsd(REPORT.donated)}</td></tr>
+              <tr><td>Paid to recipients</td><td>{formatUsd(REPORT.paidOut)}</td></tr>
+              <tr><td>Overhead</td><td>{formatUsd(REPORT.overhead)}</td></tr>
+              <tr><td>Decisions</td><td>{REPORT.decisions} ({REPORT.approved} approved)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="caption" style={{ marginTop: 8 }}>
+          Every figure can be recomputed from the public ledger.{" "}
+          <Link href="/fairness" className="text-action" style={{ minHeight: 0 }}>
+            See fairness
+          </Link>
+        </p>
+      </section>
 
       <section className="panel" aria-labelledby="agents">
         <div className="panel-head">
@@ -109,9 +167,9 @@ export default function CharityPage() {
                         aria-valuemin={0}
                         aria-valuemax={d.perPeriod}
                         aria-valuenow={d.spent}
-                        style={{ height: 4, borderRadius: 2, background: "var(--recessed)", marginTop: 8, maxWidth: 320 }}
+                        style={{ height: 4, borderRadius: 2, background: "var(--bg-3)", marginTop: 8, maxWidth: 320 }}
                       >
-                        <div style={{ width: `${pct}%`, height: "100%", borderRadius: 2, background: "var(--ink)" }} />
+                        <div style={{ width: `${pct}%`, height: "100%", borderRadius: 2, background: "var(--sage)" }} />
                       </div>
                     </>
                   ) : (
@@ -134,9 +192,10 @@ export default function CharityPage() {
                         Active
                       </span>
                       <button
-                        className="btn btn-secondary btn-compact"
-                        style={{ minHeight: 44, padding: "0 18px" }}
-                        onClick={() => setRevoked({ ...revoked, [d.id]: true })}
+                        className="btn btn-danger btn-compact"
+                        onClick={() => {
+                          if (window.confirm(`Revoke ${d.agent}? It will stop being able to act straight away.`)) setRevoked({ ...revoked, [d.id]: true });
+                        }}
                       >
                         Revoke
                       </button>

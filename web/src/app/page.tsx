@@ -25,17 +25,22 @@ export default function Home() {
     <main className="col stack-24">
       <section>
         <HeroAmount value={TREASURY.donated} label="Donated to Emergency rent support" />
-        <p className="caption num" style={{ textAlign: "center", marginTop: -20, marginBottom: 24 }}>
+        <p className="caption num" style={{ marginTop: -12, marginBottom: 20 }}>
           {formatUsd(TREASURY.paidOut)} paid out so far. Sample data.
         </p>
         <div className="actions">
-          <Link href="/apply" className="btn btn-primary btn-compact">
+          <Link href="/donate" className="btn btn-primary btn-compact">
+            Donate
+          </Link>
+          <Link href="/apply" className="btn btn-secondary btn-compact">
             Apply
           </Link>
-          <Link href="/track/demo" className="btn btn-secondary btn-compact">
+        </div>
+        <p style={{ marginTop: 8 }}>
+          <Link href="/track/demo" className="text-action">
             Track a donation
           </Link>
-        </div>
+        </p>
       </section>
 
       <section className="stack-12" aria-labelledby="how">
