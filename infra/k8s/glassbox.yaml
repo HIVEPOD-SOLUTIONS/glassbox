@@ -1,0 +1,189 @@
+# Glassbox on Kubernetes (kustomize). Postgres is NOT included: point DATABASE_URL at a managed
+# instance (a role that is not a superuser, so row-level security applies). Not yet applied to a
+# real cluster; render with `kubectl kustomize infra/k8s` and review before use.
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: log-data}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 5Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: anchor-data}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 100Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: log, labels: {app: log}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: log}}
+  template:
+    metadata: {labels: {app: log}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: log
+          image: ghcr.io/glassbox/log:latest
+          ports: [{containerPort: 8081}]
+          envFrom:
+            - configMapRef: {name: glassbox-config}
+            - secretRef: {name: glassbox-secrets}
+          env: [{name: LOG_DATA_DIR, value: /data}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8081}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8081}, periodSeconds: 20, failureThreshold: 3}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: log-data}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: log}
+spec:
+  selector: {app: log}
+  ports: [{port: 8081, targetPort: 8081}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, labels: {app: api}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: api
+          image: ghcr.io/glassbox/api:latest
+          ports: [{containerPort: 8080}]
+          envFrom:
+            - configMapRef: {name: glassbox-config}
+            - secretRef: {name: glassbox-secrets}
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 20, failureThreshold: 3}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: api}
+spec:
+  selector: {app: api}
+  ports: [{port: 8080, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gateway, labels: {app: gateway}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: gateway}}
+  template:
+    metadata: {labels: {app: gateway}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: gateway
+          image: ghcr.io/glassbox/gateway:latest
+          ports: [{containerPort: 8082}]
+          envFrom:
+            - configMapRef: {name: glassbox-config}
+            - secretRef: {name: glassbox-secrets}
+          readinessProbe: {httpGet: {path: /healthz, port: 8082}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8082}, periodSeconds: 20, failureThreshold: 3}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gateway}
+spec:
+  selector: {app: gateway}
+  ports: [{port: 8082, targetPort: 8082}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: anchor, labels: {app: anchor}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: anchor}}
+  template:
+    metadata: {labels: {app: anchor}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: anchor
+          image: ghcr.io/glassbox/anchor:latest
+          ports: [{containerPort: 8083}]
+          envFrom:
+            - configMapRef: {name: glassbox-config}
+            - secretRef: {name: glassbox-secrets}
+          env: [{name: ANCHOR_DATA_DIR, value: /data}]
+          readinessProbe: {httpGet: {path: /healthz, port: 8083}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8083}, periodSeconds: 20, failureThreshold: 3}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: anchor-data}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: anchor}
+spec:
+  selector: {app: anchor}
+  ports: [{port: 8083, targetPort: 8083}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, labels: {app: web}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: web
+          image: ghcr.io/glassbox/web:latest
+          ports: [{containerPort: 3000}]
+          envFrom:
+            - configMapRef: {name: glassbox-config}
+            - secretRef: {name: glassbox-secrets}
+          readinessProbe: {httpGet: {path: /, port: 3000}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /, port: 3000}, periodSeconds: 20, failureThreshold: 3}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web}
+spec:
+  selector: {app: web}
+  ports: [{port: 3000, targetPort: 3000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: glassbox
+  annotations: {nginx.ingress.kubernetes.io/proxy-body-size: 1m}
+spec:
+  ingressClassName: nginx
+  tls: [{hosts: [glassbox.example.org, api.glassbox.example.org, log.glassbox.example.org], secretName: glassbox-tls}]
+  rules:
+    - host: glassbox.example.org
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 3000}}}}]}
+    - host: api.glassbox.example.org
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: api, port: {number: 8080}}}}]}
+    - host: log.glassbox.example.org
+      # The log's public read endpoints. POST /v1/entries needs the internal token, never expose it without one.
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: log, port: {number: 8081}}}}]}

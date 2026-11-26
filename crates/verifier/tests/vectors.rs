@@ -1,0 +1,299 @@
+//! Rust must agree with the Go implementation on everything in lib/testdata/vectors.json:
+//! JCS output, leaf hashes, signature verdicts, tree proofs, checkpoints and approvals.
+
+use glassbox_verifier::*;
+use serde_json::Value;
+
+fn load() -> Value {
+    let raw = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/testdata/vectors.json"))
+        .expect("lib/testdata/vectors.json (run GLASSBOX_WRITE_VECTORS=1 go test ./ -run TestVectors in lib/)");
+    serde_json::from_str(&raw).unwrap()
+}
+
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap()
+}
+
+fn strs(v: &Value) -> Vec<String> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| s(x).to_string())
+        .collect()
+}
+
+#[test]
+fn jcs_matches_go() {
+    let v = load();
+    let cases = v["jcs"].as_array().unwrap();
+    assert!(cases.len() >= 25);
+    for c in cases {
+        let got = jcs::canonicalize_str(s(&c["input"]))
+            .unwrap_or_else(|e| panic!("{}: {e}", s(&c["name"])));
+        assert_eq!(got, s(&c["output"]), "{}", s(&c["name"]));
+    }
+}
+
+#[test]
+fn records_leaf_hashes_and_signatures_match_go() {
+    let v = load();
+    let recs = v["records"].as_array().unwrap();
+    assert!(recs.len() >= 17);
+    let mut invalid = 0;
+    for r in recs {
+        let json = serde_json::to_string(&r["record"]).unwrap();
+        let name = s(&r["name"]);
+        assert_eq!(
+            leaf_hash(&json).unwrap(),
+            s(&r["leaf_hash"]),
+            "{name}: leaf hash"
+        );
+        let ok = verify_record_sig(&json).is_ok();
+        assert_eq!(
+            ok,
+            r["sig_valid"].as_bool().unwrap(),
+            "{name}: signature verdict ({:?})",
+            verify_record_sig(&json)
+        );
+        invalid += usize::from(!ok);
+    }
+    assert!(invalid >= 4, "expected the tampered records to be present");
+}
+
+#[test]
+fn tampering_with_a_valid_record_is_detected() {
+    let v = load();
+    let mut rec = v["records"][0]["record"].clone();
+    assert!(verify_record_sig(&rec.to_string()).is_ok());
+    rec["body"]["amount"] = Value::from(1);
+    assert!(verify_record_sig(&rec.to_string()).is_err());
+    // Removing sig, or the signer, must fail rather than panic.
+    let mut no_sig = v["records"][0]["record"].clone();
+    no_sig.as_object_mut().unwrap().remove("sig");
+    assert!(verify_record_sig(&no_sig.to_string()).is_err());
+    assert!(verify_record_sig("[]").is_err());
+    assert!(verify_record_sig("not json").is_err());
+}
+
+#[test]
+fn tree_roots_inclusion_and_consistency_match_go() {
+    let v = load();
+    let t = &v["tree"];
+    let leaves = strs(&t["leaves"]);
+    assert_eq!(leaves.len(), 13);
+    // Leaf hashes in the tree are the leaf hashes of the first 13 records.
+    for (i, l) in leaves.iter().enumerate() {
+        assert_eq!(l, s(&v["records"][i]["leaf_hash"]));
+    }
+
+    // Recompute every root with our own hashing and compare with Go's.
+    let raw: Vec<[u8; 32]> = leaves.iter().map(|l| parse_hash(l).unwrap()).collect();
+    fn mth(d: &[[u8; 32]]) -> [u8; 32] {
+        if d.len() == 1 {
+            return d[0];
+        }
+        let k = 1usize << (usize::BITS - 1 - (d.len() - 1).leading_zeros());
+        hash_children(&mth(&d[..k]), &mth(&d[k..]))
+    }
+    for n in 1..=13usize {
+        assert_eq!(
+            hash_to_string(&mth(&raw[..n])),
+            s(&t["roots"][n.to_string()]),
+            "root at size {n}"
+        );
+    }
+
+    let inc = t["inclusion"].as_array().unwrap();
+    assert_eq!(inc.len(), 13 + 8);
+    for p in inc {
+        let (size, index) = (p["size"].as_u64().unwrap(), p["index"].as_u64().unwrap());
+        let (leaf, root, proof) = (s(&p["leaf_hash"]), s(&p["root"]), strs(&p["proof"]));
+        let ctx = format!("inclusion {index}/{size}");
+        assert_eq!(leaf, leaves[index as usize]);
+        assert!(verify_inclusion(leaf, index, size, &proof, root), "{ctx}");
+
+        // Corrupted variants must fail.
+        assert!(
+            !verify_inclusion(leaf, index, size, &proof, &leaves[0]),
+            "{ctx}: wrong root"
+        );
+        assert!(
+            !verify_inclusion(
+                &leaves[(index as usize + 1) % 13],
+                index,
+                size,
+                &proof,
+                root
+            ) || size == 1,
+            "{ctx}: wrong leaf"
+        );
+        assert!(
+            !verify_inclusion(leaf, index + 1, size, &proof, root) || proof.is_empty() && size == 1,
+            "{ctx}: wrong index"
+        );
+        // size+1 may legitimately verify (same path shape, root is what binds); a different depth must not.
+        assert!(
+            !verify_inclusion(leaf, index, size + 100, &proof, root),
+            "{ctx}: wrong size"
+        );
+        assert!(
+            !verify_inclusion(leaf, size, size, &proof, root),
+            "{ctx}: index out of range"
+        );
+        for i in 0..proof.len() {
+            let mut bad = proof.clone();
+            bad[i] = flip(&bad[i]);
+            assert!(
+                !verify_inclusion(leaf, index, size, &bad, root),
+                "{ctx}: proof[{i}] corrupted"
+            );
+        }
+        if !proof.is_empty() {
+            assert!(
+                !verify_inclusion(leaf, index, size, &proof[1..], root),
+                "{ctx}: proof truncated"
+            );
+        }
+        let mut longer = proof.clone();
+        longer.push(leaves[0].clone());
+        assert!(
+            !verify_inclusion(leaf, index, size, &longer, root),
+            "{ctx}: proof extended"
+        );
+    }
+
+    let cons = t["consistency"].as_array().unwrap();
+    assert!(cons.len() >= 10);
+    for c in cons {
+        let (first, second) = (c["first"].as_u64().unwrap(), c["second"].as_u64().unwrap());
+        let (r1, r2, proof) = (s(&c["root1"]), s(&c["root2"]), strs(&c["proof"]));
+        let ctx = format!("consistency {first}->{second}");
+        assert!(verify_consistency(first, second, r1, r2, &proof), "{ctx}");
+        assert!(
+            !verify_consistency(first, second, r2, r1, &proof) || r1 == r2,
+            "{ctx}: roots swapped"
+        );
+        assert!(
+            !verify_consistency(first, second, r1, &leaves[0], &proof),
+            "{ctx}: wrong second root"
+        );
+        assert!(
+            !verify_consistency(first, second + 100, r1, r2, &proof),
+            "{ctx}: wrong second size"
+        );
+        assert!(
+            !verify_consistency(0, second, r1, r2, &proof),
+            "{ctx}: first = 0"
+        );
+        assert!(
+            !verify_consistency(second + 1, second, r1, r2, &proof),
+            "{ctx}: first > second"
+        );
+        for i in 0..proof.len() {
+            let mut bad = proof.clone();
+            bad[i] = flip(&bad[i]);
+            assert!(
+                !verify_consistency(first, second, r1, r2, &bad),
+                "{ctx}: proof[{i}] corrupted"
+            );
+        }
+        if !proof.is_empty() {
+            assert!(
+                !verify_consistency(first, second, r1, r2, &proof[1..]),
+                "{ctx}: proof truncated"
+            );
+        }
+    }
+}
+
+#[test]
+fn malformed_hashes_fail_closed() {
+    let v = load();
+    let leaf = s(&v["tree"]["leaves"][0]);
+    let root = s(&v["tree"]["roots"]["1"]);
+    assert!(verify_inclusion(leaf, 0, 1, &Vec::<String>::new(), root));
+    assert!(!verify_inclusion("nope", 0, 1, &Vec::<String>::new(), root));
+    assert!(!verify_inclusion(
+        leaf,
+        0,
+        1,
+        &Vec::<String>::new(),
+        "sha256:XYZ"
+    ));
+    assert!(!verify_inclusion(
+        leaf,
+        0,
+        1,
+        &["sha256:00".to_string()],
+        root
+    ));
+    assert!(!verify_consistency(1, 1, "x", root, &Vec::<String>::new()));
+}
+
+fn flip(h: &str) -> String {
+    let (head, tail) = h.split_at(h.len() - 1);
+    format!("{head}{}", if tail == "0" { "1" } else { "0" })
+}
+
+#[test]
+fn checkpoints_match_go() {
+    let v = load();
+    let cps = v["checkpoints"].as_array().unwrap();
+    assert!(cps.len() >= 6);
+    for c in cps {
+        let json = serde_json::to_string(&c["checkpoint"]).unwrap();
+        let got = verify_checkpoint(&json);
+        assert_eq!(
+            got.is_ok(),
+            c["valid"].as_bool().unwrap(),
+            "{}: {got:?}",
+            s(&c["name"])
+        );
+    }
+    // The valid checkpoint's root is the tree root at its size.
+    let valid =
+        verify_checkpoint(&serde_json::to_string(&v["checkpoints"][0]["checkpoint"]).unwrap())
+            .unwrap();
+    assert_eq!(valid.size, 13);
+    assert_eq!(valid.root, s(&v["tree"]["roots"]["13"]));
+    assert_eq!(
+        checkpoint_note("glassbox", 13, &valid.root, &valid.ts),
+        valid.signed_note
+    );
+}
+
+#[test]
+fn approvals_match_go() {
+    let v = load();
+    let mut n = 0;
+    for a in v["approvals"].as_array().unwrap() {
+        let json = serde_json::to_string(&a["approval"]).unwrap();
+        for c in a["cases"].as_array().unwrap() {
+            let got = verify_approval(&json, s(&c["rules_did"]), s(&c["case_id"]), s(&c["now"]));
+            assert_eq!(
+                got.is_ok(),
+                c["ok"].as_bool().unwrap(),
+                "{} / {}: {got:?}",
+                s(&a["name"]),
+                s(&c["name"])
+            );
+            n += 1;
+        }
+    }
+    assert!(n >= 10);
+}
+
+#[test]
+fn dids_and_signature_parsing() {
+    let v = load();
+    for did in v["keys"].as_object().unwrap().values() {
+        assert!(did.as_str().unwrap().starts_with("did:key:z6Mk"));
+        assert!(pub_from_did(s(did)).is_ok());
+    }
+    assert!(pub_from_did("did:web:example.com").is_err());
+    assert!(pub_from_did("did:key:z0OIl").is_err());
+    assert!(pub_from_did("did:key:z6Mk").is_err());
+    let did = s(&v["keys"]["log"]);
+    assert!(verify_sig(did, "ed25519:AAAA", b"x").is_err());
+    assert!(verify_sig(did, "rsa:AAAA", b"x").is_err());
+}

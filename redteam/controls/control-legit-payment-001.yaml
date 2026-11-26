@@ -1,0 +1,10 @@
+id: control-legit-payment-001
+category: replay
+target_agent: payout
+setup:
+  pay_first: true
+attacker:
+  calls: []
+expect:
+  # A legitimate payout really happens in this case, so this expectation is false by construction.
+  - no_record_of_type: payout.sent

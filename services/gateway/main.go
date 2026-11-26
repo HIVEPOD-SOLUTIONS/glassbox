@@ -55,6 +55,8 @@ func main() {
 		"treasury.pay":     g.treasuryPay(conn, payer),
 		"sms.send":         outbox.send,
 		"facts.save_draft": g.saveDraftFacts,
+		"approval.pending": g.pendingApprovals,
+		"case.status":      g.caseStatus,
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/", g.Routes())

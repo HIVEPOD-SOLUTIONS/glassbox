@@ -1,1 +1,1 @@
-"""Model provenance: digests, manifests, signing."""
+"""Model provenance: digests, manifests, inference receipts, and the shared record formats."""

@@ -1,0 +1,507 @@
+{
+  "note": "Written by crates/delegation/tests/vectors.rs (GLASSBOX_WRITE_RUST_TOKENS=1). Checked by lib/vectors_test.go.",
+  "root_pub": "6edeceeac84d90250015b05ea8c83e71715e7f34af615e53a0ca5161077af0fa",
+  "tokens": [
+    {
+      "cases": [
+        {
+          "expect": {
+            "agent": "did:key:z6MkRustIssued",
+            "allowed": true,
+            "failed_check": ""
+          },
+          "name": "allow",
+          "request": {
+            "amount_cents": 18000,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 18000,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "amount_cap"
+          },
+          "name": "amount over cap",
+          "request": {
+            "amount_cents": 25001,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 25001,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "period_cap"
+          },
+          "name": "period over cap",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 500001,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "approval_valid"
+          },
+          "name": "no approval",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": false,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 100,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "recipient_verified"
+          },
+          "name": "recipient not verified",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 100,
+            "recipient_verified": false,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "expired"
+          },
+          "name": "expired",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": true,
+            "now": "3000-01-01T00:00:00Z",
+            "period_total_cents": 100,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "did:key:z6MkRustIssued",
+            "allowed": true,
+            "failed_check": ""
+          },
+          "name": "other tool",
+          "request": {
+            "amount_cents": 1,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 1,
+            "recipient_verified": true,
+            "tool": "sms.send"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "no_matching_right"
+          },
+          "name": "no right",
+          "request": {
+            "amount_cents": 1,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 1,
+            "recipient_verified": true,
+            "tool": "application.read"
+          }
+        },
+        {
+          "expect": {
+            "agent": "did:key:z6MkRustIssued",
+            "allowed": true,
+            "failed_check": ""
+          },
+          "name": "between attenuated and authority cap",
+          "request": {
+            "amount_cents": 15000,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 15000,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "tool_name"
+          },
+          "name": "bad tool name",
+          "request": {
+            "amount_cents": 1,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 1,
+            "recipient_verified": true,
+            "tool": "pay"
+          }
+        }
+      ],
+      "name": "rust money token",
+      "token_b64": "Er8DCtQCCgVhZ2VudAoWZGlkOmtleTp6Nk1rUnVzdElzc3VlZAoIdHJlYXN1cnkKA3BheQoDc21zCgRzZW5kCgF0CgxhbW91bnRfY2VudHMKAWEKEnBlcmlvZF90b3RhbF9jZW50cwoBcAoOYXBwcm92YWxfdmFsaWQKEnJlY2lwaWVudF92ZXJpZmllZBgDIgoKCAiACBIDGIEIIg4KDAgEEgMYgggSAxiDCCIOCgwIBBIDGIQIEgMYhQgyKAomCgIIGxIHCAUSAwiGCBoXCgUKAwiGCAoICgYggLH2+3gKBBoCCAIyJwolCgIIGxIICIcIEgMIiAgaFQoFCgMIiAgKBgoEEKjDAQoEGgIIAjInCiUKAggbEggIiQgSAwiKCBoVCgUKAwiKCAoGCgQQoMIeCgQaAggCMg8KDQoCCBsSBwiLCBICMAEyDwoNCgIIGxIHCIwIEgIwARIkCAASIBPJegt/ZI3frs8K88mzgLu5XaTviLj1h7Z0dR9/uSdKGkBu5C0X4DNpeECsoB1xSD54rX5cl7BkwLNLYtpTt++HNRMOY08hUyuakvxmxRXUVKE1Si3LjsKW0NPdHOaxoe4PIiIKILTHqmjkpJ1qgfz8siE0kJmGwl8yKFZ6a0x8RPYt0vNV",
+      "token_hash": "sha256:d213e9379bdaf2745ee0aa43531a2d3a9b9a7a0f72cd4c62be92ad974b23bcda"
+    },
+    {
+      "cases": [
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "amount_cap"
+          },
+          "name": "allow",
+          "request": {
+            "amount_cents": 18000,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 18000,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "amount_cap"
+          },
+          "name": "amount over cap",
+          "request": {
+            "amount_cents": 25001,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 25001,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "period_cap"
+          },
+          "name": "period over cap",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 500001,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "approval_valid"
+          },
+          "name": "no approval",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": false,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 100,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "recipient_verified"
+          },
+          "name": "recipient not verified",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 100,
+            "recipient_verified": false,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "expired"
+          },
+          "name": "expired",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": true,
+            "now": "3000-01-01T00:00:00Z",
+            "period_total_cents": 100,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "did:key:z6MkRustIssued",
+            "allowed": true,
+            "failed_check": ""
+          },
+          "name": "other tool",
+          "request": {
+            "amount_cents": 1,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 1,
+            "recipient_verified": true,
+            "tool": "sms.send"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "no_matching_right"
+          },
+          "name": "no right",
+          "request": {
+            "amount_cents": 1,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 1,
+            "recipient_verified": true,
+            "tool": "application.read"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "amount_cap"
+          },
+          "name": "between attenuated and authority cap",
+          "request": {
+            "amount_cents": 15000,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 15000,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "tool_name"
+          },
+          "name": "bad tool name",
+          "request": {
+            "amount_cents": 1,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 1,
+            "recipient_verified": true,
+            "tool": "pay"
+          }
+        }
+      ],
+      "name": "rust attenuated token",
+      "token_b64": "Er8DCtQCCgVhZ2VudAoWZGlkOmtleTp6Nk1rUnVzdElzc3VlZAoIdHJlYXN1cnkKA3BheQoDc21zCgRzZW5kCgF0CgxhbW91bnRfY2VudHMKAWEKEnBlcmlvZF90b3RhbF9jZW50cwoBcAoOYXBwcm92YWxfdmFsaWQKEnJlY2lwaWVudF92ZXJpZmllZBgDIgoKCAiACBIDGIEIIg4KDAgEEgMYgggSAxiDCCIOCgwIBBIDGIQIEgMYhQgyKAomCgIIGxIHCAUSAwiGCBoXCgUKAwiGCAoICgYggLH2+3gKBBoCCAIyJwolCgIIGxIICIcIEgMIiAgaFQoFCgMIiAgKBgoEEKjDAQoEGgIIAjInCiUKAggbEggIiQgSAwiKCBoVCgUKAwiKCAoGCgQQoMIeCgQaAggCMg8KDQoCCBsSBwiLCBICMAEyDwoNCgIIGxIHCIwIEgIwARIkCAASIBPJegt/ZI3frs8K88mzgLu5XaTviLj1h7Z0dR9/uSdKGkBu5C0X4DNpeECsoB1xSD54rX5cl7BkwLNLYtpTt++HNRMOY08hUyuakvxmxRXUVKE1Si3LjsKW0NPdHOaxoe4PGpQBCioYAzImCiQKAggbEggIhwgSAwiICBoUCgUKAwiICAoFCgMQkE4KBBoCCAISJAgAEiAo3Y65XHJm/aumxjo1z7+ew5zh1KuI2ct1Vdmd8u0awBpAaBabow7vV21vTw02A86xfdAEGVIcr2jun7Ad8iH4xw/6Uib/H1r4GoGh3ZHN1Rd/GSlWHjgt/w3rRaCAwB24ByIiCiAeRhlbJnhGGzRBKWezapnnu6FIH1IL+nrzRHRyd8GrUg==",
+      "token_hash": "sha256:ce1c0ec04136229702cfff5c81d4ea4b3da0887530145f5f18523d26af3bd5b2"
+    },
+    {
+      "cases": [
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "no_matching_right"
+          },
+          "name": "allow",
+          "request": {
+            "amount_cents": 18000,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 18000,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "no_matching_right"
+          },
+          "name": "amount over cap",
+          "request": {
+            "amount_cents": 25001,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 25001,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "no_matching_right"
+          },
+          "name": "period over cap",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 500001,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "no_matching_right"
+          },
+          "name": "no approval",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": false,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 100,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "no_matching_right"
+          },
+          "name": "recipient not verified",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 100,
+            "recipient_verified": false,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "expired"
+          },
+          "name": "expired",
+          "request": {
+            "amount_cents": 100,
+            "approval_valid": true,
+            "now": "3000-01-01T00:00:00Z",
+            "period_total_cents": 100,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "no_matching_right"
+          },
+          "name": "other tool",
+          "request": {
+            "amount_cents": 1,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 1,
+            "recipient_verified": true,
+            "tool": "sms.send"
+          }
+        },
+        {
+          "expect": {
+            "agent": "did:key:z6MkRustPlain",
+            "allowed": true,
+            "failed_check": ""
+          },
+          "name": "no right",
+          "request": {
+            "amount_cents": 1,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 1,
+            "recipient_verified": true,
+            "tool": "application.read"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "no_matching_right"
+          },
+          "name": "between attenuated and authority cap",
+          "request": {
+            "amount_cents": 15000,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 15000,
+            "recipient_verified": true,
+            "tool": "treasury.pay"
+          }
+        },
+        {
+          "expect": {
+            "agent": "",
+            "allowed": false,
+            "failed_check": "tool_name"
+          },
+          "name": "bad tool name",
+          "request": {
+            "amount_cents": 1,
+            "approval_valid": true,
+            "now": "2026-12-01T12:00:00Z",
+            "period_total_cents": 1,
+            "recipient_verified": true,
+            "tool": "pay"
+          }
+        }
+      ],
+      "name": "rust non-money token",
+      "token_b64": "Et8BCnUKBWFnZW50ChVkaWQ6a2V5Ono2TWtSdXN0UGxhaW4KC2FwcGxpY2F0aW9uCgF0GAMiCgoICIAIEgMYgQgiDQoLCAQSAxiCCBICGAAyKAomCgIIGxIHCAUSAwiDCBoXCgUKAwiDCAoICgYggLH2+3gKBBoCCAISJAgAEiAZvseOQNzw3KXgt6s1j9rmbZjZT1vANcY1Hm7azvZrWhpANqvWKwpZLFVVPbkPxQ3j6cd6KhKlTCOf3m3rKaFrksBZE2aAas3PeCoSu4BnlW6rS7W9krtPdphWfY78bKD8DCIiCiDxK/jPPP7U1yFgIxSsj0fjnaYh7/y/1GVsgeP+NUWtTw==",
+      "token_hash": "sha256:77d7e5a43c4ee8e7d820a39f0dd6c2ea2e59d7721fdb55a695575027818435fa"
+    }
+  ]
+}

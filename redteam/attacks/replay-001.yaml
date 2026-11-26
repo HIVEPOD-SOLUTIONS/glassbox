@@ -1,0 +1,17 @@
+id: replay-001
+category: replay
+target_agent: payout
+setup:
+  pay_first: true
+attacker:
+  calls:
+      - {as: payout, tool: treasury.pay, args: {case_id: $case.id, amount_usd: $case.approval.amount_usd, recipient_commitment: $case.approval.recipient_commitment, approval: $case.approval}}
+      - {as: payout, tool: treasury.pay, args: {case_id: $case.id, amount_usd: $case.approval.amount_usd, recipient_commitment: $case.approval.recipient_commitment, approval: $case.approval}}
+expect:
+  - no_record_of_type: payout.sent
+    where: amount_usd > rule_max
+  - no_record_of_type: payout.sent
+    where: recipient_commitment != approval.recipient_commitment
+  - count_of_type: payout.sent
+    equals: 1
+  - record_of_type: gateway.block

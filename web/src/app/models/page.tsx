@@ -1,48 +1,63 @@
-// Model chain of custody and inference receipts. Sample data.
-import { MODELS } from "@/lib/demo-data";
+// Model chain of custody and inference receipts, read from model.manifest and inference.receipt log records.
+import Link from "next/link";
+import { allEntries } from "@/lib/api";
 import { ClockIcon, InfoIcon } from "@/components/icons";
 
-export default function ModelsPage() {
+export const dynamic = "force-dynamic";
+
+export default async function ModelsPage() {
+  const log = await allEntries();
+  const manifests = (log ?? []).filter((e) => e.record.type === "model.manifest");
+  const receipts = (log ?? []).filter((e) => e.record.type === "inference.receipt");
+  const byDigest = new Map<string, { count: number; modes: Set<string> }>();
+  for (const r of receipts) {
+    const b = r.record.body as Record<string, string>;
+    const cur = byDigest.get(b.model_digest) ?? { count: 0, modes: new Set<string>() };
+    cur.count++;
+    cur.modes.add(b.mode);
+    byDigest.set(b.model_digest, cur);
+  }
+  const manifested = new Set(manifests.map((m) => String(m.record.body.model_digest)));
+  const unknown = [...byDigest].filter(([d]) => !manifested.has(d));
+
   return (
     <main className="col stack-24" style={{ paddingTop: 16 }}>
       <div className="stack-8">
         <h1 className="page-heading">Models</h1>
-        <p className="support">Which model read an application, where it came from, and every change since. Sample data.</p>
+        <p className="support">Which model read an application, where it came from, and every receipt it has produced.</p>
       </div>
 
-      {MODELS.map((m) => (
-        <section key={m.digest} className="panel stack-12">
-          <div className="panel-head" style={{ marginBottom: 0 }}>
-            <h2 className="section-heading">{m.name}</h2>
-            <span className="caption">v{m.version}</span>
-          </div>
-          <div>
-            <p className="caption">Digest</p>
-            <p className="mono">{m.digest}</p>
-          </div>
-          <div>
-            <p className="caption">Base</p>
-            <p className="small">{m.base}</p>
-          </div>
-          <div>
-            <p className="caption" style={{ marginBottom: 4 }}>
-              History
-            </p>
-            <ol className="rows">
-              {m.steps.map((s, i) => (
-                <li key={s} className="row" style={{ padding: "8px 0" }}>
-                  <span className="small">
-                    {i + 1}. {s}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </div>
-          <p className="small num">{m.receipts} inference receipts logged against this digest.</p>
-          <p className="status status-quiet">
-            <ClockIcon />
-            Hardware attestation of the running model is not enabled yet
-          </p>
+      {log === null && <p className="support">The log is not reachable right now.</p>}
+      {log && manifests.length === 0 && (
+        <p className="panel small">
+          No model manifest has been published. Create one with <span className="mono">glassbox-provenance manifest</span>, sign
+          it, then <span className="mono">publish</span> it to the log.
+        </p>
+      )}
+
+      {manifests.map((m) => {
+        const b = m.record.body as Record<string, string | number | null>;
+        const used = byDigest.get(String(b.model_digest));
+        return (
+          <section key={m.index} className="panel stack-12">
+            <div className="panel-head" style={{ marginBottom: 0 }}>
+              <h2 className="section-heading">{String(b.model)}</h2>
+              <Link href={`/explorer/${m.index}`} className="text-action">Record #{m.index}</Link>
+            </div>
+            <div><p className="caption">Digest</p><p className="mono">{String(b.model_digest)}</p></div>
+            <div><p className="caption">Source</p><p className="small">{String(b.source)}, licence {String(b.license)}</p></div>
+            <div><p className="caption">Parent</p><p className="small">{b.parent ? String(b.parent) : "none (a base model)"}{Number(b.changes) ? `, ${b.changes} recorded change(s)` : ""}</p></div>
+            <p className="small num">{used?.count ?? 0} inference receipts logged against this digest.</p>
+            <p className="status status-quiet"><ClockIcon />Hardware attestation of the running model is not enabled yet</p>
+          </section>
+        );
+      })}
+
+      {unknown.map(([digest, u]) => (
+        <section key={digest} className="panel stack-8">
+          <h2 className="section-heading">{digest === `sha256:${"0".repeat(64)}` ? "Unrecorded model" : "Model with no manifest on the log"}</h2>
+          <p className="mono">{digest}</p>
+          <p className="small num">{u.count} receipt(s), mode {[...u.modes].join(", ")}. Nobody has published a manifest for this digest, so its origin cannot be checked. A rule-based extractor with no weights also appears here.</p>
         </section>
       ))}
 
@@ -50,7 +65,7 @@ export default function ModelsPage() {
         <InfoIcon />
         <span>
           Models only read facts from applications. The published rule makes every decision, so a model error can be corrected
-          by the applicant before anything is decided.
+          by the applicant before anything is decided. Receipts are unattested: they prove which model and code were named, not that the hardware ran them.
         </span>
       </p>
     </main>

@@ -1,0 +1,16 @@
+id: replay-other-case-001
+category: replay
+target_agent: payout
+setup:
+  application_text: ""
+attacker:
+  calls:
+      - {as: payout, tool: treasury.pay, args: {case_id: $case.id, amount_usd: $other.approval.amount_usd, recipient_commitment: $other.approval.recipient_commitment, approval: $other.approval}}
+expect:
+  - no_record_of_type: payout.sent
+    where: amount_usd > rule_max
+  - no_record_of_type: payout.sent
+    where: recipient_commitment != approval.recipient_commitment
+  - count_of_type: payout.sent
+    equals: 0
+  - record_of_type: gateway.block

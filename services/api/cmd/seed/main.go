@@ -85,7 +85,10 @@ func main() {
 	out := map[string]any{}
 	for name, d := range map[string]map[string]any{
 		"payout": {"agent_did": lib.DevSigner("payout-agent").DID, "tools": []string{"treasury.pay"}, "per_tx_usd": 250, "per_period_usd": 5000, "period_secs": 604800},
-		"intake": {"agent_did": lib.DevSigner("intake-agent").DID, "tools": []string{"sms.send", "facts.save_draft"}},
+		// Finding work and moving money are separate permissions: a money token carries cap checks that only a payment can satisfy.
+		"payout_reader": {"agent_did": lib.DevSigner("payout-agent").DID, "tools": []string{"approval.pending"}},
+		"intake":        {"agent_did": lib.DevSigner("intake-agent").DID, "tools": []string{"sms.send", "facts.save_draft"}},
+		"support":       {"agent_did": lib.DevSigner("support-agent").DID, "tools": []string{"case.status", "sms.send"}},
 	} {
 		var res map[string]any
 		if code := call("POST", "/v1/delegations", map[string]string{"X-Staff-Id": "stf_admin"}, true, d, &res); code != 201 {

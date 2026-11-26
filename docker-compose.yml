@@ -72,6 +72,22 @@ services:
     environment: { ANCHOR_DATA_DIR: /data }
     depends_on: [log]
 
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+      args:
+        # Where the visitor's browser reaches the API and log (published ports above).
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
+        NEXT_PUBLIC_LOG_URL: ${PUBLIC_LOG_URL:-http://localhost:8081}
+    environment:
+      # Where the web server reaches them inside the compose network.
+      API_URL: http://api:8080
+      LOG_URL: http://log:8081
+      GATEWAY_URL: http://gateway:8082
+    ports: ["3000:3000"]
+    depends_on: [api, log, gateway]
+
 volumes:
   logdata:
   anchordata:

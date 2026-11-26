@@ -2,7 +2,7 @@
 .PHONY: help dev down seed demo test test-go test-rust test-py test-web redteam wasm fmt
 
 GO_SERVICES := lib services/log services/api services/gateway services/anchor
-PY_PKGS     := agents redteam provenance
+PY_PKGS     := agents redteam
 
 help:
 	@echo "make dev | down | seed | demo | test | redteam | wasm | fmt"
@@ -20,7 +20,7 @@ seed:
 	  API_URL=http://localhost:8080 LOG_URL=http://localhost:8081 go run ./cmd/seed
 
 demo:
-	cd agents && python -m glassbox_agents.demo
+	cd agents && SEED_FILE=$${SEED_FILE:-../services/api/secrets/seed.json} python -m glassbox_agents.demo
 
 test: test-go test-rust test-py test-web
 
@@ -31,14 +31,16 @@ test-go:
 test-rust:
 	cargo test --workspace
 
+# Install first: pip install -e provenance -e agents -e redteam
 test-py:
-	@for p in $(PY_PKGS); do (cd $$p && python -m pytest -q) || exit 1; done
+	@for p in provenance $(PY_PKGS); do (cd $$p && python -m pytest -q) || exit 1; done
 
 test-web:
 	cd web && npm test --if-present
 
+# Needs a running stack (make dev && make seed), or wrap it: scripts/with-stack.sh make redteam
 redteam:
-	cd redteam && python -m glassbox_redteam.run attacks
+	cd redteam && SEED_FILE=$${SEED_FILE:-../services/api/secrets/seed.json} python -m glassbox_redteam.run attacks
 
 wasm:
 	cd crates/verifier && wasm-pack build --target web --out-dir ../../web/src/verifier-wasm

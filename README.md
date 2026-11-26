@@ -5,11 +5,11 @@ public, append-only log anyone can verify. First application: aid disbursement. 
 publish eligibility rules as code, AI agents handle intake and payouts within signed limits,
 and donors can trace every dollar.
 
-> Status: the Go backend (log, api, gateway, anchor) is implemented and tested; agents, contracts and
-> the web wiring are still to do. The full spec is in
+> Status: the Go services, web app, Python agents, red-team suite and provenance CLI are built and tested
+> locally. **Not built / blocked:** the three smart contracts (waiting on the ME RollApp VM decision in
+> [docs/verify-checklist.md](docs/verify-checklist.md)), real payments and ME anchoring, hardware-attested inference,
+> passkey sign-in, and Terraform. Local runs simulate the payout rail and anchor chain. The full spec is in
 > [docs/reference/Glassbox_Build_Specification.pdf](docs/reference/Glassbox_Build_Specification.pdf).
-> ME Network items that must be confirmed before writing contracts are in
-> [docs/verify-checklist.md](docs/verify-checklist.md).
 
 ## Design principles
 
@@ -31,9 +31,9 @@ and donors can trace every dollar.
 | `crates/delegation` | Rust | Biscuit issue / verify / attenuate, revocation |
 | `crates/verifier` | Rust to WASM | Signature and inclusion-proof checks in the browser |
 | `contracts/` | CosmWasm or Solidity (TBD) | anchor, delegations, treasury |
-| `agents/` | Python | intake, payout, support, verification |
+| `agents/` | Python | intake, payout, support (verification and reporting are grant-phase, not built) |
 | `redteam/` | Python | Attack corpus (YAML) and harness |
-| `provenance/` | Python | Model manifests, signing CLI |
+| `provenance/` | Python | Model manifests, inference receipts, signing CLI, shared record formats |
 | `web/` | TypeScript / Next.js | Donor, recipient, charity, explorer |
 | `specs/` | JSON Schema | Log records, approvals, receipts, manifests, rules |
 | `infra/` | Terraform, k8s | Deployment |
@@ -47,6 +47,10 @@ and donors can trace every dollar.
 - **Not wired to ME Network**: `MEConnector` and `MEAnchorer` refuse until the items in
   [docs/verify-checklist.md](docs/verify-checklist.md) are confirmed. Local runs use a simulated payout rail and a mock anchor chain.
 - **Dev keys**: `GLASSBOX_DEV_KEYS=1` derives insecure keys for every role. Never use it outside local development.
+- **Agents**: the intake agent uses an OpenAI-compatible model when `MODEL_NAME`/`MODEL_BASE_URL`/`MODEL_DIGEST` are set,
+  otherwise a deterministic rule-based extractor that says so in every receipt. Receipts are `unattested`. No model server is bundled.
+- **Without Docker**: `DATABASE_URL=postgres://… scripts/with-stack.sh <command>` builds and runs the four services on dev keys,
+  seeds, runs your command and tears down (used by CI for the demo and red-team suite).
 - **Tests**: `make test-go`. Set `TEST_DATABASE_URL` to a throwaway Postgres to include the API integration tests.
 
 ## Prerequisites
@@ -57,12 +61,12 @@ Go 1.23+, Rust stable (with the `wasm32-unknown-unknown` target), Python 3.12, N
 
 ```sh
 cp .env.example .env
-make dev      # postgres, valkey, nats, minio + services
+pip install -e provenance -e agents -e redteam   # once, for make demo / redteam
+make dev      # postgres, valkey, nats, minio, the Go services and the web app on :3000
 make seed     # demo charity, rule v1, staff, agent delegations, test funds
-python scripts/smoke.py   # end-to-end check against the running stack
-make demo     # scripted end-to-end demo
+make demo     # scripted end-to-end run: agents, gateway, blocked attack, browser-style verification
+make redteam  # 22 attacks against the real services; fails if any succeeds
 make test     # all unit tests
-make redteam  # attack suite; fails if any attack succeeds
 ```
 
 ## Run records (fill in for judging)

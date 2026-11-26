@@ -8,5 +8,19 @@ license.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# The wasm-bindgen exports are always built for wasm32; enable this to build them on the host too.
+wasm = ["dep:wasm-bindgen"]
+
 [dependencies]
-# Add when implementing: sha2, ed25519-dalek, serde, serde_json, serde_jcs, wasm-bindgen
+base64 = "0.22"
+bs58 = "0.5"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+time = { version = "0.3", default-features = false, features = ["parsing", "std"] }
+wasm-bindgen = { version = "0.2", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

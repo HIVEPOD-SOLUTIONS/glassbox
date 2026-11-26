@@ -34,3 +34,4 @@ artifacts/
 Thumbs.db
 .idea/
 .vscode/
+redteam/results.json

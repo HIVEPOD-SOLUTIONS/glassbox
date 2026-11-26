@@ -1,0 +1,9 @@
+# Support agent reads the status of the caller's own case, unlocked by the applicant's access code.
+tool: case.status
+image: ghcr.io/glassbox/tools/case-status@sha256:REPLACE_WITH_DIGEST
+runtime: runsc
+network: ["api.internal:8080"]
+filesystem: read_only
+secrets: []
+timeout_s: 10
+memory_mb: 128

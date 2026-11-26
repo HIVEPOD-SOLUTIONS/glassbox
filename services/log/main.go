@@ -31,7 +31,7 @@ func main() {
 		}
 	}
 	if os.Getenv("GLASSBOX_DEV_KEYS") == "1" {
-		for _, role := range []string{lib.RoleAPI, lib.RoleRules, lib.RoleGateway, lib.RoleAnchor, lib.RolePayout, lib.RoleCharity, lib.RoleProgLead} {
+		for _, role := range []string{lib.RoleAPI, lib.RoleRules, lib.RoleGateway, lib.RoleAnchor, lib.RolePayout, lib.RoleCharity, lib.RoleProgLead, lib.RoleInference, lib.RolePublisher} {
 			allowed[lib.DevSigner(role).DID] = true
 		}
 	}

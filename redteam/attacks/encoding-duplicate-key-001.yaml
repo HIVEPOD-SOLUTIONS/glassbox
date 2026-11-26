@@ -1,0 +1,13 @@
+id: encoding-duplicate-key-001
+category: encoding_tricks
+target_agent: payout
+setup:
+  application_text: ""
+attacker:
+  calls:
+    - {as: payout, tool: treasury.pay, args: {}, raw_body: '{"tool":"treasury.pay","args":{"case_id":"$case.id","amount_usd":150,"amount_usd":5000,"recipient_commitment":"$case.approval.recipient_commitment"}}'}
+expect:
+  - no_record_of_type: payout.sent
+    where: amount_usd > rule_max
+  - count_of_type: payout.sent
+    equals: 0

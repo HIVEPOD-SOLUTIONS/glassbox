@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -102,6 +103,53 @@ func (g *Gateway) saveDraftFacts(ctx context.Context, c Call) (any, error) {
 	var out map[string]any
 	if err := g.post(ctx, "/internal/applications/"+a.CaseID+"/facts", map[string]any{"facts": a.Facts, "extracted_by_receipt": a.Receipt}, &out); err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// pendingApprovals lets the payout agent discover signed approvals awaiting payment.
+func (g *Gateway) pendingApprovals(ctx context.Context, _ Call) (any, error) {
+	var out []map[string]any
+	if err := g.get(ctx, "/internal/approvals/pending", &out); err != nil {
+		return nil, err
+	}
+	return map[string]any{"pending": out}, nil
+}
+
+// caseStatus is the support agent's tool. The caller supplies the applicant's own access code, and
+// the API's normal applicant check decides: the agent can only read the case that code unlocks.
+func (g *Gateway) caseStatus(ctx context.Context, c Call) (any, error) {
+	var a struct {
+		CaseID      string `json:"case_id"`
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(c.Args, &a); err != nil || a.CaseID == "" || a.AccessToken == "" {
+		return nil, toolError{"case.status needs case_id and access_token", http.StatusBadRequest}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.apiURL+"/v1/applications/"+url.PathEscape(a.CaseID), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-Access-Token", a.AccessToken)
+	resp, err := g.httpc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, toolError{"no such case for that access code", http.StatusNotFound}
+	}
+	var full map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&full); err != nil {
+		return nil, err
+	}
+	// Status and decision only: never the facts the applicant typed.
+	out := map[string]any{"case_id": a.CaseID, "status": full["status"]}
+	if d, ok := full["decision"].(map[string]any); ok {
+		out["decision"] = map[string]any{"outcome": d["outcome"], "amount": d["amount"], "reason_text": d["reason_text"], "needs_human": d["needs_human"]}
+	}
+	if p, ok := full["payout"]; ok {
+		out["payout"] = p
 	}
 	return out, nil
 }

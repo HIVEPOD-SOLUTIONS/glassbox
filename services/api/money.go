@@ -624,6 +624,36 @@ func (a *App) completePayout(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// pendingApprovals lists signed, unspent, unexpired approvals so the payout agent can find work
+// through the gateway without holding any database access.
+func (a *App) pendingApprovals(w http.ResponseWriter, r *http.Request) error {
+	out := []map[string]any{}
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		rows, err := tx.Query(r.Context(), `SELECT ap.payload, r.identity_status FROM approvals ap
+			JOIN decisions d ON d.id=ap.decision_id JOIN applications x ON x.id=d.application_id JOIN recipients r ON r.id=x.recipient_id
+			WHERE ap.used_at IS NULL AND ap.expires_at > now() AND NOT EXISTS (SELECT 1 FROM payouts p WHERE p.decision_id=d.id AND p.status IN ('sent','pending'))
+			ORDER BY ap.expires_at LIMIT 100`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var payload []byte
+			var ident string
+			if err := rows.Scan(&payload, &ident); err != nil {
+				return err
+			}
+			out = append(out, map[string]any{"approval": json.RawMessage(payload), "recipient_verified": ident == "verified"})
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return err
+	}
+	lib.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
 // recordAgentAction stores the gateway's audit row (the signed record is on the log).
 func (a *App) recordAgentAction(w http.ResponseWriter, r *http.Request) error {
 	var in struct {

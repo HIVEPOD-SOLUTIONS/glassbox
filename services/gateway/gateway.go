@@ -201,6 +201,7 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 
 	// Step 6: the Biscuit authorizer. (Cedar organisation policy is a later addition.)
 	if v := delegation.Authorize(pub, token, req); v.Err != nil {
+		log.Printf("gateway: denied %s for %s: %v", tool, delegationID, v.Err)
 		return deny(delegationID, v.FailedCheck, "delegation check failed: "+v.FailedCheck, http.StatusForbidden)
 	}
 

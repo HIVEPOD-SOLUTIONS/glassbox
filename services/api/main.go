@@ -135,6 +135,7 @@ func (a *App) Routes() http.Handler {
 
 	// Internal (intake agent, gateway).
 	mux.HandleFunc("POST /internal/applications/{id}/facts", a.internal(h(a.saveDraftFacts)))
+	mux.HandleFunc("GET /internal/approvals/pending", a.internal(h(a.pendingApprovals)))
 	mux.HandleFunc("POST /internal/delegation-status", a.internal(h(a.delegationStatus)))
 	mux.HandleFunc("POST /internal/payout-context", a.internal(h(a.payoutContext)))
 	mux.HandleFunc("POST /internal/payouts/reserve", a.internal(h(a.reservePayout)))

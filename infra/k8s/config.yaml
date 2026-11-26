@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: glassbox-config}
+data:
+  CHARITY_ID: charity_demo
+  LOG_URL: http://log:8081
+  API_URL: http://api:8080
+  GATEWAY_URL: http://gateway:8082
+  SPECS_DIR: /specs
+  TOOLS_DIR: /tools
+  PAYOUT_RAIL: simulated        # simulated | me
+  ANCHOR_CHAIN: mock            # mock | me
+  ANCHOR_EVERY_SECONDS: "300"
+  ANCHOR_EVERY_RECORDS: "100"
+  CORS_ORIGIN: https://glassbox.example.org
+  # Set NEXT_PUBLIC_* at image build time; API_URL/LOG_URL above are what the web server uses.

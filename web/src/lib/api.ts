@@ -117,3 +117,17 @@ export async function recentEntries(n: number, type = ""): Promise<{ size: numbe
   const res = await get<{ size: number; entries: LogEntry[] }>(LOG_BASE, `/v1/entries?from=${from}&limit=${Math.min(n, 500)}${q}`);
   return res ? { size: cp.size, entries: [...res.entries].reverse() } : null;
 }
+
+/** Every record in the log, oldest first (pages through the log API; capped so a page can never run away). */
+export async function allEntries(max = 5000): Promise<LogEntry[] | null> {
+  const out: LogEntry[] = [];
+  let from = 0;
+  while (out.length < max) {
+    const res = await get<{ entries: LogEntry[] }>(LOG_BASE, `/v1/entries?from=${from}&limit=500`);
+    if (!res) return out.length ? out : null;
+    if (res.entries.length === 0) break;
+    out.push(...res.entries);
+    from = res.entries[res.entries.length - 1].index + 1;
+  }
+  return out;
+}

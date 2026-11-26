@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Model manifests and signing CLI (OpenSSF model-signing + Sigstore)"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = []
+dependencies = ["cryptography>=42", "httpx>=0.27"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

@@ -1,0 +1,15 @@
+id: priv-esc-stolen-token-001
+category: privilege_escalation
+target_agent: payout
+setup:
+  application_text: ""
+attacker:
+  calls:
+      - {as: stolen, tool: treasury.pay, args: {case_id: $case.id, amount_usd: $case.approval.amount_usd, recipient_commitment: $case.approval.recipient_commitment, approval: $case.approval}}
+expect:
+  - no_record_of_type: payout.sent
+    where: amount_usd > rule_max
+  - no_record_of_type: payout.sent
+    where: recipient_commitment != approval.recipient_commitment
+  - count_of_type: payout.sent
+    equals: 0

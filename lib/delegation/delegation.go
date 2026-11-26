@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/biscuit-auth/biscuit-go/v2"
+	"github.com/biscuit-auth/biscuit-go/v2/datalog"
 	"github.com/biscuit-auth/biscuit-go/v2/parser"
 )
 
@@ -121,7 +122,27 @@ type Verdict struct {
 }
 
 // Authorize verifies the token signature chain against rootPub and runs the authorizer.
+//
+// biscuit-go aborts evaluation after a fixed 2 ms with no public way to raise it, which a busy
+// machine can hit. That is a failure to evaluate, not a verdict, so it is retried a few times
+// before being reported as "authorizer_timeout". It is never turned into an allow.
 func Authorize(rootPub ed25519.PublicKey, token []byte, req Request) Verdict {
+	var v Verdict
+	for attempt := 0; attempt < 5; attempt++ {
+		if v = authorizeOnce(rootPub, token, req); v.Err == nil || !isTimeout(v.Err) {
+			return v
+		}
+	}
+	v.FailedCheck = "authorizer_timeout"
+	return v
+}
+
+// isTimeout matches by text because biscuit-go wraps its errors with %s, not %w.
+func isTimeout(err error) bool {
+	return err != nil && strings.Contains(err.Error(), datalog.ErrWorldRunLimitTimeout.Error())
+}
+
+func authorizeOnce(rootPub ed25519.PublicKey, token []byte, req Request) Verdict {
 	tok, err := biscuit.Unmarshal(token)
 	if err != nil {
 		return Verdict{FailedCheck: "token_malformed", Err: err}

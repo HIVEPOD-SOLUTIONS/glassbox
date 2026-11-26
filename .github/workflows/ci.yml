@@ -41,16 +41,14 @@ jobs:
 
   python:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        pkg: [agents, redteam, provenance]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev]" && python -m pytest -q
-        working-directory: ${{ matrix.pkg }}
+      # agents and redteam import the shared record formats from provenance
+      - run: pip install -e "./provenance[dev]" -e "./agents[dev]" -e "./redteam[dev]"
+      - run: for p in provenance agents redteam; do (cd $p && python -m pytest -q) || exit 1; done
 
   web:
     runs-on: ubuntu-latest
@@ -59,17 +57,29 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install && npm run build
+      - run: npm install && npx tsc --noEmit && npm run build
         working-directory: web
 
-  # Red-team suite against the full local stack. Blocks merges once the harness is implemented.
+  # Red-team suite against the real Go services (no Docker): a failed defence fails the build.
   redteam:
     runs-on: ubuntu-latest
     needs: [go, python]
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: redteam }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: cp .env.example .env && docker compose up -d --build
-      - run: pip install -e "./redteam[dev]" && make redteam
+      - run: pip install -e ./provenance -e ./agents -e ./redteam
+      - run: scripts/with-stack.sh bash -c 'cd agents && python -m glassbox_agents.demo && cd ../redteam && python -m glassbox_redteam.run attacks'
+        env:
+          DATABASE_URL: postgres://postgres:test@localhost:5432/redteam?sslmode=disable

@@ -105,14 +105,16 @@ func DevSigner(role string) *Signer {
 
 // Roles used across services.
 const (
-	RoleLog      = "log"
-	RoleAPI      = "api"      // signs donation and appeal records
-	RoleRules    = "rules"    // signs decisions and payout approvals
-	RoleGateway  = "gateway"  // signs agent.action and gateway.block
-	RoleAnchor   = "anchor"   // signs checkpoint.anchor
-	RolePayout   = "payout"   // payout connector, signs payout.sent
-	RoleCharity  = "charity"  // charity root key, signs delegations (and Biscuit tokens)
-	RoleProgLead = "proglead" // demo programme lead (rule approver)
+	RoleLog       = "log"
+	RoleAPI       = "api"       // signs donation and appeal records
+	RoleRules     = "rules"     // signs decisions and payout approvals
+	RoleGateway   = "gateway"   // signs agent.action and gateway.block
+	RoleAnchor    = "anchor"    // signs checkpoint.anchor
+	RolePayout    = "payout"    // payout connector, signs payout.sent
+	RoleCharity   = "charity"   // charity root key, signs delegations (and Biscuit tokens)
+	RoleProgLead  = "proglead"  // demo programme lead (rule approver)
+	RoleInference = "inference" // inference service, signs inference.receipt
+	RolePublisher = "publisher" // model publisher, signs model.manifest
 )
 
 // did:key for Ed25519: multibase base58btc of 0xed01 || pubkey.
