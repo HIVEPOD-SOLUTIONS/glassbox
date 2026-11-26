@@ -43,7 +43,8 @@ redteam:
 	cd redteam && SEED_FILE=$${SEED_FILE:-../services/api/secrets/seed.json} python -m glassbox_redteam.run attacks
 
 wasm:
-	cd crates/verifier && wasm-pack build --target web --out-dir ../../web/src/verifier-wasm
+	cargo build -p glassbox-verifier --lib --release --target wasm32-unknown-unknown
+	wasm-bindgen --target web --out-dir web/src/verifier-wasm --out-name verifier target/wasm32-unknown-unknown/release/glassbox_verifier.wasm
 
 fmt:
 	@for s in $(GO_SERVICES); do (cd $$s && gofmt -w .); done

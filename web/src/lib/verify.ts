@@ -1,11 +1,13 @@
 /**
  * Browser-side checks for a log entry: the leaf hash, the Ed25519 signature, and the Merkle
- * inclusion proof against a signed checkpoint. Everything is computed here with WebCrypto, so
- * the server only supplies data it cannot make verify unless it is honest.
+ * inclusion proof against a signed checkpoint. Everything is computed in the browser by the Rust
+ * verifier compiled to WASM (WebCrypto is the fallback), so the server only supplies data it
+ * cannot make verify unless it is honest.
  */
 import type { LogEntry } from "./demo-data";
 import { jcs, leafHash } from "./jcs";
 import { LOG_BASE, type Checkpoint } from "./api";
+import { loadVerifier, parseVerdict } from "./wasm-verifier";
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
@@ -42,6 +44,8 @@ async function verifyEd25519(did: string, sig: string, message: Uint8Array): Pro
 }
 
 export async function verifySignature(rec: LogEntry["record"]): Promise<boolean | "unsupported"> {
+  const wasm = await loadVerifier();
+  if (wasm) return parseVerdict(wasm.verifyRecordSig(JSON.stringify(rec))).ok;
   const { sig, ...rest } = rec;
   return verifyEd25519(rec.signer, sig, new TextEncoder().encode(jcs(rest)));
 }
@@ -56,6 +60,8 @@ async function node(l: Uint8Array, r: Uint8Array) {
 
 /** RFC 9162 inclusion-proof verification. */
 export async function verifyInclusion(leaf: string, index: number, size: number, proof: string[], root: string) {
+  const wasm = await loadVerifier();
+  if (wasm) return wasm.verifyInclusion(leaf, index, size, JSON.stringify(proof), root);
   if (index >= size) return false;
   let fn = index;
   let sn = size - 1;
@@ -82,15 +88,18 @@ export type EntryCheck = {
 
 /** Run every check we can for one entry. Network failures leave a check null rather than failing it. */
 export async function checkEntry(e: LogEntry, cp?: Checkpoint | null): Promise<EntryCheck> {
+  const wasm = await loadVerifier();
   const out: EntryCheck = {
-    hash: (await leafHash(e.record)) === e.leaf_hash,
+    hash: (wasm ? wasm.leafHash(JSON.stringify(e.record)) : await leafHash(e.record)) === e.leaf_hash,
     signature: await verifySignature(e.record),
     checkpoint: null,
     inclusion: null,
   };
   try {
     const head = cp ?? ((await (await fetch(`${LOG_BASE}/checkpoint`, { cache: "no-store" })).json()) as Checkpoint);
-    out.checkpoint = await verifyEd25519(head.signer, head.sig, new TextEncoder().encode(head.signed_note));
+    out.checkpoint = wasm
+      ? parseVerdict(wasm.verifyCheckpoint(JSON.stringify(head))).ok
+      : await verifyEd25519(head.signer, head.sig, new TextEncoder().encode(head.signed_note));
     out.size = head.size;
     if (e.index < head.size) {
       const p = await (await fetch(`${LOG_BASE}/v1/proof/inclusion?index=${e.index}&size=${head.size}`, { cache: "no-store" })).json();

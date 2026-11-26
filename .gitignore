@@ -24,7 +24,6 @@ __pycache__/
 node_modules/
 .next/
 out/
-web/src/verifier-wasm/
 
 # Contracts
 artifacts/
@@ -35,3 +34,5 @@ Thumbs.db
 .idea/
 .vscode/
 redteam/results.json
+.env.local
+.local/
