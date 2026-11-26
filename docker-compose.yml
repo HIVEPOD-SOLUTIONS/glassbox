@@ -70,6 +70,7 @@ services:
     env_file: [.env]
     volumes: [anchordata:/data]
     environment: { ANCHOR_DATA_DIR: /data }
+    ports: ["8083:8083"] # the browser asks it what the chain holds for an anchor tx
     depends_on: [log]
 
   web:
@@ -80,6 +81,7 @@ services:
         # Where the visitor's browser reaches the API and log (published ports above).
         NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
         NEXT_PUBLIC_LOG_URL: ${PUBLIC_LOG_URL:-http://localhost:8081}
+        NEXT_PUBLIC_ANCHOR_URL: ${PUBLIC_ANCHOR_URL:-http://localhost:8083}
     environment:
       # Where the web server reaches them inside the compose network.
       API_URL: http://api:8080

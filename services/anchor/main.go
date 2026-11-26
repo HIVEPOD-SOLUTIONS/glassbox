@@ -36,13 +36,13 @@ func main() {
 		log.Fatal("CHARITY_DID is required")
 	}
 
-	var anchorer Anchorer = MockAnchorer{}
-	if os.Getenv("ANCHOR_CHAIN") == "me" {
-		anchorer = MEAnchorer{RPCURL: os.Getenv("ME_RPC_URL"), Contract: os.Getenv("ME_ANCHOR_CONTRACT")}
-	}
 	logURL := lib.EnvOr("LOG_URL", "http://localhost:8081")
 	dataDir := lib.EnvOr("ANCHOR_DATA_DIR", "./data")
 	_ = os.MkdirAll(dataDir, 0o750)
+	var anchorer Anchorer = MockAnchorer{Path: filepath.Join(dataDir, "mockchain.jsonl")}
+	if os.Getenv("ANCHOR_CHAIN") == "me" {
+		anchorer = MEAnchorer{RPCURL: os.Getenv("ME_RPC_URL"), Contract: os.Getenv("ME_ANCHOR_CONTRACT")}
+	}
 	w := &Worker{
 		log: lib.NewLogClient(logURL, os.Getenv("INTERNAL_TOKEN")), logURL: logURL, logSigner: logSigner, signer: signer, charity: charity,
 		anchorer: anchorer, every: time.Duration(lib.EnvInt("ANCHOR_EVERY_SECONDS", 300)) * time.Second,
@@ -58,7 +58,8 @@ func main() {
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /healthz", func(rw http.ResponseWriter, _ *http.Request) { rw.Write([]byte("ok")) })
 		mux.HandleFunc("GET /status", w.status)
-		lib.Serve("anchor status", lib.EnvOr("ANCHOR_ADDR", ":8083"), mux)
+		mux.HandleFunc("GET /chain/{tx}", w.chain)
+		lib.Serve("anchor status", lib.EnvOr("ANCHOR_ADDR", ":8083"), lib.CORS(mux))
 	}()
 	log.Printf("anchor worker: chain %s, every %s or %d records, signer %s", anchorer.Chain(), w.every, w.minNew, signer.DID)
 	w.Run(ctx, time.Duration(lib.EnvInt("ANCHOR_POLL_SECONDS", 5))*time.Second)

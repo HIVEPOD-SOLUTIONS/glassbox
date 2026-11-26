@@ -11,6 +11,9 @@ export const API_BASE =
 export const LOG_BASE =
   (isServer ? process.env.LOG_URL : undefined) ?? process.env.NEXT_PUBLIC_LOG_URL ?? "http://localhost:8081";
 
+/** The anchor service answers for what a chain holds (GET /chain/{tx}); browsers ask it directly. */
+export const ANCHOR_BASE = process.env.NEXT_PUBLIC_ANCHOR_URL ?? "http://localhost:8083";
+
 export class ApiError extends Error {
   constructor(
     message: string,

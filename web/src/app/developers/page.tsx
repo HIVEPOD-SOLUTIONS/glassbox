@@ -3,6 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { CheckIcon, BlockIcon, ClockIcon } from "@/components/icons";
 import { formatTs } from "@/lib/format";
+import { TokenInspector } from "@/components/token-inspector";
 
 export const dynamic = "force-dynamic";
 
@@ -88,6 +89,8 @@ export default async function DevelopersPage() {
           </ul>
         )}
       </section>
+
+      <TokenInspector />
     </main>
   );
 }

@@ -1,7 +1,9 @@
 // Model chain of custody and inference receipts, read from model.manifest and inference.receipt log records.
 import Link from "next/link";
 import { allEntries } from "@/lib/api";
+import { modelFigures } from "@/lib/stats";
 import { ClockIcon, InfoIcon } from "@/components/icons";
+import { LogAudit } from "@/components/log-audit";
 
 export const dynamic = "force-dynamic";
 
@@ -68,6 +70,10 @@ export default async function ModelsPage() {
           by the applicant before anything is decided. Receipts are unattested: they prove which model and code were named, not that the hardware ran them.
         </span>
       </p>
+
+      <div className="panel">
+        <LogAudit figures={{ kind: "models", value: modelFigures(log ?? []) }} />
+      </div>
     </main>
   );
 }

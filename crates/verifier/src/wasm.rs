@@ -3,7 +3,7 @@
 //! `verify*` functions that check a signature return `{"ok":true}` or `{"ok":false,"error":"..."}`
 //! so the web app can show why a check failed. Inclusion and consistency return a bool.
 
-use crate::{approval, checkpoint, jcs, merkle, record};
+use crate::{approval, checkpoint, jcs, log, merkle, record};
 use wasm_bindgen::prelude::*;
 
 fn verdict<T>(r: Result<T, crate::Error>) -> String {
@@ -98,4 +98,24 @@ pub fn verify_approval_js(
         case_id,
         now,
     ))
+}
+
+/// Merkle root (`sha256:<hex>`) of `leaves_json`, a JSON array of `sha256:<hex>` leaf hashes.
+#[wasm_bindgen(js_name = merkleRoot)]
+pub fn merkle_root_js(leaves_json: &str) -> Result<String, JsError> {
+    let leaves: Vec<String> =
+        serde_json::from_str(leaves_json).map_err(|e| JsError::new(&e.to_string()))?;
+    let raw = leaves
+        .iter()
+        .map(|l| merkle::parse_hash(l))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(js_err)?;
+    Ok(merkle::hash_to_string(&merkle::root_from_leaves(&raw)))
+}
+
+/// Check every record's hash and signature and the Merkle root of the whole log against a signed
+/// checkpoint. Returns `{"ok","size","root_ok","bad":[{"index","error"}]}` as JSON.
+#[wasm_bindgen(js_name = verifyLog)]
+pub fn verify_log_js(entries_json: &str, checkpoint_json: &str) -> String {
+    log::verify_log(entries_json, checkpoint_json).to_string()
 }

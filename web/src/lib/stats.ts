@@ -73,3 +73,19 @@ export function duration(minutes: number | null): string {
   if (minutes < 60 * 48) return `${(minutes / 60).toFixed(1)} h`;
   return `${(minutes / 1440).toFixed(1)} days`;
 }
+
+/** What the Models page shows, as plain data so the browser can recompute it from the verified log. */
+export type ModelFigures = { manifests: { index: number; digest: string }[]; receipts: Record<string, number> };
+
+export function modelFigures(log: LogEntry[]): ModelFigures {
+  const receipts: Record<string, number> = {};
+  for (const e of log) {
+    if (e.record.type !== "inference.receipt") continue;
+    const d = String((e.record.body as Record<string, unknown>).model_digest);
+    receipts[d] = (receipts[d] ?? 0) + 1;
+  }
+  const manifests = log
+    .filter((e) => e.record.type === "model.manifest")
+    .map((e) => ({ index: e.index, digest: String((e.record.body as Record<string, unknown>).model_digest) }));
+  return { manifests, receipts };
+}

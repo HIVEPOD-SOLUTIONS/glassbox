@@ -53,6 +53,32 @@ export function leafHash(record_json) {
 }
 
 /**
+ * Merkle root (`sha256:<hex>`) of `leaves_json`, a JSON array of `sha256:<hex>` leaf hashes.
+ * @param {string} leaves_json
+ * @returns {string}
+ */
+export function merkleRoot(leaves_json) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const ptr0 = passStringToWasm0(leaves_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.merkleRoot(ptr0, len0);
+        var ptr2 = ret[0];
+        var len2 = ret[1];
+        if (ret[3]) {
+            ptr2 = 0; len2 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred3_0 = ptr2;
+        deferred3_1 = len2;
+        return getStringFromWasm0(ptr2, len2);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
  * Verify a payout approval; `now` is an RFC 3339 instant (e.g. `new Date().toISOString()`).
  * @param {string} approval_json
  * @param {string} rules_did
@@ -171,6 +197,37 @@ export function verifyInclusion(leaf, index, size, proof_json, root) {
 }
 
 /**
+ * Check every record's hash and signature and the Merkle root of the whole log against a signed
+ * checkpoint. Returns `{"ok","size","root_ok","bad":[{"index","error"}]}` as JSON.
+ * @param {string} entries_json
+ * @param {string} checkpoint_json
+ * @returns {string}
+ */
+export function verifyLog(entries_json, checkpoint_json) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(entries_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(checkpoint_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.verifyLog(ptr0, len0, ptr1, len1);
+        deferred3_0 = ret[0];
+        deferred3_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
  * Verify a record's signature. Returns `{"ok":bool,"error"?:string}`.
  * @param {string} record_json
  * @returns {string}
@@ -195,6 +252,9 @@ function __wbg_get_imports() {
         __wbg_Error_208446807d0d1e30: function(arg0, arg1) {
             const ret = Error(getStringFromWasm0(arg0, arg1));
             return ret;
+        },
+        __wbg___wbindgen_throw_4c88d8bf264fd984: function(arg0, arg1) {
+            throw new Error(getStringFromWasm0(arg0, arg1));
         },
         __wbindgen_init_externref_table: function() {
             const table = wasm.__wbindgen_externrefs;

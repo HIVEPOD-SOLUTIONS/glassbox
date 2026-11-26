@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { getRules, type PublishedRule } from "@/lib/api";
 import { formatTs, formatUsd } from "@/lib/format";
 import Link from "next/link";
+import { RuleAudit } from "@/components/rule-audit";
 
 type R = PublishedRule["rule"];
 
@@ -69,6 +70,7 @@ export default function RulesPage() {
           )}
           <p className="caption">Source hash</p>
           <p className="mono">{v.source_hash}</p>
+          <RuleAudit rule={v} />
         </section>
 
         <section className="panel stack-12" aria-labelledby="code">

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,16 +21,74 @@ import (
 type Anchorer interface {
 	Chain() string
 	Anchor(ctx context.Context, cp lib.Checkpoint) (txHash string, err error)
+	// Lookup is what the chain itself says about a transaction, so a browser can check the log's
+	// claim against the chain instead of against the log. ok is false when the chain has no such tx.
+	Lookup(ctx context.Context, txHash string) (rec ChainRecord, ok bool, err error)
 }
 
-// MockAnchorer is the local-development chain: it records nothing anywhere and says so in the tx hash.
-type MockAnchorer struct{}
+// ChainRecord is what a chain holds for one anchor transaction: the log head it commits to.
+type ChainRecord struct {
+	Chain string `json:"chain"`
+	Tx    string `json:"tx"`
+	LogID string `json:"log_id"`
+	Size  uint64 `json:"size"`
+	Root  string `json:"root"`
+	At    string `json:"at"`
+}
+
+// MockAnchorer is the local-development chain: it records nothing outside this machine and says so
+// in the tx hash. It keeps its own ledger (Path, a JSON-lines file; memory when empty) apart from
+// the log, so a lookup answers from the "chain" and not from the log's own record of the anchor.
+type MockAnchorer struct{ Path string }
+
+var mockMem = struct {
+	sync.Mutex
+	m map[string]ChainRecord
+}{m: map[string]ChainRecord{}}
 
 func (MockAnchorer) Chain() string { return "mock" }
 
-func (MockAnchorer) Anchor(_ context.Context, cp lib.Checkpoint) (string, error) {
+func (m MockAnchorer) Anchor(_ context.Context, cp lib.Checkpoint) (string, error) {
 	h := lib.SHA256Hex([]byte(cp.Note))
-	return "MOCK-" + h[7:23], nil
+	rec := ChainRecord{Chain: "mock", Tx: "MOCK-" + h[7:23], LogID: cp.LogID, Size: cp.Size, Root: cp.Root, At: time.Now().UTC().Format(time.RFC3339)}
+	if m.Path == "" {
+		mockMem.Lock()
+		mockMem.m[rec.Tx] = rec
+		mockMem.Unlock()
+		return rec.Tx, nil
+	}
+	f, err := os.OpenFile(m.Path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	line, _ := json.Marshal(rec)
+	if _, err := f.Write(append(line, '\n')); err != nil {
+		return "", err
+	}
+	return rec.Tx, nil
+}
+
+func (m MockAnchorer) Lookup(_ context.Context, tx string) (ChainRecord, bool, error) {
+	if m.Path == "" {
+		mockMem.Lock()
+		defer mockMem.Unlock()
+		rec, ok := mockMem.m[tx]
+		return rec, ok, nil
+	}
+	b, err := os.ReadFile(m.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return ChainRecord{}, false, nil
+	} else if err != nil {
+		return ChainRecord{}, false, err
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		var rec ChainRecord
+		if json.Unmarshal([]byte(line), &rec) == nil && rec.Tx == tx {
+			return rec, true, nil
+		}
+	}
+	return ChainRecord{}, false, nil
 }
 
 // MEAnchorer will execute glassbox-anchor's Anchor message on ME Network. It stays unwired until
@@ -37,6 +96,10 @@ func (MockAnchorer) Anchor(_ context.Context, cp lib.Checkpoint) (string, error)
 type MEAnchorer struct{ RPCURL, Contract string }
 
 func (MEAnchorer) Chain() string { return "me-testnet" }
+
+func (MEAnchorer) Lookup(context.Context, string) (ChainRecord, bool, error) {
+	return ChainRecord{}, false, errors.New("ME anchorer not implemented: query the anchor contract once its interface is confirmed")
+}
 
 func (a MEAnchorer) Anchor(context.Context, lib.Checkpoint) (string, error) {
 	if a.RPCURL == "" || a.Contract == "" {
@@ -222,4 +285,17 @@ func (w *Worker) status(rw http.ResponseWriter, _ *http.Request) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	lib.WriteJSON(rw, http.StatusOK, map[string]any{"chain": w.anchorer.Chain(), "state": w.state, "last_tick": w.lastTick, "last_error": w.lastErr})
+}
+
+// chain answers GET /chain/{tx} from the chain, never from the log.
+func (w *Worker) chain(rw http.ResponseWriter, r *http.Request) {
+	rec, ok, err := w.anchorer.Lookup(r.Context(), r.PathValue("tx"))
+	switch {
+	case err != nil:
+		lib.WriteError(rw, http.StatusNotImplemented, err.Error())
+	case !ok:
+		lib.WriteError(rw, http.StatusNotFound, "the chain has no such transaction")
+	default:
+		lib.WriteJSON(rw, http.StatusOK, rec)
+	}
 }

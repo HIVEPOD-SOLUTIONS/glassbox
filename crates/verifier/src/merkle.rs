@@ -12,6 +12,22 @@ pub fn hash_children(l: &[u8], r: &[u8]) -> [u8; 32] {
     h.finalize().into()
 }
 
+/// RFC 6962 Merkle tree hash over leaf hashes that are already hashed (an empty tree hashes "").
+pub fn root_from_leaves(leaves: &[[u8; 32]]) -> [u8; 32] {
+    match leaves.len() {
+        0 => Sha256::digest([]).into(),
+        1 => leaves[0],
+        n => {
+            // Left subtree is the largest power of two strictly below n.
+            let k = 1usize << (usize::BITS - 1 - (n - 1).leading_zeros());
+            hash_children(
+                &root_from_leaves(&leaves[..k]),
+                &root_from_leaves(&leaves[k..]),
+            )
+        }
+    }
+}
+
 /// Turn `sha256:<hex>` (lower-case hex, 64 chars) into raw bytes.
 pub fn parse_hash(s: &str) -> Result<[u8; 32], Error> {
     let bad = || Error::new(format!("bad hash {s:?}"));

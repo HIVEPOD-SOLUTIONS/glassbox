@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { RecordRow } from "@/components/record-row";
 import type { LogEntry } from "@/lib/demo-data";
 import { getCheckpoint, recentEntries, type Checkpoint } from "@/lib/api";
+import { LogAudit } from "@/components/log-audit";
 
 const FILTERS: { label: string; types: string[] | null }[] = [
   { label: "All", types: null },
@@ -96,6 +97,10 @@ export default function ExplorerPage() {
           </ul>
         )}
       </section>
+
+      <div className="panel">
+        <LogAudit shown={(log ?? []).map((e) => ({ index: e.index, leaf_hash: e.leaf_hash }))} anchors />
+      </div>
     </main>
   );
 }

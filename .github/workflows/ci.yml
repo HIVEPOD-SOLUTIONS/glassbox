@@ -57,7 +57,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install && npx tsc --noEmit && npm run build
+      - run: npm install && npx tsc --noEmit && npm test && npm run build
         working-directory: web
 
   # Red-team suite against the real Go services (no Docker): a failed defence fails the build.

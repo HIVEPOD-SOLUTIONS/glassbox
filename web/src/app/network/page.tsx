@@ -2,6 +2,7 @@
 import { API_BASE, LOG_BASE, getCheckpoint, recentEntries } from "@/lib/api";
 import { CheckIcon, ClockIcon, BlockIcon } from "@/components/icons";
 import { formatTs } from "@/lib/format";
+import { LogAudit } from "@/components/log-audit";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +72,11 @@ export default async function NetworkPage() {
         ) : (
           <p className="small">No checkpoint has been anchored yet.</p>
         )}
+      </section>
+
+      <section className="panel stack-8" aria-labelledby="audit">
+        <h2 id="audit" className="section-heading">Checked in your browser</h2>
+        <LogAudit shown={(anchors?.entries ?? []).map((e) => ({ index: e.index, leaf_hash: e.leaf_hash }))} anchors />
       </section>
 
       <section className="panel stack-8">

@@ -2,6 +2,7 @@
 import { allEntries } from "@/lib/api";
 import { duration, fairness } from "@/lib/stats";
 import { InfoIcon } from "@/components/icons";
+import { LogAudit } from "@/components/log-audit";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,10 @@ export default async function FairnessPage() {
           Every figure here is recomputed from {log.length} public log records, so anyone can check it, and a rule that treats
           people unequally shows up here.
         </p>
+      </div>
+
+      <div className="panel">
+        <LogAudit figures={{ kind: "fairness", value: f }} />
       </div>
 
       <section className="panel stack-16" aria-labelledby="approval">

@@ -3,6 +3,7 @@ import { HeroAmount } from "@/components/amount";
 import { RecordRow } from "@/components/record-row";
 import { getTreasury, recentEntries } from "@/lib/api";
 import { formatUsd } from "@/lib/format";
+import { LogAudit } from "@/components/log-audit";
 
 const PRINCIPLES = [
   {
@@ -81,6 +82,10 @@ export default async function Home() {
           </ul>
         )}
       </section>
+
+      <div className="panel">
+        <LogAudit shown={recent.map((e) => ({ index: e.index, leaf_hash: e.leaf_hash }))} />
+      </div>
     </main>
   );
 }

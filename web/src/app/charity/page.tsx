@@ -12,6 +12,7 @@ import type { LogEntry } from "@/lib/demo-data";
 import { getRules, getTreasury, recentEntries, type PublishedRule, type Treasury } from "@/lib/api";
 import { staffCall, type StaffMember } from "@/lib/staff";
 import { formatTs, formatUsd } from "@/lib/format";
+import { LogAudit } from "@/components/log-audit";
 
 type QueueItem = { decision_id: string; case_id: string; amount: number; opened: string };
 type CaseRow = { case_id: string; program: string; channel: string; status: string; created_at: string; identity_status: string; outcome: string; amount: number; reason_code: string };
@@ -315,6 +316,10 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
           <ul className="rows">{blocks.map((e) => <RecordRow key={e.index} entry={e} />)}</ul>
         )}
       </section>
+
+      <div className="panel">
+        <LogAudit shown={blocks.map((e) => ({ index: e.index, leaf_hash: e.leaf_hash }))} />
+      </div>
     </main>
   );
 }

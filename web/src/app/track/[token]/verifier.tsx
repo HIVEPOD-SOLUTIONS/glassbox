@@ -6,6 +6,9 @@ import { describeRecord } from "@/lib/records";
 import { formatTs, shortHash } from "@/lib/format";
 import { checkApproval, checkEntry, forgetPinnedHead, type ApprovalCheck, type EntryCheck } from "@/lib/verify";
 import { getCharity, type SignedApproval } from "@/lib/api";
+import { AnchorLines } from "@/components/log-audit";
+import { checkAnchor, type AnchorCheck } from "@/lib/anchor-check";
+import { verifyWholeLog } from "@/lib/verified-log";
 import { BlockIcon, CheckIcon, ClockIcon, InfoIcon } from "@/components/icons";
 
 type Result = EntryCheck & { ok: boolean };
@@ -17,6 +20,7 @@ export function TrackVerifier({ entries, approvals = [] }: { entries: LogEntry[]
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Record<number, Result> | null>(null);
   const [approvalRes, setApprovalRes] = useState<Record<string, ApprovalCheck> | null>(null);
+  const [anchors, setAnchors] = useState<AnchorCheck[]>([]);
   const [consistency, setConsistency] = useState<{ ok: boolean | null; from?: number; to?: number } | null>(null);
 
   async function verify() {
@@ -40,6 +44,14 @@ export function TrackVerifier({ entries, approvals = [] }: { entries: LogEntry[]
       }
     }
     setApprovalRes(apr);
+
+    // The anchor covering this chain must commit to this log's records and match the chain's own ledger.
+    const v = await verifyWholeLog();
+    setAnchors(
+      v.status === "unavailable"
+        ? []
+        : await Promise.all(entries.filter((e) => e.record.type === "checkpoint.anchor").map((e) => checkAnchor(e, v))),
+    );
     setResults(out);
     setBusy(false);
   }
@@ -139,10 +151,15 @@ export function TrackVerifier({ entries, approvals = [] }: { entries: LogEntry[]
                 Forget the remembered log head
               </button>
             )}
-            <p className="status status-quiet">
-              <ClockIcon />
-              Anchor check against ME Network needs the deployed anchor contract. Local anchors are simulated.
-            </p>
+            {anchors.map((a) => (
+              <AnchorLines key={a.tx} a={a} />
+            ))}
+            {anchors.length === 0 && (
+              <p className="status status-quiet">
+                <ClockIcon />
+                No anchor covers this chain yet, so there is no chain record to compare against.
+              </p>
+            )}
           </div>
         )}
 

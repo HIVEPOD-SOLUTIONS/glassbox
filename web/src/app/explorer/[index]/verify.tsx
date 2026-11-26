@@ -4,6 +4,9 @@ import { useState } from "react";
 import type { LogEntry } from "@/lib/demo-data";
 import { checkEntry, forgetPinnedHead, type EntryCheck } from "@/lib/verify";
 import { BlockIcon, CheckIcon, ClockIcon } from "@/components/icons";
+import { AnchorLines } from "@/components/log-audit";
+import { checkAnchor, type AnchorCheck } from "@/lib/anchor-check";
+import { verifyWholeLog } from "@/lib/verified-log";
 
 const label = (v: boolean | "unsupported" | null, yes: string, no: string, unknown: string) =>
   v === true ? [true, yes] : v === false ? [false, no] : [null, unknown];
@@ -11,10 +14,16 @@ const label = (v: boolean | "unsupported" | null, yes: string, no: string, unkno
 export function RecordVerify({ entry }: { entry: LogEntry }) {
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<EntryCheck | null>(null);
+  const [anchor, setAnchor] = useState<AnchorCheck | null>(null);
 
   async function run() {
     setBusy(true);
     setRes(await checkEntry(entry));
+    // An anchor record is also checked against the whole verified log and against the chain.
+    if (entry.record.type === "checkpoint.anchor") {
+      const v = await verifyWholeLog();
+      setAnchor(v.status === "unavailable" ? null : await checkAnchor(entry, v));
+    }
     setBusy(false);
   }
 
@@ -45,6 +54,7 @@ export function RecordVerify({ entry }: { entry: LogEntry }) {
               {text as string}
             </p>
           ))}
+          {anchor && <AnchorLines a={anchor} />}
           {res?.consistency === false && (
             <button className="btn btn-secondary" onClick={() => (forgetPinnedHead(), setRes(null))}>
               Forget the remembered log head

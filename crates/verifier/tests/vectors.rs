@@ -297,3 +297,59 @@ fn dids_and_signature_parsing() {
     assert!(verify_sig(did, "ed25519:AAAA", b"x").is_err());
     assert!(verify_sig(did, "rsa:AAAA", b"x").is_err());
 }
+
+#[test]
+fn root_from_leaves_matches_go_roots() {
+    let v = load();
+    let t = &v["tree"];
+    let raw: Vec<[u8; 32]> = strs(&t["leaves"])
+        .iter()
+        .map(|l| parse_hash(l).unwrap())
+        .collect();
+    for n in 1..=raw.len() {
+        assert_eq!(
+            hash_to_string(&root_from_leaves(&raw[..n])),
+            s(&t["roots"][n.to_string()]),
+            "size {n}"
+        );
+    }
+}
+
+#[test]
+fn verify_log_accepts_go_log_and_catches_tampering() {
+    let v = load();
+    let valid = v["checkpoints"][0]["checkpoint"].clone();
+    assert_eq!(valid["size"], 13);
+    let entries: Vec<Value> = (0..13)
+        .map(|i| {
+            let r = &v["records"][i];
+            serde_json::json!({ "index": i, "leaf_hash": r["leaf_hash"], "record": r["record"] })
+        })
+        .collect();
+    // Some vector records are deliberately bad (signature cases), so only the root is asserted here.
+    let report = verify_log(
+        &Value::Array(entries.clone()).to_string(),
+        &valid.to_string(),
+    );
+    assert_eq!(report["root_ok"], true, "{report}");
+    assert_eq!(report["size"], 13);
+
+    // A changed record changes its hash, so the root no longer matches and the entry is flagged.
+    let mut t = entries.clone();
+    t[4]["record"]["subject"] = "tampered".into();
+    let report = verify_log(&Value::Array(t).to_string(), &valid.to_string());
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["root_ok"], false);
+    assert!(report["bad"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["index"] == 4));
+
+    // Missing records and a checkpoint that does not verify are refused outright.
+    let short = Value::Array(entries[..12].to_vec()).to_string();
+    assert_eq!(verify_log(&short, &valid.to_string())["ok"], false);
+    let mut bad_cp = valid.clone();
+    bad_cp["root"] = format!("sha256:{}", "0".repeat(64)).into();
+    assert_eq!(verify_log("[]", &bad_cp.to_string())["ok"], false);
+}

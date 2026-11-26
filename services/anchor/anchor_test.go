@@ -186,3 +186,31 @@ func TestMEAnchorerRefusesUntilConfigured(t *testing.T) {
 	}
 	_ = time.Second
 }
+
+// The chain answers for a tx from its own ledger, so a browser can compare it to the log's claim.
+func TestChainLookupAnswersFromTheChain(t *testing.T) {
+	w, fl, _ := newWorker(t)
+	w.anchorer = MockAnchorer{Path: t.TempDir() + "/mockchain.jsonl"}
+	if err := w.Tick(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	_, body := fl.anchors()
+	tx := body["tx_hash"].(string)
+
+	get := func(tx string) (int, ChainRecord) {
+		req := httptest.NewRequest("GET", "/chain/"+tx, nil)
+		req.SetPathValue("tx", tx)
+		rec := httptest.NewRecorder()
+		w.chain(rec, req)
+		var cr ChainRecord
+		_ = json.Unmarshal(rec.Body.Bytes(), &cr)
+		return rec.Code, cr
+	}
+	code, cr := get(tx)
+	if code != 200 || cr.Root != body["root_hash"] || cr.Size != 5 || cr.Chain != "mock" {
+		t.Fatalf("lookup: %d %+v, log says %v", code, cr, body)
+	}
+	if code, _ := get("MOCK-0000000000000000"); code != 404 {
+		t.Fatalf("unknown tx: %d", code)
+	}
+}

@@ -8,6 +8,7 @@ import type { LogEntry } from "@/lib/demo-data";
 import { recentEntries, send } from "@/lib/api";
 import { formatTs } from "@/lib/format";
 import { BlockIcon, CheckIcon, InfoIcon } from "@/components/icons";
+import { LogAudit } from "@/components/log-audit";
 
 export default function AppealPage() {
   const [caseId, setCaseId] = useState("");
@@ -150,6 +151,7 @@ export default function AppealPage() {
             ))}
           </ul>
         )}
+        {recent.length > 0 && <LogAudit shown={recent.map((e) => ({ index: e.index, leaf_hash: e.leaf_hash }))} />}
       </section>
     </main>
   );
