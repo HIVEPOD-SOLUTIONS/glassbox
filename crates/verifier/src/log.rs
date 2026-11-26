@@ -54,3 +54,41 @@ pub fn verify_log(entries_json: &str, checkpoint_json: &str) -> Value {
     let root_ok = merkle::hash_to_string(&merkle::root_from_leaves(&leaves)) == cp.root;
     json!({ "ok": root_ok && bad.is_empty(), "size": size, "root_ok": root_ok, "bad": bad })
 }
+
+/// Check one page of a log in a stream. `start` is the index of the first entry; each entry's
+/// leaf hash and signature are checked. Returns `{"leaves":[sha256:..],"bad":[{"index","error"}]}`
+/// where `leaves` are the leaf hashes this function computed (never the ones the server claimed).
+pub fn verify_chunk(entries_json: &str, start: u64) -> Value {
+    let entries: Vec<Value> = match serde_json::from_str(entries_json) {
+        Ok(v) => v,
+        Err(e) => {
+            return json!({ "ok": false, "error": format!("bad entries: {e}"), "leaves": [], "bad": [] })
+        }
+    };
+    let mut bad = Vec::new();
+    let mut leaves = Vec::with_capacity(entries.len());
+    for (i, e) in entries.iter().enumerate() {
+        let index = start + i as u64;
+        let mut flag = |msg: &str| bad.push(json!({ "index": index, "error": msg }));
+        if e["index"].as_u64() != Some(index) {
+            flag("entry is out of order");
+        }
+        let rec = serde_json::to_string(&e["record"]).unwrap_or_default();
+        match record::leaf_hash(&rec) {
+            Ok(h) => {
+                if e["leaf_hash"].as_str() != Some(h.as_str()) {
+                    flag("leaf hash does not match the record");
+                }
+                leaves.push(h);
+            }
+            Err(err) => {
+                flag(&format!("record unreadable: {err}"));
+                leaves.push(merkle::hash_to_string(&[0; 32]));
+            }
+        }
+        if let Err(err) = record::verify_record_sig(&rec) {
+            flag(&err.to_string());
+        }
+    }
+    json!({ "ok": bad.is_empty(), "leaves": leaves, "bad": bad })
+}

@@ -3,7 +3,7 @@
 //! `verify*` functions that check a signature return `{"ok":true}` or `{"ok":false,"error":"..."}`
 //! so the web app can show why a check failed. Inclusion and consistency return a bool.
 
-use crate::{approval, checkpoint, jcs, log, merkle, record};
+use crate::{approval, checkpoint, jcs, log, merkle, record, Frontier};
 use wasm_bindgen::prelude::*;
 
 fn verdict<T>(r: Result<T, crate::Error>) -> String {
@@ -118,4 +118,38 @@ pub fn merkle_root_js(leaves_json: &str) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = verifyLog)]
 pub fn verify_log_js(entries_json: &str, checkpoint_json: &str) -> String {
     log::verify_log(entries_json, checkpoint_json).to_string()
+}
+
+/// Check one page of entries starting at `start`. Returns `{"ok","leaves":[..],"bad":[..]}`.
+#[wasm_bindgen(js_name = verifyChunk)]
+pub fn verify_chunk_js(entries_json: &str, start: f64) -> String {
+    match to_u64(start) {
+        Some(start) => log::verify_chunk(entries_json, start).to_string(),
+        None => r#"{"ok":false,"error":"bad start","leaves":[],"bad":[]}"#.to_string(),
+    }
+}
+
+/// Append leaf hashes (`sha256:<hex>` array) to a frontier (`{"size","hashes"}` JSON; pass
+/// `{"size":0,"hashes":[]}` to start). Returns the new frontier as JSON.
+#[wasm_bindgen(js_name = frontierExtend)]
+pub fn frontier_extend_js(frontier_json: &str, leaves_json: &str) -> Result<String, JsError> {
+    let f: Frontier =
+        serde_json::from_str(frontier_json).map_err(|e| JsError::new(&e.to_string()))?;
+    let leaves: Vec<String> =
+        serde_json::from_str(leaves_json).map_err(|e| JsError::new(&e.to_string()))?;
+    let raw = leaves
+        .iter()
+        .map(|l| merkle::parse_hash(l))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(js_err)?;
+    let out = f.extend(&raw).map_err(js_err)?;
+    serde_json::to_string(&out).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// The Merkle root (`sha256:<hex>`) of a frontier.
+#[wasm_bindgen(js_name = frontierRoot)]
+pub fn frontier_root_js(frontier_json: &str) -> Result<String, JsError> {
+    let f: Frontier =
+        serde_json::from_str(frontier_json).map_err(|e| JsError::new(&e.to_string()))?;
+    f.root().map(|r| merkle::hash_to_string(&r)).map_err(js_err)
 }

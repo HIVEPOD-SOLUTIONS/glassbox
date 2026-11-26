@@ -5,7 +5,7 @@ From spec section 21. Fill in each answer with a link to the source.
 | Item | Decide or verify | By | Answer | Source |
 |---|---|---|---|---|
 | Registration | Team of 2–5 registered, all with ME ID advanced certification | 27 Nov 15:59 UTC | | |
-| ME RollApp VM | CosmWasm or EVM; testnet vs mainnet for judging | 27 Nov | | |
+| ME RollApp VM | CosmWasm or EVM; testnet vs mainnet for judging | 27 Nov | CosmWasm chosen as the design target ([ADR 0002](adr/0002-cosmwasm-contracts.md)). **STILL TO VERIFY against ME's docs that the RollApp runs CosmWasm; we could not confirm it.** Testnet vs mainnet for judging is undecided. | ADR 0002 (a decision, not a source) |
 | ME testnet | RPC endpoint, chain ID, faucet, block explorer | 27 Nov | | |
 | ME tokens | Which stablecoin or token the treasury holds | 28 Nov | | |
 | ME ID | How to query certification/identity; whether sub-accounts suit agents | 30 Nov | | |

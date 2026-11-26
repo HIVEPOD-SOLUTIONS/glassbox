@@ -13,10 +13,9 @@ import { getRules, getTreasury, recentEntries, type PublishedRule, type Treasury
 import { staffCall, type StaffMember } from "@/lib/staff";
 import { formatTs, formatUsd } from "@/lib/format";
 import { LogAudit } from "@/components/log-audit";
+import { StaffAudit } from "@/components/staff-audit";
 
-type QueueItem = { decision_id: string; case_id: string; amount: number; opened: string };
-type CaseRow = { case_id: string; program: string; channel: string; status: string; created_at: string; identity_status: string; outcome: string; amount: number; reason_code: string };
-type Appeal = { id: string; case_id: string; status: string; opened_at: string; reason: string; outcome: string; decision_reason_code: string };
+import type { Appeal, CaseRow, QueueItem } from "@/lib/staff-types";
 type Delegation = {
   id: string;
   agent_did: string;
@@ -317,9 +316,11 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
         )}
       </section>
 
-      <div className="panel">
-        <LogAudit shown={blocks.map((e) => ({ index: e.index, leaf_hash: e.leaf_hash }))} />
-      </div>
+      <section className="panel stack-8" aria-labelledby="audit">
+        <h2 id="audit" className="section-heading">Checked against the signed log</h2>
+        <StaffAudit cases={cases} queue={queue} appeals={appeals} treasury={treasury} />
+        <LogAudit shown={blocks} />
+      </section>
     </main>
   );
 }

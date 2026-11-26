@@ -2,6 +2,17 @@
 /* eslint-disable */
 
 /**
+ * Append leaf hashes (`sha256:<hex>` array) to a frontier (`{"size","hashes"}` JSON; pass
+ * `{"size":0,"hashes":[]}` to start). Returns the new frontier as JSON.
+ */
+export function frontierExtend(frontier_json: string, leaves_json: string): string;
+
+/**
+ * The Merkle root (`sha256:<hex>`) of a frontier.
+ */
+export function frontierRoot(frontier_json: string): string;
+
+/**
  * RFC 8785 canonical form of a JSON document.
  */
 export function jcs(json: string): string;
@@ -25,6 +36,11 @@ export function verifyApproval(approval_json: string, rules_did: string, case_id
  * Verify a checkpoint's note and signature. Returns `{"ok":bool,"error"?:string}`.
  */
 export function verifyCheckpoint(checkpoint_json: string): string;
+
+/**
+ * Check one page of entries starting at `start`. Returns `{"ok","leaves":[..],"bad":[..]}`.
+ */
+export function verifyChunk(entries_json: string, start: number): string;
 
 /**
  * `proof_json` is a JSON array of `sha256:<hex>`.
@@ -51,11 +67,14 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly frontierExtend: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly frontierRoot: (a: number, b: number) => [number, number, number, number];
     readonly jcs: (a: number, b: number) => [number, number, number, number];
     readonly leafHash: (a: number, b: number) => [number, number, number, number];
     readonly merkleRoot: (a: number, b: number) => [number, number, number, number];
     readonly verifyApproval: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly verifyCheckpoint: (a: number, b: number) => [number, number];
+    readonly verifyChunk: (a: number, b: number, c: number) => [number, number];
     readonly verifyConsistency: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
     readonly verifyInclusion: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => number;
     readonly verifyLog: (a: number, b: number, c: number, d: number) => [number, number];

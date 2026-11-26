@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/delegation", "crates/delegation-wasm", "crates/verifier"]
+exclude = ["contracts"]
 
 [workspace.package]
 edition = "2021"
@@ -10,3 +11,11 @@ version = "0.1.0"
 [profile.release]
 opt-level = "s"
 lto = true
+
+# Checking signatures dominates verifying a long log in the browser, so these crates trade size for speed.
+[profile.release.package.curve25519-dalek]
+opt-level = 3
+[profile.release.package.ed25519-dalek]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3

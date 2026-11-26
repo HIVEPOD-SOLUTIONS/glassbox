@@ -89,3 +89,34 @@ export function modelFigures(log: LogEntry[]): ModelFigures {
     .map((e) => ({ index: e.index, digest: String((e.record.body as Record<string, unknown>).model_digest) }));
   return { manifests, receipts };
 }
+
+/** The treasury as the log tells it: donations in, payouts out. */
+export type TreasuryFigures = { donated: number; paid_out: number; programs: { id: string; donated: number }[] };
+
+export function treasuryFromLog(log: LogEntry[]): TreasuryFigures {
+  const byProgram = new Map<string, number>();
+  let donated = 0;
+  let paid = 0;
+  for (const e of log) {
+    const b = e.record.body as Record<string, unknown>;
+    if (e.record.type === "donation.received") {
+      donated += Number(b.amount);
+      byProgram.set(String(b.program), (byProgram.get(String(b.program)) ?? 0) + Number(b.amount));
+    } else if (e.record.type === "payout.sent") paid += Number(b.amount);
+  }
+  return { donated, paid_out: paid, programs: [...byProgram].map(([id, d]) => ({ id, donated: d })).sort((a, b) => a.id.localeCompare(b.id)) };
+}
+
+type ServerTreasury = { donated: number; paid_out: number; programs: { id: string; donated: number }[] };
+const near = (a: number, b: number) => Math.abs(a - b) < 0.005;
+
+/** Compare the API's totals with the log's. Returns what differs, empty when they agree. */
+export function treasuryDifferences(server: ServerTreasury, mine: TreasuryFigures): string[] {
+  const out: string[] = [];
+  if (!near(server.donated, mine.donated)) out.push(`donated ${server.donated} vs ${mine.donated} on the log`);
+  if (!near(server.paid_out, mine.paid_out)) out.push(`paid out ${server.paid_out} vs ${mine.paid_out} on the log`);
+  const logged = new Map(mine.programs.map((p) => [p.id, p.donated]));
+  for (const p of server.programs) if (!near(p.donated, logged.get(p.id) ?? 0)) out.push(`${p.id} donations ${p.donated} vs ${logged.get(p.id) ?? 0} on the log`);
+  for (const [id, d] of logged) if (!server.programs.some((p) => p.id === id) && d !== 0) out.push(`${id} has logged donations the API does not list`);
+  return out;
+}

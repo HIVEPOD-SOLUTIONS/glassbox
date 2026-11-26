@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = ["anchor", "delegations", "treasury"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+version = "0.1.0"
+
+[workspace.dependencies]
+cosmwasm-std = "2"
+cosmwasm-schema = "2"
+cw-storage-plus = "2"
+cw-multi-test = "2"
+thiserror = "1"
+sha2 = "0.10"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde_json = "1"
+base64 = "0.22"
+bs58 = "0.5"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+overflow-checks = true
+debug = false
+rpath = false
+incremental = false

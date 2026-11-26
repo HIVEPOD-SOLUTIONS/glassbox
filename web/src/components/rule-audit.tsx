@@ -5,7 +5,8 @@
 import { useEffect, useState } from "react";
 import type { PublishedRule } from "@/lib/api";
 import { canonical } from "@/lib/canon";
-import { verifyWholeLog } from "@/lib/verified-log";
+import { getEntry } from "@/lib/api";
+import { checkShown, entryAt, verifyWholeLog } from "@/lib/verified-log";
 import { BlockIcon, CheckIcon, ClockIcon } from "@/components/icons";
 
 type Result = { hash: boolean; logged: boolean | null };
@@ -26,9 +27,10 @@ export function RuleAudit({ rule }: { rule: PublishedRule }) {
       if (rule.log_index !== null) {
         const v = await verifyWholeLog();
         if (v.status === "verified") {
-          const e = v.entries[rule.log_index];
+          // The publication record is confirmed against the verified log, whether or not this run kept it.
+          const e = entryAt(v, rule.log_index) ?? (await getEntry(rule.log_index));
           const b = (e?.record.body ?? {}) as Record<string, unknown>;
-          logged = e?.record.type === "rule.publish" && b.source_hash === rule.source_hash && b.version === rule.version;
+          logged = !!e && (await checkShown([e], v)).length === 0 && e.record.type === "rule.publish" && b.source_hash === rule.source_hash && b.version === rule.version;
         }
       }
       if (live) setRes({ hash, logged });

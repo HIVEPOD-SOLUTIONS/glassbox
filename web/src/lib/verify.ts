@@ -109,6 +109,10 @@ export function forgetPinnedHead() {
   }
 }
 
+export function writePinnedHead(cp: Checkpoint) {
+  writePin(cp);
+}
+
 function writePin(cp: Checkpoint) {
   try {
     localStorage.setItem(PIN_KEY, JSON.stringify(cp));

@@ -353,3 +353,104 @@ fn verify_log_accepts_go_log_and_catches_tampering() {
     bad_cp["root"] = format!("sha256:{}", "0".repeat(64)).into();
     assert_eq!(verify_log("[]", &bad_cp.to_string())["ok"], false);
 }
+
+fn leaf_bytes(i: u64) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(i.to_be_bytes()).into()
+}
+
+#[test]
+fn frontier_root_equals_the_full_tree_root_at_every_size() {
+    let all: Vec<[u8; 32]> = (0..300).map(leaf_bytes).collect();
+    let mut f = Frontier::default();
+    assert_eq!(f.root().unwrap(), root_from_leaves(&[]));
+    for (i, leaf) in all.iter().enumerate() {
+        f = f.extend(std::slice::from_ref(leaf)).unwrap();
+        assert_eq!(f.size, i as u64 + 1);
+        assert_eq!(f.hashes.len(), f.size.count_ones() as usize);
+        assert_eq!(
+            f.root().unwrap(),
+            root_from_leaves(&all[..=i]),
+            "size {}",
+            i + 1
+        );
+    }
+}
+
+#[test]
+fn frontier_extends_in_any_chunking_and_matches_go_roots() {
+    let v = load();
+    let raw: Vec<[u8; 32]> = strs(&v["tree"]["leaves"])
+        .iter()
+        .map(|l| parse_hash(l).unwrap())
+        .collect();
+    // One step, in pieces, or all at once: the same frontier.
+    let one = Frontier::default().extend(&raw).unwrap();
+    let mut pieces = Frontier::default();
+    for chunk in raw.chunks(4) {
+        pieces = pieces.extend(chunk).unwrap();
+    }
+    assert_eq!(one, pieces);
+    for n in 1..=raw.len() {
+        let f = Frontier::default().extend(&raw[..n]).unwrap();
+        assert_eq!(
+            hash_to_string(&f.root().unwrap()),
+            s(&v["tree"]["roots"][n.to_string()]),
+            "size {n}"
+        );
+    }
+    // A frontier survives a JSON round trip, which is how the browser remembers it.
+    let back: Frontier = serde_json::from_str(&serde_json::to_string(&one).unwrap()).unwrap();
+    assert_eq!(back, one);
+}
+
+#[test]
+fn a_corrupt_frontier_is_refused() {
+    let mut f = Frontier::default()
+        .extend(&[leaf_bytes(1), leaf_bytes(2), leaf_bytes(3)])
+        .unwrap();
+    f.hashes.pop();
+    assert!(f.root().is_err());
+    assert!(f.extend(&[leaf_bytes(4)]).is_err());
+    f.hashes.push("sha256:nothex".into());
+    f.hashes.push(f.hashes[0].clone());
+    assert!(f.root().is_err());
+}
+
+#[test]
+fn verify_chunk_checks_each_page_and_reports_the_leaves_it_computed() {
+    let v = load();
+    let entries: Vec<Value> = (0..13)
+        .map(|i| serde_json::json!({ "index": i, "leaf_hash": v["records"][i]["leaf_hash"], "record": v["records"][i]["record"] }))
+        .collect();
+    // Two pages stitched together give the same frontier as the whole log.
+    let first = verify_chunk(&Value::Array(entries[..6].to_vec()).to_string(), 0);
+    let second = verify_chunk(&Value::Array(entries[6..].to_vec()).to_string(), 6);
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(second["ok"], true, "{second}");
+    let mut f = Frontier::default();
+    for page in [&first, &second] {
+        let leaves: Vec<[u8; 32]> = page["leaves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| parse_hash(s(l)).unwrap())
+            .collect();
+        f = f.extend(&leaves).unwrap();
+    }
+    assert_eq!(
+        hash_to_string(&f.root().unwrap()),
+        s(&v["tree"]["roots"]["13"])
+    );
+
+    // A page claiming the wrong start is out of order; a changed record changes its leaf and is flagged.
+    assert_eq!(
+        verify_chunk(&Value::Array(entries[6..].to_vec()).to_string(), 5)["ok"],
+        false
+    );
+    let mut bad = entries[..6].to_vec();
+    bad[2]["record"]["subject"] = "other".into();
+    let r = verify_chunk(&Value::Array(bad).to_string(), 0);
+    assert_eq!(r["ok"], false);
+    assert!(r["bad"].as_array().unwrap().iter().any(|b| b["index"] == 2));
+}

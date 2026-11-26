@@ -39,6 +39,51 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace
 
+  # The web app commits its WASM bindings. Rebuild them with the pinned toolchain and fail if the
+  # committed files differ, so they can never go stale behind the crates.
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: pin
+        run: |
+          echo "rustc=$(tr -d '[:space:]' < crates/WASM_TOOLCHAIN)" >> "$GITHUB_OUTPUT"
+          echo "bindgen=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.pin.outputs.rustc }}
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-${{ steps.pin.outputs.bindgen }}
+      - run: command -v wasm-bindgen >/dev/null || cargo install wasm-bindgen-cli --version "${{ steps.pin.outputs.bindgen }}" --locked
+      - run: make wasm
+      - name: Committed bindings are up to date
+        run: |
+          if [ -n "$(git status --porcelain -- web/src/verifier-wasm web/src/delegation-wasm)" ]; then
+            git status --short -- web/src/verifier-wasm web/src/delegation-wasm
+            echo "::error::The committed WASM bindings are stale. Run 'make wasm' (see scripts/wasm.sh) and commit the result."
+            exit 1
+          fi
+
+  # CosmWasm contracts: their own workspace, tested in-process and built for the chain's VM.
+  contracts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release --target wasm32-unknown-unknown
+
   python:
     runs-on: ubuntu-latest
     steps:
@@ -83,3 +128,38 @@ jobs:
       - run: scripts/with-stack.sh bash -c 'cd agents && python -m glassbox_agents.demo && cd ../redteam && python -m glassbox_redteam.run attacks'
         env:
           DATABASE_URL: postgres://postgres:test@localhost:5432/redteam?sslmode=disable
+
+  # Browser tests: real Chrome against the real Go services, the agent demo's log and the built web
+  # app. They check that every page verifies what it shows, and that a dishonest server is refused.
+  e2e:
+    runs-on: ubuntu-latest
+    needs: [go, python]
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: e2e }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -e ./provenance -e ./agents -e ./redteam
+      - run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+        working-directory: web
+      - run: scripts/e2e.sh
+        env:
+          DATABASE_URL: postgres://postgres:test@localhost:5432/e2e?sslmode=disable
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-traces
+          path: web/test-results

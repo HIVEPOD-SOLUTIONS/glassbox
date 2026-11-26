@@ -36,3 +36,7 @@ Thumbs.db
 redteam/results.json
 .env.local
 .local/
+
+# Playwright output
+web/test-results/
+web/playwright-report/

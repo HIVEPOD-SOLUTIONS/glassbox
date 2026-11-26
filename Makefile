@@ -1,5 +1,5 @@
 # Glassbox top-level tasks. Requires GNU make, Docker, Go, Rust, Python 3.12, Node 22.
-.PHONY: help dev down seed demo test test-go test-rust test-py test-web redteam wasm fmt
+.PHONY: help dev down seed demo test test-go test-rust test-py test-web test-e2e test-contracts redteam wasm fmt
 
 GO_SERVICES := lib services/log services/api services/gateway services/anchor
 PY_PKGS     := agents redteam
@@ -38,14 +38,20 @@ test-py:
 test-web:
 	cd web && npm test --if-present
 
+# Browser tests against a real stack. DATABASE_URL must point at an empty database.
+test-e2e:
+	scripts/e2e.sh
+
+test-contracts:
+	cd contracts && cargo test
+
 # Needs a running stack (make dev && make seed), or wrap it: scripts/with-stack.sh make redteam
 redteam:
 	cd redteam && SEED_FILE=$${SEED_FILE:-../services/api/secrets/seed.json} python -m glassbox_redteam.run attacks
 
+# Needs the rustc in crates/WASM_TOOLCHAIN and the wasm-bindgen-cli version in Cargo.lock; CI checks the result.
 wasm:
-	cargo build -p glassbox-verifier -p glassbox-delegation-wasm --lib --release --target wasm32-unknown-unknown
-	wasm-bindgen --target web --out-dir web/src/verifier-wasm --out-name verifier target/wasm32-unknown-unknown/release/glassbox_verifier.wasm
-	wasm-bindgen --target web --out-dir web/src/delegation-wasm --out-name delegation target/wasm32-unknown-unknown/release/glassbox_delegation_wasm.wasm
+	scripts/wasm.sh
 
 fmt:
 	@for s in $(GO_SERVICES); do (cd $$s && gofmt -w .); done

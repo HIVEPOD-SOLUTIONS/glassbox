@@ -84,7 +84,7 @@ export default async function Home() {
       </section>
 
       <div className="panel">
-        <LogAudit shown={recent.map((e) => ({ index: e.index, leaf_hash: e.leaf_hash }))} />
+        <LogAudit shown={recent} figures={treasury ? { kind: "treasury", value: treasury } : undefined} />
       </div>
     </main>
   );

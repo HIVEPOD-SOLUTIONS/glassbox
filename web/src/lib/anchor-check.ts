@@ -5,8 +5,7 @@
  */
 import type { LogEntry } from "./demo-data";
 import { ANCHOR_BASE } from "./api";
-import type { VerifiedLog } from "./verified-log";
-import { loadVerifier } from "./wasm-verifier";
+import { isPrefixRoot, type Verified } from "./verified-log";
 
 export type AnchorCheck = {
   tx: string;
@@ -18,15 +17,10 @@ export type AnchorCheck = {
   onChain: boolean | "unknown" | null;
 };
 
-export async function checkAnchor(anchor: LogEntry, v: Extract<VerifiedLog, { head: unknown }>): Promise<AnchorCheck> {
+export async function checkAnchor(anchor: LogEntry, v: Verified): Promise<AnchorCheck> {
   const b = anchor.record.body as Record<string, unknown>;
   const out: AnchorCheck = { tx: String(b.tx_hash), chain: String(b.chain), logSize: Number(b.log_size), prefix: null, onChain: null };
-
-  const wasm = await loadVerifier();
-  if (wasm && v.status === "verified" && out.logSize <= v.entries.length) {
-    const leaves = v.entries.slice(0, out.logSize).map((e) => e.leaf_hash);
-    out.prefix = wasm.merkleRoot(JSON.stringify(leaves)) === b.root_hash;
-  }
+  if (v.status === "verified") out.prefix = await isPrefixRoot(out.logSize, String(b.root_hash), v);
 
   try {
     const res = await fetch(`${ANCHOR_BASE}/chain/${encodeURIComponent(out.tx)}`, { cache: "no-store" });
@@ -41,7 +35,10 @@ export async function checkAnchor(anchor: LogEntry, v: Extract<VerifiedLog, { he
   return out;
 }
 
-/** The newest `n` anchors in a verified log, newest first. */
-export function latestAnchors(v: Extract<VerifiedLog, { head: unknown }>, n = 3): LogEntry[] {
-  return v.entries.filter((e) => e.record.type === "checkpoint.anchor").slice(-n).reverse();
+/** The newest `n` anchor records among `entries`, newest first. */
+export function newestAnchors(entries: LogEntry[], n = 3): LogEntry[] {
+  return entries
+    .filter((e) => e.record.type === "checkpoint.anchor")
+    .sort((a, b) => b.index - a.index)
+    .slice(0, n);
 }

@@ -151,7 +151,7 @@ export default function AppealPage() {
             ))}
           </ul>
         )}
-        {recent.length > 0 && <LogAudit shown={recent.map((e) => ({ index: e.index, leaf_hash: e.leaf_hash }))} />}
+        {recent.length > 0 && <LogAudit shown={recent} />}
       </section>
     </main>
   );

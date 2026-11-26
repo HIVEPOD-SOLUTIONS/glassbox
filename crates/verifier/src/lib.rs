@@ -6,7 +6,8 @@
 //! - leaf hashes `SHA-256(0x00 || JCS(envelope))` ([`leaf_hash`])
 //! - RFC 9162 inclusion and consistency proofs ([`verify_inclusion`], [`verify_consistency`])
 //! - checkpoint signatures ([`verify_checkpoint`]) and payout approvals ([`verify_approval`])
-//! - the whole log against a signed checkpoint ([`verify_log`], [`root_from_leaves`])
+//! - the whole log against a signed checkpoint ([`verify_log`], [`root_from_leaves`]), or in a
+//!   resumable stream ([`verify_chunk`], [`Frontier`])
 //!
 //! Every function here is pure. Build the WASM bundle for the web app with `make wasm`; the
 //! `wasm-bindgen` exports live in the `wasm` module (JSON strings in, JSON or bool out).
@@ -15,6 +16,7 @@ mod approval;
 mod checkpoint;
 mod did;
 mod error;
+mod frontier;
 pub mod jcs;
 mod log;
 mod merkle;
@@ -27,7 +29,8 @@ pub use approval::verify_approval;
 pub use checkpoint::{checkpoint_note, verify_checkpoint, Checkpoint};
 pub use did::{pub_from_did, verify_sig};
 pub use error::Error;
-pub use log::verify_log;
+pub use frontier::Frontier;
+pub use log::{verify_chunk, verify_log};
 pub use merkle::{
     hash_children, hash_to_string, parse_hash, root_from_leaves, verify_consistency,
     verify_consistency_bytes, verify_inclusion, verify_inclusion_bytes,

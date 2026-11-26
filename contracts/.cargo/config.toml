@@ -1,0 +1,4 @@
+# CosmWasm contracts import their host functions (db_read, ed25519_verify, ...) from the chain's VM.
+# Newer Rust toolchains no longer let wasm-ld leave symbols undefined by default, so say so.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=--import-undefined"]

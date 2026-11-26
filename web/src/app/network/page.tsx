@@ -76,7 +76,7 @@ export default async function NetworkPage() {
 
       <section className="panel stack-8" aria-labelledby="audit">
         <h2 id="audit" className="section-heading">Checked in your browser</h2>
-        <LogAudit shown={(anchors?.entries ?? []).map((e) => ({ index: e.index, leaf_hash: e.leaf_hash }))} anchors />
+        <LogAudit shown={anchors?.entries ?? []} anchors={anchors?.entries ?? []} />
       </section>
 
       <section className="panel stack-8">

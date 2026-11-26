@@ -1,0 +1,28 @@
+[package]
+name = "glassbox-treasury"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+library = []
+
+[dependencies]
+cosmwasm-std.workspace = true
+cosmwasm-schema.workspace = true
+cw-storage-plus.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+glassbox-delegations = { path = "../delegations" }
+cw-multi-test.workspace = true
+ed25519-dalek.workspace = true
+rand_core.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+bs58.workspace = true
+anyhow = "1"

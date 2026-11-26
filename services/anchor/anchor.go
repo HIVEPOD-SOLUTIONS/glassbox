@@ -97,15 +97,15 @@ type MEAnchorer struct{ RPCURL, Contract string }
 
 func (MEAnchorer) Chain() string { return "me-testnet" }
 
-func (MEAnchorer) Lookup(context.Context, string) (ChainRecord, bool, error) {
-	return ChainRecord{}, false, errors.New("ME anchorer not implemented: query the anchor contract once its interface is confirmed")
+func (a MEAnchorer) Lookup(ctx context.Context, txHash string) (ChainRecord, bool, error) {
+	return a.lookup(ctx, txHash)
 }
 
 func (a MEAnchorer) Anchor(context.Context, lib.Checkpoint) (string, error) {
 	if a.RPCURL == "" || a.Contract == "" {
 		return "", errors.New("ME anchorer is not configured (ME_RPC_URL, ME_ANCHOR_CONTRACT)")
 	}
-	return "", errors.New("ME anchorer not implemented: confirm the anchor contract interface first")
+	return "", errors.New("ME anchorer cannot submit yet: it needs Cosmos transaction signing and the chain id, bech32 prefix and gas denom, which are not confirmed (see docs/adr/0002-cosmwasm-contracts.md)")
 }
 
 // State survives restarts so a checkpoint is never anchored twice.

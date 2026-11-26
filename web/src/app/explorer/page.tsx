@@ -99,7 +99,7 @@ export default function ExplorerPage() {
       </section>
 
       <div className="panel">
-        <LogAudit shown={(log ?? []).map((e) => ({ index: e.index, leaf_hash: e.leaf_hash }))} anchors />
+        <LogAudit shown={log ?? []} anchors={log ?? []} />
       </div>
     </main>
   );

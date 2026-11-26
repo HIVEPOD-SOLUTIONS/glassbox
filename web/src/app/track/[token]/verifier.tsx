@@ -6,7 +6,7 @@ import { describeRecord } from "@/lib/records";
 import { formatTs, shortHash } from "@/lib/format";
 import { checkApproval, checkEntry, forgetPinnedHead, type ApprovalCheck, type EntryCheck } from "@/lib/verify";
 import { getCharity, type SignedApproval } from "@/lib/api";
-import { AnchorLines } from "@/components/log-audit";
+import { AnchorLines, logLines } from "@/components/log-audit";
 import { checkAnchor, type AnchorCheck } from "@/lib/anchor-check";
 import { verifyWholeLog } from "@/lib/verified-log";
 import { BlockIcon, CheckIcon, ClockIcon, InfoIcon } from "@/components/icons";
@@ -21,6 +21,7 @@ export function TrackVerifier({ entries, approvals = [] }: { entries: LogEntry[]
   const [results, setResults] = useState<Record<number, Result> | null>(null);
   const [approvalRes, setApprovalRes] = useState<Record<string, ApprovalCheck> | null>(null);
   const [anchors, setAnchors] = useState<AnchorCheck[]>([]);
+  const [logFailure, setLogFailure] = useState<string | null>(null);
   const [consistency, setConsistency] = useState<{ ok: boolean | null; from?: number; to?: number } | null>(null);
 
   async function verify() {
@@ -47,6 +48,7 @@ export function TrackVerifier({ entries, approvals = [] }: { entries: LogEntry[]
 
     // The anchor covering this chain must commit to this log's records and match the chain's own ledger.
     const v = await verifyWholeLog();
+    setLogFailure(v.status === "failed" ? logLines(v)[0].text : null);
     setAnchors(
       v.status === "unavailable"
         ? []
@@ -57,7 +59,7 @@ export function TrackVerifier({ entries, approvals = [] }: { entries: LogEntry[]
   }
 
   const approvalBad = approvalRes && Object.values(approvalRes).some((a) => a.ok === false);
-  const allOk = results && Object.values(results).every((r) => r.ok) && !approvalBad && consistency?.ok !== false;
+  const allOk = results && Object.values(results).every((r) => r.ok) && !approvalBad && consistency?.ok !== false && !logFailure;
   const verified = results ? Object.values(results).filter((r) => good(r.inclusion) && r.signature === true).length : 0;
   const noEd = results && Object.values(results).some((r) => r.signature === "unsupported");
 
@@ -124,6 +126,12 @@ export function TrackVerifier({ entries, approvals = [] }: { entries: LogEntry[]
               <p className="status status-quiet">
                 <ClockIcon />
                 This browser cannot check Ed25519 signatures yet. Update it, or use the standalone verifier.
+              </p>
+            )}
+            {logFailure && (
+              <p className="status status-error">
+                <BlockIcon />
+                {logFailure}
               </p>
             )}
             {approvals.length > 0 && approvalRes && (

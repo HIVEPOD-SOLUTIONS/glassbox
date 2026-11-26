@@ -136,8 +136,11 @@ export async function recentEntries(n: number, type = ""): Promise<{ size: numbe
   return res ? { size: cp.size, entries: [...res.entries].reverse() } : null;
 }
 
+/** Most records a page holds at once, on the server and in the browser, so both compute over the same set. */
+export const MAX_LOG_ENTRIES = 100_000;
+
 /** Every record in the log, oldest first (pages through the log API; capped so a page can never run away). */
-export async function allEntries(max = 5000): Promise<LogEntry[] | null> {
+export async function allEntries(max = MAX_LOG_ENTRIES): Promise<LogEntry[] | null> {
   const out: LogEntry[] = [];
   let from = 0;
   while (out.length < max) {
