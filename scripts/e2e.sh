@@ -21,4 +21,6 @@ export STAFF_AUTH=both WEBAUTHN_RP_ID=localhost WEBAUTHN_RP_NAME="Glassbox e2e" 
 # The attestation spec uses a SYNTHETIC enclave. The API and the web app trust the committed TEST root
 # only because this variable says so (never in production: both refuse it when GLASSBOX_ENV=production).
 export ATTEST_TEST_ROOT_PEM="$(cat "$root/lib/attest/attesttest/testroot.crt")"
+# The log appends an aws-nitro receipt only from the API, which checks the document (docs/attestation.md).
+export LOG_ATTESTED_TOKEN=e2e-attested-token
 exec "$root/scripts/with-stack.sh" "$root/scripts/e2e-run.sh" "$@"

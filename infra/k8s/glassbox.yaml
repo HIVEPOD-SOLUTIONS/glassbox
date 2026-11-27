@@ -55,6 +55,7 @@ spec:
           envFrom:
             - configMapRef: {name: glassbox-config}
             - secretRef: {name: glassbox-secrets}
+            - secretRef: {name: glassbox-attest, optional: true}
           env: [{name: LOG_DATA_DIR, value: /data}]
           readinessProbe: {httpGet: {path: /healthz, port: 8081}, periodSeconds: 5}
           livenessProbe: {httpGet: {path: /healthz, port: 8081}, periodSeconds: 20, failureThreshold: 3}
@@ -95,6 +96,7 @@ spec:
           envFrom:
             - configMapRef: {name: glassbox-config}
             - secretRef: {name: glassbox-secrets}
+            - secretRef: {name: glassbox-attest, optional: true}
           readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 5}
           livenessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 20, failureThreshold: 3}
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}

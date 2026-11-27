@@ -53,7 +53,7 @@ func main() {
 		log.Fatal("no allowed signers: set LOG_ALLOWED_SIGNERS (comma-separated DIDs; with AWS KMS use the output of `keyctl did` for each service key)")
 	}
 
-	srv := &Server{log: l, allowed: allowed, appendTk: appendTk.Value(), appendSrc: appendTk, signers: signersFile}
+	srv := &Server{log: l, allowed: allowed, appendTk: appendTk.Value(), appendSrc: appendTk, signers: signersFile, attestedTk: os.Getenv("LOG_ATTESTED_TOKEN")}
 	log.Printf("log %q signer %s size %d", lib.EnvOr("LOG_ID", "glassbox"), signer.DID, l.Size())
 	lib.Serve("log service", lib.EnvOr("LOG_ADDR", ":8081"), srv.Routes())
 }

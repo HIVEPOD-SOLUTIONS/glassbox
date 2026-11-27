@@ -137,6 +137,7 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	a.charityDID = a.charityKey.DID
 	a.ledger = lib.NewLogClient(lib.EnvOr("LOG_URL", "http://localhost:8081"), a.internalSrc.Value())
 	a.ledger.TokenSource = a.internalSrc
+	a.ledger.AttestedBy = os.Getenv("LOG_ATTESTED_TOKEN")
 
 	// Keep the log's signer list in step with staff, so a named human can sign rule.publish.
 	_ = a.tx(ctx, func(tx pgx.Tx) error {

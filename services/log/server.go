@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log"
@@ -18,6 +19,10 @@ type Server struct {
 	mu       sync.RWMutex
 	allowed  map[string]bool // signer DIDs allowed to append
 	appendTk string
+	// attestedTk is the credential only the API holds. An aws-nitro inference.receipt is appended
+	// only with it, because only the API can check the attestation document (the log never sees it).
+	// Empty means such receipts are refused outright.
+	attestedTk string
 	// appendSrc, when set, supplies the append token and lets it rotate (Secrets Manager); appendTk
 	// is then only the value at start.
 	appendSrc *secrets.Source
@@ -86,6 +91,10 @@ func (s *Server) handleAppend(w http.ResponseWriter, r *http.Request) {
 		lib.WriteError(w, http.StatusForbidden, "signer is not allowed to append to this log")
 		return
 	}
+	if err := s.checkAttested(r, rec); err != nil {
+		lib.WriteError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	e, dup, err := s.log.Append(rec)
 	switch {
 	case errors.Is(err, ErrBadRecord):
@@ -99,6 +108,22 @@ func (s *Server) handleAppend(w http.ResponseWriter, r *http.Request) {
 		}
 		lib.WriteJSON(w, status, lib.AppendResult{Index: e.Index, LeafHash: e.LeafHash})
 	}
+}
+
+// checkAttested refuses an aws-nitro receipt that the API did not vouch for, so a holder of only the
+// shared append token cannot put an unverified "hardware-attested" claim in the log.
+func (s *Server) checkAttested(r *http.Request, rec lib.Record) error {
+	if rec.Type != "inference.receipt" {
+		return nil
+	}
+	if mode, _ := rec.Body["mode"].(string); mode != "aws-nitro" {
+		return nil
+	}
+	got := r.Header.Get(lib.AttestedByHeader)
+	if s.attestedTk == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.attestedTk)) != 1 {
+		return errors.New("an aws-nitro receipt is accepted only from the service that verified its attestation")
+	}
+	return nil
 }
 
 func (s *Server) handleCheckpoint(w http.ResponseWriter, _ *http.Request) {

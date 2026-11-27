@@ -165,11 +165,21 @@ next hardening step (it needs a change in `services/log`).
   client and `attestctl` refuse it too. Tests assert that the default trusts only the AWS root and that a synthetic chain is
   rejected without the switch.
 
+## Who may log an attested receipt
+
+The log never sees the attestation document, so it cannot check one. A receipt with mode `aws-nitro` is therefore
+appended only when the request carries `X-Attested-By` equal to `LOG_ATTESTED_TOKEN`, a credential held by the API (which
+verifies the document first) and the log, and by nothing else. Anyone holding only the shared append token can still
+log unattested receipts but not claim hardware attestation. With the variable unset the log refuses `aws-nitro` receipts
+outright. In Kubernetes it lives in its own Secret, `glassbox-attest`, mounted only into the api and log pods. This protects
+the log against a stolen append token; the browser still re-verifies every attestation independently.
+
 ## Configuration
 
 | Variable | Where | Meaning |
 | --- | --- | --- |
 | `ATTEST_TEST_ROOT_PEM` | API, web server, agents, `attestctl` | PEM of a TEST root that REPLACES the AWS root. Default unset. Refused when `GLASSBOX_ENV` is production/prod or `GLASSBOX_KEY_PROVIDER=aws-kms`. Tests and local development only. |
+| `LOG_ATTESTED_TOKEN` | API and log only | Credential the log requires (header `X-Attested-By`) before it appends an `aws-nitro` receipt. Same value in both; unset on the log means such receipts are refused. |
 | `GLASSBOX_ENV` | API, web, agents | `production` or `prod` marks production for the refusal above. |
 | `MODEL_BACKEND=aws-nitro` | agents | use the enclave: also `ENCLAVE_URL` (default `http://127.0.0.1:8088`), `MODEL_NAME`, `MODEL_DIGEST`, `API_URL`, `INTERNAL_TOKEN`. |
 | `ENCLAVE_CID`, `ENCLAVE_PORT`, `PROXY_HOST`, `PROXY_PORT` | proxy on the parent | vsock peer and local listen address. |

@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"glassbox/lib"
@@ -122,6 +123,14 @@ func main() {
 	} else {
 		fmt.Println("API refused the wrong-image receipt, as it must:", b)
 	}
+	// The log itself refuses an aws-nitro receipt from a caller without the API's vouching credential.
+	if _, err := ledger.Append(ctx, recW); err == nil || !strings.Contains(err.Error(), "403") {
+		die("the log accepted an aws-nitro receipt without the API's credential: %v", err)
+	}
+	fmt.Println("log refused the same receipt without the API's credential, as it must")
+	// The browser must not rely on that: to show it re-verifies, the demo plays a log whose vouching
+	// credential was compromised, and puts the bad receipt on the log anyway.
+	ledger.AttestedBy = os.Getenv("LOG_ATTESTED_TOKEN")
 	_, err := ledger.Append(ctx, recW)
 	must(err)
 

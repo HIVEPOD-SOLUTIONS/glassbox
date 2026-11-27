@@ -20,12 +20,18 @@ type LogClient struct {
 	// TokenSource, when set, supplies the token instead of Token and lets it rotate: a 401 triggers
 	// one rate-limited refresh and, if the token changed, one retry.
 	TokenSource *secrets.Source
-	HTTP        *http.Client
+	// AttestedBy, when set, is sent as X-Attested-By: the credential the log requires for aws-nitro
+	// receipts, held only by the service that verified their attestation.
+	AttestedBy string
+	HTTP       *http.Client
 }
 
 func NewLogClient(baseURL, token string) *LogClient {
 	return &LogClient{BaseURL: baseURL, Token: token, HTTP: &http.Client{Timeout: 15 * time.Second}}
 }
+
+// AttestedByHeader carries the credential that vouches an aws-nitro receipt's attestation was checked.
+const AttestedByHeader = "X-Attested-By"
 
 type AppendResult struct {
 	Index    uint64 `json:"index"`
@@ -73,6 +79,9 @@ func (c *LogClient) do(ctx context.Context, method, path string, in, out any) er
 		req.Header.Set("Content-Type", "application/json")
 		if tok := c.token(); tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		if c.AttestedBy != "" {
+			req.Header.Set(AttestedByHeader, c.AttestedBy)
 		}
 		return c.HTTP.Do(req)
 	}
