@@ -46,7 +46,7 @@ export default function RulesPage() {
         {rules.map((r, i) => (
           <button key={r.id} className="segment" aria-pressed={sel === i} onClick={() => setSel(i)}>
             {r.rule_id} v{r.version}
-            {r.status === "published" ? " (current)" : ""}
+            {r.in_effect ? " (current)" : r.scheduled ? " (scheduled)" : ""}
           </button>
         ))}
       </div>

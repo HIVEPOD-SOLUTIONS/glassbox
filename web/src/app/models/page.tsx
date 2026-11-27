@@ -2,8 +2,10 @@
 import Link from "next/link";
 import { allEntries } from "@/lib/api";
 import { modelFigures } from "@/lib/stats";
-import { ClockIcon, InfoIcon } from "@/components/icons";
+import { BlockIcon, InfoIcon } from "@/components/icons";
 import { LogAudit } from "@/components/log-audit";
+import { AttestationCheck } from "@/components/attestation-check";
+import { resolveTestRoot } from "@/lib/attest";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +21,8 @@ export default async function ModelsPage() {
     cur.modes.add(b.mode);
     byDigest.set(b.model_digest, cur);
   }
+  const root = resolveTestRoot(process.env);
+  const receiptsFor = (digest: string) => receipts.filter((r) => r.record.body.model_digest === digest);
   const manifested = new Set(manifests.map((m) => String(m.record.body.model_digest)));
   const unknown = [...byDigest].filter(([d]) => !manifested.has(d));
 
@@ -30,6 +34,13 @@ export default async function ModelsPage() {
       </div>
 
       {log === null && <p className="support">The log is not reachable right now.</p>}
+      {root.error && <p className="panel small status-error" role="alert"><BlockIcon />{root.error}</p>}
+      {root.pem && (
+        <p className="panel small status-error" role="note" data-testid="test-root-banner">
+          <BlockIcon />
+          This server trusts a TEST attestation root, for development. A document that checks out below was made by a synthetic enclave, not by AWS, and proves nothing about real hardware.
+        </p>
+      )}
       {log && manifests.length === 0 && (
         <p className="panel small">
           No model manifest has been published. Create one with <span className="mono">glassbox-provenance manifest</span>, sign
@@ -50,7 +61,11 @@ export default async function ModelsPage() {
             <div><p className="caption">Source</p><p className="small">{String(b.source)}, licence {String(b.license)}</p></div>
             <div><p className="caption">Parent</p><p className="small">{b.parent ? String(b.parent) : "none (a base model)"}{Number(b.changes) ? `, ${b.changes} recorded change(s)` : ""}</p></div>
             <p className="small num">{used?.count ?? 0} inference receipts logged against this digest.</p>
-            <p className="status status-quiet"><ClockIcon />Hardware attestation of the running model is not enabled yet</p>
+            <div><p className="caption">Hardware attestation</p>
+              {root.error ? <p className="small">Not shown (see the notice above).</p> : (
+                <AttestationCheck receipts={receiptsFor(String(b.model_digest))} manifests={manifests} testRootPem={root.pem} />
+              )}
+            </div>
           </section>
         );
       })}
@@ -60,6 +75,9 @@ export default async function ModelsPage() {
           <h2 className="section-heading">{digest === `sha256:${"0".repeat(64)}` ? "Unrecorded model" : "Model with no manifest on the log"}</h2>
           <p className="mono">{digest}</p>
           <p className="small num">{u.count} receipt(s), mode {[...u.modes].join(", ")}. Nobody has published a manifest for this digest, so its origin cannot be checked. A rule-based extractor with no weights also appears here.</p>
+          {!root.error && [...u.modes].some((m) => m === "aws-nitro") && (
+            <AttestationCheck receipts={receiptsFor(digest)} manifests={manifests} testRootPem={root.pem} />
+          )}
         </section>
       ))}
 
@@ -67,7 +85,7 @@ export default async function ModelsPage() {
         <InfoIcon />
         <span>
           Models only read facts from applications. The published rule makes every decision, so a model error can be corrected
-          by the applicant before anything is decided. Receipts are unattested: they prove which model and code were named, not that the hardware ran them.
+          by the applicant before anything is decided. Receipts marked unattested prove which model and code were named, not that the hardware ran them; only an aws-nitro receipt that verifies above says more, and only about the enclave image its manifest allows.
         </span>
       </p>
 

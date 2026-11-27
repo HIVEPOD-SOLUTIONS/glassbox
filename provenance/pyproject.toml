@@ -8,6 +8,9 @@ dependencies = ["cryptography>=42", "httpx>=0.27"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# AWS KMS and Secrets Manager (GLASSBOX_KEY_PROVIDER=aws-kms, GLASSBOX_SECRETS_PROVIDER=aws-secretsmanager).
+# Nothing imports boto3 unless one of those providers is selected.
+aws = ["boto3>=1.34"]
 
 [project.scripts]
 glassbox-provenance = "glassbox_provenance.cli:main"

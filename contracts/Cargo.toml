@@ -1,17 +1,22 @@
 [workspace]
 resolver = "2"
-members = ["anchor", "delegations", "treasury"]
+members = ["common", "anchor", "delegations", "treasury", "multisig", "wasm-check"]
 
 [workspace.package]
 edition = "2021"
+rust-version = "1.81"
 license = "Apache-2.0"
 version = "0.1.0"
 
 [workspace.dependencies]
-cosmwasm-std = "2"
-cosmwasm-schema = "2"
-cw-storage-plus = "2"
-cw-multi-test = "2"
+cosmwasm-std = "=1.5.11"
+cosmwasm-schema = "=1.5.11"
+cw-storage-plus = "=1.2.0"
+cw2 = "=1.1.2"
+cw3 = "=1.1.2"
+cw3-fixed-multisig = { version = "=1.1.2", features = ["library"] }
+glassbox-common = { path = "common" }
+cw-multi-test = "=0.20.1"
 thiserror = "1"
 sha2 = "0.10"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
@@ -27,5 +32,6 @@ codegen-units = 1
 panic = "abort"
 overflow-checks = true
 debug = false
+strip = true
 rpath = false
 incremental = false

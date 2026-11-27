@@ -17,6 +17,7 @@ import (
 
 	"glassbox/lib"
 	"glassbox/lib/delegation"
+	"glassbox/lib/secrets"
 )
 
 // Gateway is the single choke point between agents and anything with side effects.
@@ -24,11 +25,19 @@ type Gateway struct {
 	manifests map[string]Manifest
 	runner    Runner
 	signer    *lib.Signer // signs agent.action and gateway.block
-	ledger    *lib.LogClient
-	apiURL    string
-	internal  string
-	httpc     *http.Client
-	now       func() time.Time
+	payer     *lib.Signer // signs payout.sent (set where payouts settle outside the request, see MobileRail)
+	// pausedFile is the payout kill switch (PAYOUT_PAUSED_FILE): while the file exists no payout starts.
+	pausedFile string
+	// dailyCapCents is PAYOUT_DAILY_CAP_USD in cents across all rails; 0 means no cap.
+	dailyCapCents int64
+	ledger        *lib.LogClient
+	apiURL        string
+	internal      string
+	// internalSrc, when set, supplies the internal token and lets it rotate; internal is then only
+	// the value at start.
+	internalSrc *secrets.Source
+	httpc       *http.Client
+	now         func() time.Time
 
 	mu        sync.Mutex
 	rootPub   ed25519.PublicKey
@@ -116,9 +125,8 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 	caseID := strField(argMap, "case_id")
 
 	deny := func(delegationID, check, detail string, status int) (map[string]any, int) {
-		subject := firstNonEmpty(caseID, delegationID, "token_"+tokenHash[7:19])
-		idx, err := g.appendRecord(ctx, "gateway.block", subject, map[string]any{
-			"delegation_id": delegationID, "tool": tool, "args_hash": argsHash, "failed_check": check, "decision": "deny"})
+		subject := boundedField(firstNonEmpty(caseID, delegationID, "token_"+tokenHash[7:19]))
+		idx, err := g.appendRecord(ctx, "gateway.block", subject, gatewayBlockBody(delegationID, tool, argsHash, check))
 		out := map[string]any{"error": "denied: " + detail, "failed_check": check}
 		if err != nil {
 			log.Printf("could not log gateway.block: %v", err)
@@ -148,6 +156,7 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 	}
 	req := delegation.Request{Tool: tool, Now: g.now()}
 	delegationID := ""
+	var verifiedApproval *lib.Approval
 	if tool == "treasury.pay" {
 		var pc payoutContext
 		if err := g.post(ctx, "/internal/payout-context", map[string]string{"case_id": caseID, "token_hash": tokenHash}, &pc); err != nil {
@@ -176,6 +185,7 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 		if !argsMatchApproval(argMap, ap) {
 			return deny(delegationID, "args_match_approval", "tool arguments do not match the signed approval", http.StatusForbidden)
 		}
+		verifiedApproval = &ap
 		amount := lib.Cents(ap.AmountUSD) // from the approval, never from the agent's arguments
 		period := pc.PeriodTotalCents + amount
 		req.AmountCents, req.PeriodTotalCents = &amount, &period
@@ -206,7 +216,8 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 	}
 
 	// Step 8: run the tool.
-	out, err := g.runner.Run(ctx, Call{Tool: tool, Args: args, Manifest: manifest, Secrets: secretsFor(manifest)})
+	out, err := g.runner.Run(ctx, Call{Tool: tool, Args: args, Manifest: manifest, Secrets: secretsFor(manifest),
+		Verified: Verified{Approval: verifiedApproval, DelegationID: delegationID}})
 	if err != nil {
 		var te toolError
 		status := http.StatusBadGateway
@@ -217,8 +228,7 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 	}
 	// Step 9: log the allowed action with args and result hashes.
 	resultHash := lib.SHA256Hex(mustJCS(out))
-	idx, err := g.appendRecord(ctx, "agent.action", firstNonEmpty(caseID, delegationID), map[string]any{
-		"delegation_id": delegationID, "tool": tool, "args_hash": argsHash, "result_hash": resultHash, "decision": "allow"})
+	idx, err := g.appendRecord(ctx, "agent.action", boundedField(firstNonEmpty(caseID, delegationID)), agentActionBody(delegationID, tool, argsHash, resultHash))
 	if err != nil {
 		log.Printf("could not log agent.action: %v", err)
 	}
@@ -332,22 +342,35 @@ func (g *Gateway) get(ctx context.Context, path string, out any) error {
 }
 
 func (g *Gateway) api(ctx context.Context, method, path string, in, out any) error {
-	var rdr io.Reader
+	var payload []byte
 	if in != nil {
-		b, _ := json.Marshal(in)
-		rdr = bytes.NewReader(b)
+		payload, _ = json.Marshal(in)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, g.apiURL+path, rdr)
+	send := func() (*http.Response, error) {
+		var rdr io.Reader
+		if payload != nil {
+			rdr = bytes.NewReader(payload)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, g.apiURL+path, rdr)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if tok := g.internalToken(); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		return g.httpc.Do(req)
+	}
+	resp, err := send()
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if g.internal != "" {
-		req.Header.Set("Authorization", "Bearer "+g.internal)
-	}
-	resp, err := g.httpc.Do(req)
-	if err != nil {
-		return err
+	if resp.StatusCode == http.StatusUnauthorized && g.internalSrc != nil && g.internalSrc.RefreshOnFailure(ctx) {
+		// The internal token may have been rotated: retry once with the refreshed value.
+		resp.Body.Close()
+		if resp, err = send(); err != nil {
+			return err
+		}
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -360,6 +383,14 @@ func (g *Gateway) api(ctx context.Context, method, path string, in, out any) err
 		return json.Unmarshal(data, out)
 	}
 	return nil
+}
+
+// internalToken is the current internal token (rotating when it comes from Secrets Manager).
+func (g *Gateway) internalToken() string {
+	if g.internalSrc != nil {
+		return g.internalSrc.Value()
+	}
+	return g.internal
 }
 
 func decodeToken(s string) ([]byte, error) {

@@ -3,12 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
 	"sync"
 
 	"glassbox/lib"
+	"glassbox/lib/secrets"
 )
 
 type Server struct {
@@ -16,7 +18,10 @@ type Server struct {
 	mu       sync.RWMutex
 	allowed  map[string]bool // signer DIDs allowed to append
 	appendTk string
-	signers  string // file persisting signers registered at runtime ("" = memory only)
+	// appendSrc, when set, supplies the append token and lets it rotate (Secrets Manager); appendTk
+	// is then only the value at start.
+	appendSrc *secrets.Source
+	signers   string // file persisting signers registered at runtime ("" = memory only)
 }
 
 func (s *Server) isAllowed(did string) bool {
@@ -59,8 +64,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 
 	// Internal: append a signed record; returns index + leaf hash.
-	mux.HandleFunc("POST /v1/entries", lib.BearerAuth(s.appendTk, s.handleAppend))
-	mux.HandleFunc("POST /v1/signers", lib.BearerAuth(s.appendTk, s.handleSigners))
+	mux.HandleFunc("POST /v1/entries", s.auth(s.handleAppend))
+	mux.HandleFunc("POST /v1/signers", s.auth(s.handleSigners))
 
 	// Public, read-only.
 	mux.HandleFunc("GET /checkpoint", s.handleCheckpoint)
@@ -97,7 +102,14 @@ func (s *Server) handleAppend(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCheckpoint(w http.ResponseWriter, _ *http.Request) {
-	lib.WriteJSON(w, http.StatusOK, s.log.Checkpoint())
+	cp, err := s.log.CheckpointE()
+	if err != nil {
+		// The log's signing key (KMS) is unavailable. Say so plainly rather than serve an unsigned head.
+		log.Printf("log: cannot sign checkpoint: %v", err)
+		lib.WriteError(w, http.StatusServiceUnavailable, "cannot sign checkpoint: the log signing key is unavailable")
+		return
+	}
+	lib.WriteJSON(w, http.StatusOK, cp)
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -184,4 +196,13 @@ func (s *Server) handleConsistency(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lib.WriteJSON(w, http.StatusOK, p)
+}
+
+// auth guards the write endpoints with the internal token, following rotation when the token
+// comes from Secrets Manager.
+func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
+	if s.appendSrc != nil {
+		return lib.BearerAuthSource(s.appendSrc, next)
+	}
+	return lib.BearerAuth(s.appendTk, next)
 }

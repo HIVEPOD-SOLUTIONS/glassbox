@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"glassbox/lib"
+	"glassbox/lib/chain"
 )
 
 // Anchorer writes a checkpoint to an external chain and returns the tx hash. The chain is behind
@@ -91,9 +92,15 @@ func (m MockAnchorer) Lookup(_ context.Context, tx string) (ChainRecord, bool, e
 	return ChainRecord{}, false, nil
 }
 
-// MEAnchorer will execute glassbox-anchor's Anchor message on ME Network. It stays unwired until
-// the chain details in docs/verify-checklist.md are confirmed.
-type MEAnchorer struct{ RPCURL, Contract string }
+// MEAnchorer executes glassbox-anchor's Anchor message on a CosmWasm chain (ME Network) and reads
+// the result back from the chain's REST API. The chain's id, address prefix, denom and fees are
+// all configuration (see meAnchorerFromEnv); nothing about them is assumed. It has only been run
+// against an in-process fake node, never a real chain.
+type MEAnchorer struct {
+	RESTURL  string // base of the node's REST (LCD) API; also where Lookup reads
+	Contract string // glassbox-anchor contract address
+	Client   *chain.Client
+}
 
 func (MEAnchorer) Chain() string { return "me-testnet" }
 
@@ -101,11 +108,24 @@ func (a MEAnchorer) Lookup(ctx context.Context, txHash string) (ChainRecord, boo
 	return a.lookup(ctx, txHash)
 }
 
-func (a MEAnchorer) Anchor(context.Context, lib.Checkpoint) (string, error) {
-	if a.RPCURL == "" || a.Contract == "" {
-		return "", errors.New("ME anchorer is not configured (ME_RPC_URL, ME_ANCHOR_CONTRACT)")
+// Anchor relays the signed checkpoint to the contract. The contract itself verifies the log's
+// signature, so the operator key signing this transaction cannot anchor anything the log did not sign.
+func (a MEAnchorer) Anchor(ctx context.Context, cp lib.Checkpoint) (string, error) {
+	if a.Client == nil || a.RESTURL == "" || a.Contract == "" {
+		return "", errors.New("ME anchorer is not configured to submit (ME_REST_URL, ME_ANCHOR_CONTRACT and the signing account)")
 	}
-	return "", errors.New("ME anchorer cannot submit yet: it needs Cosmos transaction signing and the chain id, bech32 prefix and gas denom, which are not confirmed (see docs/adr/0002-cosmwasm-contracts.md)")
+	msg, err := chain.AnchorMsg(cp)
+	if err != nil {
+		return "", err
+	}
+	tx, err := a.Client.Execute(ctx, a.Contract, msg, nil)
+	if err != nil {
+		if tx != "" {
+			return "", fmt.Errorf("transaction %s: %w", tx, err)
+		}
+		return "", err
+	}
+	return tx, nil
 }
 
 // State survives restarts so a checkpoint is never anchored twice.
@@ -215,8 +235,7 @@ func (w *Worker) Tick(ctx context.Context, force bool) error {
 	if err != nil {
 		return fmt.Errorf("anchor on %s: %w", w.anchorer.Chain(), err)
 	}
-	rec := lib.NewRecord("checkpoint.anchor", w.charity, "log_"+cp.LogID, map[string]any{
-		"log_id": cp.LogID, "log_size": cp.Size, "root_hash": cp.Root, "chain": w.anchorer.Chain(), "tx_hash": tx, "checkpoint_signer": cp.Signer})
+	rec := lib.NewRecord("checkpoint.anchor", w.charity, "log_"+cp.LogID, anchorRecordBody(cp, w.anchorer.Chain(), tx))
 	if err := rec.Sign(w.signer); err != nil {
 		return err
 	}
@@ -298,4 +317,10 @@ func (w *Worker) chain(rw http.ResponseWriter, r *http.Request) {
 	default:
 		lib.WriteJSON(rw, http.StatusOK, rec)
 	}
+}
+
+// anchorRecordBody is the body of checkpoint.anchor: fixed-shape hashes, a DID and short names.
+// Kept separate so a test can check the largest legal body fits the 4096-byte KMS signing limit.
+func anchorRecordBody(cp lib.Checkpoint, chain, tx string) map[string]any {
+	return map[string]any{"log_id": cp.LogID, "log_size": cp.Size, "root_hash": cp.Root, "chain": chain, "tx_hash": tx, "checkpoint_signer": cp.Signer}
 }

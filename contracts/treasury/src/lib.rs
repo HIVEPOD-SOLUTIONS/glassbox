@@ -3,7 +3,12 @@
 //! makes, so even a fully compromised server cannot pay more than the signed limits, pay a case
 //! twice, or redirect funds to an address the approval does not commit to.
 
+// CosmWasm forbids floating point (the VM rejects any float opcode); fail the lint early.
+#![deny(clippy::float_arithmetic)]
+
+pub mod admin;
 pub mod canon;
+pub mod me_id;
 
 use cosmwasm_schema::{cw_serde, QueryResponses};
 #[cfg(not(feature = "library"))]
@@ -20,6 +25,8 @@ use canon::ApprovalFields;
 pub enum ContractError {
     #[error("{0}")]
     Std(#[from] StdError),
+    #[error(transparent)]
+    Migrate(#[from] glassbox_common::MigrateError),
     #[error("invalid config: {0}")]
     InvalidConfig(String),
     #[error("delegation {0} not found")]
@@ -54,6 +61,48 @@ pub enum ContractError {
     BadFunds(String),
     #[error("this message takes no funds")]
     FundsNotAccepted,
+    #[error("payments are paused")]
+    Paused,
+    #[error("unauthorized: only the admin may do this")]
+    NotAdmin,
+    #[error("unauthorized: only the admin or a pauser may pause")]
+    NotAdminOrPauser,
+    #[error("unauthorized: only the proposed admin may accept")]
+    NotPendingAdmin,
+    #[error("a {0} change is already pending: cancel it first")]
+    PendingExists(String),
+    #[error("no {0} change is pending")]
+    NothingPending(String),
+    #[error("not effective until {effective_at} (block time is {now})")]
+    NotYetEffective { effective_at: u64, now: u64 },
+    #[error("no reserve address was configured at instantiate")]
+    NoReserve,
+    #[error("sweep of {amount} exceeds the balance {balance}")]
+    SweepExceedsBalance { balance: Uint128, amount: Uint128 },
+    #[error("amount would exceed the treasury-wide cap")]
+    GlobalCap,
+    #[error("this would raise the cap or shorten its window: propose it with a delay instead")]
+    WouldLoosenCap,
+    #[error("{0} is not a pauser")]
+    NotAPauser(String),
+    #[error("ME ID check failed: the DID query was refused or failed: {0}")]
+    MeIdQueryFailed(String),
+    #[error("ME ID check failed: unreadable DID answer: {0}")]
+    MeIdMalformed(String),
+    #[error("ME ID check failed: the recipient has no ME ID")]
+    MeIdNotFound,
+    #[error("ME ID check failed: the answer is for {got:?}, not the recipient {expected:?}")]
+    MeIdAddressMismatch { expected: String, got: String },
+    #[error("ME ID check failed: the recipient's ME ID is not active")]
+    MeIdNotActive,
+    #[error("ME ID check failed: KYC level {level} is below the required {required}")]
+    MeIdKycTooLow { level: u64, required: u8 },
+    #[error("rate change from {current} to {proposed} exceeds the allowed {max_bps} basis points")]
+    RateChangeTooLarge {
+        max_bps: u32,
+        current: Uint128,
+        proposed: Uint128,
+    },
 }
 
 #[cw_serde]
@@ -67,12 +116,46 @@ pub struct Config {
     pub units_per_cent: Uint128,
 }
 
+/// The first four fields are the original configuration. Everything after them is optional and
+/// defaults to "off": with no `admin` the contract is immutable, as it was before admin controls.
 #[cw_serde]
+#[derive(Default)]
 pub struct InstantiateMsg {
     pub denom: String,
     pub rules_pubkey: Binary,
     pub delegations: String,
     pub units_per_cent: Uint128,
+    /// May pause/unpause, rotate the rules key, sweep to `reserve`, change caps and rate, and hand
+    /// the role on. A multisig contract address works: it is just an address.
+    #[serde(default)]
+    pub admin: Option<String>,
+    /// Addresses that may Pause (not Unpause). Requires `admin`.
+    #[serde(default)]
+    pub pausers: Vec<String>,
+    /// The only address a sweep may pay.
+    #[serde(default)]
+    pub reserve: Option<String>,
+    /// Seconds between proposing and applying a rules-key, rate or cap-raising change.
+    #[serde(default)]
+    pub delay_secs: u64,
+    /// Seconds between proposing and executing a sweep.
+    #[serde(default)]
+    pub sweep_delay_secs: u64,
+    /// Total cents payable across all delegations in `global_window_secs`.
+    #[serde(default)]
+    pub global_cap_cents: Option<u64>,
+    #[serde(default)]
+    pub global_window_secs: u64,
+    /// Largest relative rate change, in basis points of the current rate. 0 = the rate is fixed.
+    #[serde(default)]
+    pub max_rate_change_bps: u32,
+    /// When true, `Pay` refuses a recipient without an ACTIVE ME ID of at least `min_kyc`, checked
+    /// on chain through the Hub's DID query. Default false.
+    #[serde(default)]
+    pub require_me_id: bool,
+    /// 0 to 5 (the proto's KYC_LEVEL_NONE to KYC_LEVEL_FIVE). Default 1. Only used when required.
+    #[serde(default)]
+    pub min_kyc: Option<u8>,
 }
 
 #[cw_serde]
@@ -104,6 +187,72 @@ pub enum ExecuteMsg {
         delegation_id: String,
         approval: Approval,
     },
+    /// Admin or a pauser: stop `Pay`. Deposits and queries keep working.
+    Pause {},
+    /// Admin only.
+    Unpause {},
+    ProposeRulesKey {
+        pubkey: Binary,
+    },
+    CancelRulesKey {},
+    /// Anyone, once the delay has passed.
+    ApplyRulesKey {},
+    ProposeSweep {
+        amount: Uint128,
+    },
+    CancelSweep {},
+    /// Anyone, once the delay has passed. Pays the reserve fixed at instantiate.
+    ExecuteSweep {},
+    /// Immediate, and only if it does not loosen the cap.
+    SetGlobalCap {
+        cap_cents: u64,
+        window_secs: u64,
+    },
+    ProposeGlobalCap {
+        cap_cents: u64,
+        window_secs: u64,
+    },
+    ApplyGlobalCap {},
+    CancelGlobalCap {},
+    ProposeRate {
+        units_per_cent: Uint128,
+    },
+    ApplyRate {},
+    CancelRate {},
+    /// Admin, immediate: pausers can only stop payments, so changing the list loosens nothing.
+    UpdatePausers {
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
+    /// The sweep destination changes only after `sweep_delay_secs`.
+    ProposeReserve {
+        address: String,
+    },
+    /// Anyone, once the delay has passed.
+    ApplyReserve {},
+    CancelReserve {},
+    /// A change that shortens a delay waits the current (longer) delay; one that only lengthens
+    /// waits the current `delay_secs`.
+    ProposeDelays {
+        delay_secs: u64,
+        sweep_delay_secs: u64,
+    },
+    /// Anyone, once the delay has passed.
+    ApplyDelays {},
+    CancelDelays {},
+    /// Whether `Pay` requires the recipient's ME ID, and the minimum KYC level; after `delay_secs`.
+    ProposeMeIdPolicy {
+        require: bool,
+        min_kyc: u8,
+    },
+    /// Anyone, once the delay has passed.
+    ApplyMeIdPolicy {},
+    CancelMeIdPolicy {},
+    ProposeAdmin {
+        new_admin: String,
+    },
+    /// Sent by the proposed address.
+    AcceptAdmin {},
 }
 
 #[cw_serde]
@@ -123,10 +272,55 @@ pub struct PeriodSpentResponse {
 }
 
 #[cw_serde]
+pub struct PausedResponse {
+    pub paused: bool,
+}
+
+#[cw_serde]
+pub struct GlobalSpentResponse {
+    pub spent_cents: u64,
+    pub cap_cents: Option<u64>,
+    pub window_secs: u64,
+}
+
+#[cw_serde]
+pub struct ConfigResponse {
+    pub denom: String,
+    pub delegations: Addr,
+    pub units_per_cent: Uint128,
+    pub rules_pubkey: Binary,
+    pub admin: Option<Addr>,
+    pub pausers: Vec<Addr>,
+    pub reserve: Option<Addr>,
+    pub delay_secs: u64,
+    pub sweep_delay_secs: u64,
+    pub global_cap_cents: Option<u64>,
+    pub global_window_secs: u64,
+    pub max_rate_change_bps: u32,
+    pub require_me_id: bool,
+    pub min_kyc: u8,
+    pub paused: bool,
+    pub pending_reserve: Option<admin::PendingReserve>,
+    pub pending_delays: Option<admin::PendingDelays>,
+    pub pending_me_id_policy: Option<admin::PendingMeIdPolicy>,
+    pub pending_rules_key: Option<admin::PendingRulesKey>,
+    pub pending_sweep: Option<admin::PendingSweep>,
+    pub pending_global_cap: Option<admin::PendingGlobalCap>,
+    pub pending_rate: Option<admin::PendingRate>,
+    pub pending_admin: Option<Addr>,
+}
+
+#[cw_serde]
 #[derive(QueryResponses)]
 pub enum QueryMsg {
     #[returns(cosmwasm_std::Coin)]
     Balance {},
+    #[returns(ConfigResponse)]
+    Config {},
+    #[returns(PausedResponse)]
+    Paused {},
+    #[returns(GlobalSpentResponse)]
+    GlobalSpent {},
     #[returns(Option<Payout>)]
     Payout { case_id: String },
     #[returns(PeriodSpentResponse)]
@@ -161,6 +355,15 @@ const PAYOUTS: Map<&str, Payout> = Map::new("payouts");
 /// (unix seconds, cents) per delegation, pruned as entries leave the rolling window.
 const SPEND: Map<&str, Vec<(u64, u64)>> = Map::new("spend");
 
+/// Recorded with cw2 at instantiate and checked by `migrate`.
+pub const CONTRACT_NAME: &str = env!("CARGO_PKG_NAME");
+pub const CONTRACT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Carries nothing yet: there is no state change between versions so far. A future version adds
+/// fields here (or branches on the stored version) when it needs to change stored data.
+#[cw_serde]
+pub struct MigrateMsg {}
+
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn instantiate(
     deps: DepsMut,
@@ -168,6 +371,7 @@ pub fn instantiate(
     _info: MessageInfo,
     msg: InstantiateMsg,
 ) -> Result<Response, ContractError> {
+    glassbox_common::set_version(deps.storage, CONTRACT_NAME, CONTRACT_VERSION)?;
     if msg.rules_pubkey.len() != 32 {
         return Err(ContractError::InvalidConfig(
             "rules_pubkey must be 32 bytes".into(),
@@ -179,6 +383,20 @@ pub fn instantiate(
         ));
     }
     let delegations = deps.api.addr_validate(&msg.delegations)?;
+    let st = admin::init(
+        &deps,
+        msg.admin,
+        msg.pausers,
+        msg.reserve,
+        msg.delay_secs,
+        msg.sweep_delay_secs,
+        msg.global_cap_cents,
+        msg.global_window_secs,
+        msg.max_rate_change_bps,
+        msg.require_me_id,
+        msg.min_kyc,
+    )?;
+    admin::ADMIN.save(deps.storage, &st)?;
     CONFIG.save(
         deps.storage,
         &Config {
@@ -241,6 +459,7 @@ pub fn execute(
                 approval,
             )
         }
+        admin_msg => admin::execute(deps, env, info, admin_msg),
     }
 }
 
@@ -253,7 +472,7 @@ fn window_sum(entries: &[(u64, u64)], now: u64, period: u64) -> u64 {
 
 #[allow(clippy::too_many_arguments)]
 fn pay(
-    deps: DepsMut,
+    mut deps: DepsMut,
     env: Env,
     info: MessageInfo,
     case_id: String,
@@ -264,6 +483,10 @@ fn pay(
     approval: Approval,
 ) -> Result<Response, ContractError> {
     let cfg = CONFIG.load(deps.storage)?;
+    let admin_state = admin::load(deps.as_ref())?;
+    if admin_state.paused {
+        return Err(ContractError::Paused);
+    }
     let now = env.block.time;
 
     // 1. Delegation: exists, not revoked, not expired, sender is the agent.
@@ -338,10 +561,13 @@ fn pay(
     let spent = window_sum(&entries, secs, d.caps.period_secs);
     if spent
         .checked_add(cents)
-        .is_none_or(|t| t > d.caps.per_period_cents)
+        .map_or(true, |t| t > d.caps.per_period_cents)
     {
         return Err(ContractError::PerPeriodCap);
     }
+
+    // 4b. The treasury-wide rolling cap, across every delegation.
+    admin::check_and_record_global(&mut deps, &admin_state, secs, cents)?;
 
     // 5. A case is paid at most once.
     if PAYOUTS.has(deps.storage, &case_id) {
@@ -353,6 +579,12 @@ fn pay(
         .units_per_cent
         .checked_mul(Uint128::from(cents))
         .map_err(|e| ContractError::Std(e.into()))?;
+
+    // 6. The recipient's ME ID, when the policy requires it. Last, because it is the one check
+    // that calls into the chain; any failure refuses the payment (see me_id.rs).
+    if admin_state.require_me_id {
+        me_id::check(&deps.querier, to.as_str(), admin_state.min_kyc)?;
+    }
 
     entries.push((secs, cents));
     SPEND.save(deps.storage, &delegation_id, &entries)?;
@@ -368,6 +600,9 @@ fn pay(
         },
     )?;
     Ok(Response::new()
+        // A plain attribute lands in the `wasm` event, which the REST tx search can query
+        // (`wasm.case_id=<id>`); the hyphenated glassbox_payout event below cannot be searched.
+        .add_attribute("case_id", case_id.clone())
         .add_message(BankMsg::Send {
             to_address: to.to_string(),
             amount: coins(units.u128(), &cfg.denom),
@@ -381,6 +616,18 @@ fn pay(
         ))
 }
 
+/// Admin-of-the-code (the CosmWasm migrate admin set at instantiate) upgrades the contract to a
+/// new code id. Refuses another contract's state and any downgrade; changes no data yet.
+#[cfg_attr(not(feature = "library"), entry_point)]
+pub fn migrate(deps: DepsMut, _env: Env, _msg: MigrateMsg) -> Result<Response, ContractError> {
+    let from = cw2::get_contract_version(deps.storage).ok();
+    glassbox_common::check_migration(deps.storage, CONTRACT_NAME, CONTRACT_VERSION)?;
+    Ok(Response::new()
+        .add_attribute("action", "migrate")
+        .add_attribute("from_version", from.map_or_else(String::new, |v| v.version))
+        .add_attribute("to_version", CONTRACT_VERSION))
+}
+
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn query(deps: Deps, env: Env, msg: QueryMsg) -> StdResult<Binary> {
     match msg {
@@ -391,6 +638,53 @@ pub fn query(deps: Deps, env: Env, msg: QueryMsg) -> StdResult<Binary> {
                     .querier
                     .query_balance(env.contract.address, cfg.denom)?,
             )
+        }
+        QueryMsg::Config {} => {
+            let cfg = CONFIG.load(deps.storage)?;
+            let st = admin::load(deps)?;
+            to_json_binary(&ConfigResponse {
+                denom: cfg.denom,
+                delegations: cfg.delegations,
+                units_per_cent: cfg.units_per_cent,
+                rules_pubkey: cfg.rules_pubkey,
+                admin: st.admin,
+                pausers: st.pausers,
+                reserve: st.reserve,
+                delay_secs: st.delay_secs,
+                sweep_delay_secs: st.sweep_delay_secs,
+                global_cap_cents: st.global_cap_cents,
+                global_window_secs: st.global_window_secs,
+                max_rate_change_bps: st.max_rate_change_bps,
+                require_me_id: st.require_me_id,
+                min_kyc: st.min_kyc,
+                paused: st.paused,
+                pending_reserve: st.pending_reserve,
+                pending_delays: st.pending_delays,
+                pending_me_id_policy: st.pending_me_id_policy,
+                pending_rules_key: st.pending_rules_key,
+                pending_sweep: st.pending_sweep,
+                pending_global_cap: st.pending_global_cap,
+                pending_rate: st.pending_rate,
+                pending_admin: st.pending_admin,
+            })
+        }
+        QueryMsg::Paused {} => to_json_binary(&PausedResponse {
+            paused: admin::load(deps)?.paused,
+        }),
+        QueryMsg::GlobalSpent {} => {
+            let st = admin::load(deps)?;
+            let entries = admin::GLOBAL_SPEND
+                .may_load(deps.storage)?
+                .unwrap_or_default();
+            to_json_binary(&GlobalSpentResponse {
+                spent_cents: admin::global_sum(
+                    &entries,
+                    env.block.time.seconds(),
+                    st.global_window_secs,
+                ),
+                cap_cents: st.global_cap_cents,
+                window_secs: st.global_window_secs,
+            })
         }
         QueryMsg::Payout { case_id } => to_json_binary(&PAYOUTS.may_load(deps.storage, &case_id)?),
         QueryMsg::PeriodSpent { delegation_id } => {
@@ -415,3 +709,170 @@ pub fn query(deps: Deps, env: Env, msg: QueryMsg) -> StdResult<Binary> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+    use cosmwasm_std::testing::{mock_dependencies, mock_env, mock_info};
+    use cosmwasm_std::Empty;
+    use cw_multi_test::{App, Contract, ContractWrapper, Executor};
+
+    fn init() -> InstantiateMsg {
+        InstantiateMsg {
+            denom: "ucc".into(),
+            rules_pubkey: cosmwasm_std::Binary::from(vec![1u8; 32]),
+            delegations: "deleg".into(),
+            units_per_cent: cosmwasm_std::Uint128::new(1),
+            ..Default::default()
+        }
+    }
+
+    fn fresh() -> cosmwasm_std::OwnedDeps<
+        cosmwasm_std::MemoryStorage,
+        cosmwasm_std::testing::MockApi,
+        cosmwasm_std::testing::MockQuerier,
+    > {
+        let mut deps = mock_dependencies();
+        instantiate(
+            deps.as_mut(),
+            mock_env(),
+            mock_info("deployer", &[]),
+            init(),
+        )
+        .unwrap();
+        deps
+    }
+
+    fn stored(
+        deps: &cosmwasm_std::OwnedDeps<
+            cosmwasm_std::MemoryStorage,
+            cosmwasm_std::testing::MockApi,
+            cosmwasm_std::testing::MockQuerier,
+        >,
+    ) -> cw2::ContractVersion {
+        cw2::get_contract_version(&deps.storage).unwrap()
+    }
+
+    #[test]
+    fn instantiate_records_name_and_version() {
+        let deps = fresh();
+        let v = stored(&deps);
+        assert_eq!(v.contract, CONTRACT_NAME);
+        assert_eq!(v.version, CONTRACT_VERSION);
+        assert_eq!(CONTRACT_NAME, "glassbox-treasury");
+    }
+
+    #[test]
+    fn migrating_to_the_same_version_succeeds_and_reports_it() {
+        let mut deps = fresh();
+        let res = migrate(deps.as_mut(), mock_env(), MigrateMsg {}).unwrap();
+        let get = |k: &str| {
+            res.attributes
+                .iter()
+                .find(|a| a.key == k)
+                .unwrap()
+                .value
+                .clone()
+        };
+        assert_eq!(get("action"), "migrate");
+        assert_eq!(get("from_version"), CONTRACT_VERSION);
+        assert_eq!(get("to_version"), CONTRACT_VERSION);
+        assert_eq!(stored(&deps).version, CONTRACT_VERSION);
+    }
+
+    #[test]
+    fn migrating_from_an_older_version_succeeds_and_records_the_new_one() {
+        let mut deps = fresh();
+        cw2::set_contract_version(&mut deps.storage, CONTRACT_NAME, "0.0.1").unwrap();
+        let res = migrate(deps.as_mut(), mock_env(), MigrateMsg {}).unwrap();
+        assert!(res
+            .attributes
+            .iter()
+            .any(|a| a.key == "from_version" && a.value == "0.0.1"));
+        assert_eq!(stored(&deps).version, CONTRACT_VERSION);
+    }
+
+    #[test]
+    fn downgrades_are_refused_and_change_nothing() {
+        let mut deps = fresh();
+        cw2::set_contract_version(&mut deps.storage, CONTRACT_NAME, "99.0.0").unwrap();
+        let err = migrate(deps.as_mut(), mock_env(), MigrateMsg {}).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ContractError::Migrate(glassbox_common::MigrateError::Downgrade { .. })
+            ),
+            "{err}"
+        );
+        assert_eq!(stored(&deps).version, "99.0.0");
+    }
+
+    #[test]
+    fn another_contracts_state_is_refused() {
+        let mut deps = fresh();
+        cw2::set_contract_version(&mut deps.storage, "glassbox-something-else", "0.0.1").unwrap();
+        let err = migrate(deps.as_mut(), mock_env(), MigrateMsg {}).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ContractError::Migrate(glassbox_common::MigrateError::WrongContract { .. })
+            ),
+            "{err}"
+        );
+        assert_eq!(stored(&deps).contract, "glassbox-something-else");
+    }
+
+    #[test]
+    fn an_instance_with_no_version_or_a_garbled_one_is_refused() {
+        let mut deps = mock_dependencies();
+        let err = migrate(deps.as_mut(), mock_env(), MigrateMsg {}).unwrap_err();
+        assert_eq!(
+            err,
+            ContractError::Migrate(glassbox_common::MigrateError::NoVersion)
+        );
+        cw2::set_contract_version(&mut deps.storage, CONTRACT_NAME, "1.0").unwrap();
+        assert!(migrate(deps.as_mut(), mock_env(), MigrateMsg {}).is_err());
+    }
+
+    #[test]
+    fn only_the_cosmwasm_admin_can_migrate_and_only_to_the_same_contract() {
+        let mut app = App::default();
+        let wrapper = || -> Box<dyn Contract<Empty>> {
+            Box::new(ContractWrapper::new(execute, instantiate, query).with_migrate(migrate))
+        };
+        let code = app.store_code(wrapper());
+        let code2 = app.store_code(wrapper());
+        let msg: InstantiateMsg = serde_json::from_str("{\"denom\":\"ucc\",\"rules_pubkey\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\",\"delegations\":\"deleg\",\"units_per_cent\":\"1\"}").unwrap();
+        let addr = app
+            .instantiate_contract(
+                code,
+                Addr::unchecked("deployer"),
+                &msg,
+                &[],
+                "c",
+                Some("owner".into()),
+            )
+            .unwrap();
+        // a stranger, and the deployer (who is not the CosmWasm admin), cannot migrate
+        for who in ["stranger", "deployer"] {
+            assert!(
+                app.migrate_contract(Addr::unchecked(who), addr.clone(), &MigrateMsg {}, code2)
+                    .is_err(),
+                "{who}"
+            );
+        }
+        // the CosmWasm admin can, to another code id of the same contract
+        app.migrate_contract(
+            Addr::unchecked("owner"),
+            addr.clone(),
+            &MigrateMsg {},
+            code2,
+        )
+        .unwrap();
+        // and the contract's own state still answers
+        let _: serde_json::Value = app
+            .wrap()
+            .query_wasm_smart(addr, &QueryMsg::Config {})
+            .unwrap();
+    }
+}

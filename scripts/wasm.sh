@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the WASM bindings the web app commits (web/src/verifier-wasm, web/src/delegation-wasm).
+# Build the WASM bindings the web app commits (web/src/verifier-wasm, web/src/delegation-wasm, web/src/attest-wasm).
 #
 # The output must be reproducible, because CI rebuilds it and fails if the committed files differ.
 # That needs the same rustc (crates/WASM_TOOLCHAIN), the same wasm-bindgen as Cargo.lock, and build
@@ -28,6 +28,10 @@ fi
 export RUSTFLAGS="--remap-path-prefix=$root=/glassbox --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$(rustc --print sysroot)=/rustc"
 
 cargo build -p glassbox-verifier -p glassbox-delegation-wasm --lib --release --target wasm32-unknown-unknown
-rm -rf web/src/verifier-wasm web/src/delegation-wasm
+# A separate invocation: Cargo unifies dependency features across the packages of one build, and the
+# attest crate's dependencies must not change the bytes of the other two bindings.
+cargo build -p glassbox-attest --lib --release --target wasm32-unknown-unknown
+rm -rf web/src/verifier-wasm web/src/delegation-wasm web/src/attest-wasm
 wasm-bindgen --target web --out-dir web/src/verifier-wasm --out-name verifier target/wasm32-unknown-unknown/release/glassbox_verifier.wasm
 wasm-bindgen --target web --out-dir web/src/delegation-wasm --out-name delegation target/wasm32-unknown-unknown/release/glassbox_delegation_wasm.wasm
+wasm-bindgen --target web --out-dir web/src/attest-wasm --out-name attest target/wasm32-unknown-unknown/release/glassbox_attest.wasm

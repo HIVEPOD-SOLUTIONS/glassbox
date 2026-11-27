@@ -1,0 +1,5 @@
+{
+  "model_dir": "/model",
+  "model_digest": "sha256:REPLACE_WITH_THE_DIGEST_FROM_glassbox-provenance_digest",
+  "port": 5000
+}

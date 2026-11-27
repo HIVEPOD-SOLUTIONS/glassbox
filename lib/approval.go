@@ -37,7 +37,11 @@ func (ap *Approval) Sign(s *Signer) error {
 	if err != nil {
 		return err
 	}
-	ap.Sig = s.Sign(msg)
+	sig, err := s.SignE(msg)
+	if err != nil {
+		return fmt.Errorf("sign approval: %w", err)
+	}
+	ap.Sig = sig
 	return nil
 }
 

@@ -22,7 +22,8 @@
         "appeal.resolved",
         "model.manifest",
         "inference.receipt",
-        "checkpoint.anchor"
+        "checkpoint.anchor",
+        "treasury.admin"
       ]
     },
     "ts": { "type": "string", "format": "date-time" },

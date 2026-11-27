@@ -88,6 +88,8 @@ func ParseRule(raw []byte) (*compiled, error) {
 	switch {
 	case d.RuleID == "" || strings.ContainsAny(d.RuleID, " /@"):
 		return nil, errors.New("rule_id is required and must not contain spaces, / or @")
+	case len(d.RuleID) > maxRuleIDLen:
+		return nil, fmt.Errorf("rule_id may be at most %d characters (it is written into every signed decision record)", maxRuleIDLen)
 	case d.Version < 1:
 		return nil, errors.New("version must be >= 1")
 	case d.FactsSchema == "":
@@ -107,6 +109,9 @@ func ParseRule(raw []byte) (*compiled, error) {
 		return nil, fmt.Errorf("amount: %w", err)
 	}
 	for code, expr := range d.Reasons {
+		if len(code) > maxReasonCodeLen {
+			return nil, fmt.Errorf("reason code %.20q... is longer than %d characters (reason codes are written into signed records)", code, maxReasonCodeLen)
+		}
 		if c.reasons[code], err = compileExpr(expr, cel.BoolType); err != nil {
 			return nil, fmt.Errorf("reason %q: %w", code, err)
 		}

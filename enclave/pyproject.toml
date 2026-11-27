@@ -1,0 +1,21 @@
+[project]
+name = "glassbox-enclave"
+version = "0.1.0"
+description = "Reference AWS Nitro Enclaves inference service: attests every model output with the Nitro Secure Module"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = ["cryptography>=42", "glassbox-provenance"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["glassbox_enclave"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"

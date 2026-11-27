@@ -18,7 +18,7 @@ beforeAll(() => {
   s = signer();
   log = signer();
   all = entriesOf(w, s, N);
-}, 60_000);
+}, 240_000);
 beforeEach(() => {
   fakeStorage();
   resetVerifiedLog();

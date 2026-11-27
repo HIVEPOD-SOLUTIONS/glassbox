@@ -19,22 +19,34 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"glassbox/lib"
+	"glassbox/lib/secrets"
 	"glassbox/services/api/migrations"
 )
 
 var (
-	apiURL   = lib.EnvOr("API_URL", "http://localhost:8080")
-	staffTk  = os.Getenv("STAFF_TOKEN")
-	internal = os.Getenv("INTERNAL_TOKEN")
+	apiURL = lib.EnvOr("API_URL", "http://localhost:8080")
+	// Set in main from the environment or, with GLASSBOX_SECRETS_PROVIDER=aws-secretsmanager,
+	// from Secrets Manager (the seed runs once, so it does not need rotation).
+	staffTk  string
+	internal string
 )
 
 func main() {
 	ctx := context.Background()
+	res, err := secrets.NewResolver(ctx, os.Getenv, nil)
+	check(err)
+	st, err := res.Secret(ctx, "STAFF_TOKEN")
+	check(err)
+	in, err := res.Secret(ctx, "INTERNAL_TOKEN")
+	check(err)
+	dbSrc, err := res.DatabaseURL(ctx)
+	check(err)
+	staffTk, internal = st.Value(), in.Value()
 	charityID := lib.EnvOr("CHARITY_ID", "charity_demo")
 	charityKey := must(lib.SignerFromEnv(lib.RoleCharity))
 	lead := must(lib.SignerFromEnv(lib.RoleProgLead))
 
-	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	pool, err := pgxpool.New(ctx, dbSrc.Value())
 	check(err)
 	defer pool.Close()
 	check(migrations.Apply(ctx, pool))

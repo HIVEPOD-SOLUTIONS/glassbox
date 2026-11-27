@@ -24,6 +24,9 @@ type Log struct {
 	bySubj  map[string][]uint64
 	byLeaf  map[string]uint64
 	file    *os.File
+
+	cpMu   sync.Mutex // guards cpLast; held while signing so concurrent callers share one signature
+	cpLast *lib.Checkpoint
 }
 
 func OpenLog(id string, signer *lib.Signer, dataDir string) (*Log, error) {
@@ -152,15 +155,42 @@ func (l *Log) List(from uint64, limit int, subject, typ string) []lib.Entry {
 	return out
 }
 
+// Checkpoint is for tests and local keys: it panics if signing fails, which only a KMS-backed
+// signer can do. The HTTP handler uses CheckpointE.
 func (l *Log) Checkpoint() lib.Checkpoint {
+	cp, err := l.CheckpointE()
+	if err != nil {
+		panic(err)
+	}
+	return cp
+}
+
+// CheckpointE returns the signed checkpoint for the current size. The checkpoint for a given size
+// is deterministic (the timestamp is the last record's), and Ed25519 signatures are too, so the
+// last one is reused until the log grows: a KMS-backed log signs once per size, not once per
+// request. The tree is read under the lock, but signing (a network call with KMS) happens outside
+// it so appends are never blocked on KMS.
+func (l *Log) CheckpointE() (lib.Checkpoint, error) {
 	l.mu.RLock()
-	defer l.mu.RUnlock()
 	n := l.tree.Size()
+	root := l.tree.Root(n)
 	ts := "1970-01-01T00:00:00Z"
 	if n > 0 {
 		ts = l.entries[n-1].Record.TS // deterministic: a checkpoint for a given size always matches
 	}
-	return lib.SignCheckpoint(l.signer, l.id, n, l.tree.Root(n), ts)
+	l.mu.RUnlock()
+
+	l.cpMu.Lock()
+	defer l.cpMu.Unlock()
+	if c := l.cpLast; c != nil && c.Size == n && c.Root == lib.HashString(root) && c.TS == ts {
+		return *c, nil
+	}
+	cp, err := lib.SignCheckpointE(l.signer, l.id, n, root, ts)
+	if err != nil {
+		return lib.Checkpoint{}, err
+	}
+	l.cpLast = &cp
+	return cp, nil
 }
 
 type InclusionProof struct {

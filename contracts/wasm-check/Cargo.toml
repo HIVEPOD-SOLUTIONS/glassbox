@@ -1,0 +1,12 @@
+[package]
+name = "glassbox-wasm-check"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Static checks of the built contract .wasm files against the cosmwasm-vm 1.4 rules (wasmvm 1.4.1)"
+
+[dev-dependencies]
+wasmparser = "=0.243.0"
+sha2.workspace = true

@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -16,16 +17,24 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"glassbox/lib"
+	"glassbox/lib/secrets"
 	"glassbox/services/api/migrations"
 )
 
 func main() {
 	ctx := context.Background()
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
+	res, err := secrets.NewResolver(ctx, os.Getenv, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	dbSrc, err := res.DatabaseURL(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if dbSrc.Value() == "" {
 		log.Fatal("DATABASE_URL is required")
 	}
-	pool, err := pgxpool.New(ctx, dbURL)
+	pool, err := newPool(ctx, dbSrc)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -37,12 +46,36 @@ func main() {
 		log.Fatal(err)
 	}
 
-	app, err := NewApp(ctx, pool)
+	app, err := NewAppWith(ctx, pool, res)
 	if err != nil {
 		log.Fatal(err)
 	}
+	res.Start(ctx)
 	log.Printf("api: charity %s (%s), rules signer %s", app.charityID, app.charityDID, app.rulesKey.DID)
 	lib.Serve("api", lib.EnvOr("API_ADDR", ":8080"), lib.CORS(app.Routes()))
+}
+
+// newPool opens the connection pool. When the database URL comes from Secrets Manager, every new
+// connection is made with the current value (BeforeConnect), so a rotated database password is
+// used for connections opened after the rotation; connections already open keep working until the
+// server closes them.
+func newPool(ctx context.Context, src *secrets.Source) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(src.Value())
+	if err != nil {
+		// pgx's error can quote part of the connection string, so say nothing about its content.
+		return nil, errors.New("DATABASE_URL is not a valid PostgreSQL connection string")
+	}
+	if src.Refreshable() {
+		cfg.BeforeConnect = func(_ context.Context, cc *pgx.ConnConfig) error {
+			fresh, err := pgx.ParseConfig(src.Value())
+			if err != nil {
+				return errors.New("DATABASE_URL (refreshed) is not a valid PostgreSQL connection string")
+			}
+			cc.Host, cc.Port, cc.Database, cc.User, cc.Password = fresh.Host, fresh.Port, fresh.Database, fresh.User, fresh.Password
+			return nil
+		}
+	}
+	return pgxpool.NewWithConfig(ctx, cfg)
 }
 
 func waitFor(ctx context.Context, pool *pgxpool.Pool) error {
@@ -56,15 +89,43 @@ func waitFor(ctx context.Context, pool *pgxpool.Pool) error {
 	return err
 }
 
-// NewApp wires keys, the vault and the log client, and registers staff signing keys with the log.
+// NewApp is NewAppWith with a secrets resolver built from the environment.
 func NewApp(ctx context.Context, pool *pgxpool.Pool) (*App, error) {
+	res, err := secrets.NewResolver(ctx, os.Getenv, nil)
+	if err != nil {
+		return nil, err
+	}
+	return NewAppWith(ctx, pool, res)
+}
+
+// NewAppWith wires keys, the vault and the log client, and registers staff signing keys with the
+// log. INTERNAL_TOKEN and STAFF_TOKEN come from res (the environment, or Secrets Manager).
+func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) (*App, error) {
 	a := &App{db: pool, charityID: lib.EnvOr("CHARITY_ID", "charity_demo"), specsDir: lib.EnvOr("SPECS_DIR", "../../specs"),
-		internalTk: os.Getenv("INTERNAL_TOKEN"), staffTk: os.Getenv("STAFF_TOKEN"),
 		approvalTT: time.Duration(lib.EnvInt("APPROVAL_TTL_HOURS", 24)) * time.Hour}
-	if os.Getenv("GLASSBOX_DEV_KEYS") != "1" && (a.internalTk == "" || a.staffTk == "") {
+	var err error
+	if a.internalSrc, err = res.Secret(ctx, "INTERNAL_TOKEN"); err != nil {
+		return nil, err
+	}
+	if a.staffSrc, err = res.Secret(ctx, "STAFF_TOKEN"); err != nil {
+		return nil, err
+	}
+	if err := a.initStaffAuth(os.Getenv); err != nil {
+		return nil, err
+	}
+	if os.Getenv("GLASSBOX_DEV_KEYS") != "1" && (a.internalSrc.Value() == "" || (a.staffSrc.Value() == "" && a.tokenAuthOn())) {
 		log.Fatal("INTERNAL_TOKEN and STAFF_TOKEN must be set (or GLASSBOX_DEV_KEYS=1 for local development)")
 	}
-	var err error
+	log.Printf("api: staff sign-in mode %q", a.authCfg.mode)
+	if a.meID, err = MEIDFromEnv(os.Getenv); err != nil {
+		return nil, err
+	}
+	if a.meID != nil {
+		log.Printf("api: ME ID check on (%s, minimum KYC %q)", a.meID.RESTURL, a.meID.MinKYC)
+	}
+	if err := a.initAttest(os.Getenv); err != nil {
+		return nil, err
+	}
 	if a.vault, err = NewVault(); err != nil {
 		return nil, err
 	}
@@ -74,7 +135,8 @@ func NewApp(ctx context.Context, pool *pgxpool.Pool) (*App, error) {
 		}
 	}
 	a.charityDID = a.charityKey.DID
-	a.ledger = lib.NewLogClient(lib.EnvOr("LOG_URL", "http://localhost:8081"), a.internalTk)
+	a.ledger = lib.NewLogClient(lib.EnvOr("LOG_URL", "http://localhost:8081"), a.internalSrc.Value())
+	a.ledger.TokenSource = a.internalSrc
 
 	// Keep the log's signer list in step with staff, so a named human can sign rule.publish.
 	_ = a.tx(ctx, func(tx pgx.Tx) error {
@@ -113,6 +175,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/applications/{id}", h(a.getApplication))
 	mux.HandleFunc("POST /v1/applications/{id}/confirm", h(a.confirmFacts))
 	mux.HandleFunc("POST /v1/applications/{id}/appeal", h(a.openAppeal))
+	mux.HandleFunc("PUT /v1/applications/{id}/payout-address", h(a.setPayoutAddress))
 
 	// Rules engine: internal callers or the applicant themself. Idempotent.
 	mux.HandleFunc("POST /v1/evaluate/{id}", h(a.evaluate))
@@ -133,13 +196,37 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/delegations/{id}/revoke", a.staff(rolesAdmin, a.revokeDelegation))
 	mux.HandleFunc("GET /v1/agent-actions", a.staff(rolesAnyone, a.listActions))
 
+	// Staff sign-in: passkeys (STAFF_AUTH=passkey or both). See docs/passkeys.md.
+	mux.HandleFunc("GET /v1/auth/config", h(a.authConfig))
+	mux.HandleFunc("POST /v1/passkeys/login/begin", a.ceremony(a.loginBegin))
+	mux.HandleFunc("POST /v1/passkeys/login/finish", a.ceremony(a.loginFinish))
+	mux.HandleFunc("POST /v1/passkeys/register/begin", a.ceremony(a.registerBegin))
+	mux.HandleFunc("POST /v1/passkeys/register/finish", a.ceremony(a.registerFinish))
+	mux.HandleFunc("POST /v1/session/logout", h(a.sessionLogout))
+	mux.HandleFunc("GET /v1/staff", a.staff(rolesAdmin, a.listStaff))
+	mux.HandleFunc("POST /v1/staff/{id}/passkey-enrollments", a.staff(rolesAdmin, a.createEnrollment))
+	mux.HandleFunc("GET /v1/staff/{id}/passkeys", a.staff(rolesAnyone, a.listPasskeys))
+	mux.HandleFunc("POST /v1/staff/{id}/passkeys/{cred}/revoke", a.staff(rolesAnyone, a.revokePasskey))
+
+	// Hardware attestation of inference (attest.go).
+	a.attestRoutes(mux)
+
 	// Internal (intake agent, gateway).
 	mux.HandleFunc("POST /internal/applications/{id}/facts", a.internal(h(a.saveDraftFacts)))
 	mux.HandleFunc("GET /internal/approvals/pending", a.internal(h(a.pendingApprovals)))
 	mux.HandleFunc("POST /internal/delegation-status", a.internal(h(a.delegationStatus)))
 	mux.HandleFunc("POST /internal/payout-context", a.internal(h(a.payoutContext)))
+	mux.HandleFunc("GET /internal/payouts/chain-recipient", a.internal(h(a.chainRecipient)))
+	mux.HandleFunc("POST /internal/sms-recipient", a.internal(h(a.smsRecipient)))
 	mux.HandleFunc("POST /internal/payouts/reserve", a.internal(h(a.reservePayout)))
 	mux.HandleFunc("POST /internal/payouts/{id}/complete", a.internal(h(a.completePayout)))
+	// Asynchronous (mobile money) payout rails: see mobile.go and migration 0007.
+	mux.HandleFunc("GET /internal/payouts/mobile-recipient", a.internal(h(a.mobileRecipient)))
+	mux.HandleFunc("POST /internal/payouts/{id}/provider/begin", a.internal(h(a.providerBegin)))
+	mux.HandleFunc("POST /internal/payouts/{id}/provider/update", a.internal(h(a.providerUpdate)))
+	mux.HandleFunc("GET /internal/payouts/provider-open", a.internal(h(a.providerOpen)))
+	mux.HandleFunc("GET /internal/payouts/provider-lookup", a.internal(h(a.providerLookup)))
+	mux.HandleFunc("GET /internal/payouts/daily-total", a.internal(h(a.dailyTotal)))
 	mux.HandleFunc("POST /internal/agent-actions", a.internal(h(a.recordAgentAction)))
 	return mux
 }

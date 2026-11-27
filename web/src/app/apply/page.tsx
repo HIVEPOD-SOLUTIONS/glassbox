@@ -6,9 +6,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { RentFacts } from "@/lib/rules";
-import { getPrograms, getRules, send, type Decision, type Program, type PublishedRule } from "@/lib/api";
+import { getCharity, getPrograms, getRules, send, type Decision, type Program, type PublishedRule } from "@/lib/api";
 import { formatUsd, splitUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon, ClockIcon, InfoIcon } from "@/components/icons";
+import { DecisionAudit } from "@/components/decision-audit";
+import { RuleAudit } from "@/components/rule-audit";
 
 type Step = "describe" | "confirm" | "result";
 
@@ -35,11 +37,17 @@ export default function ApplyPage() {
   const [busy, setBusy] = useState(false);
   const [apiError, setApiError] = useState("");
   const [session, setSession] = useState<{ id: string; token: string } | null>(null);
+  const [confirmed, setConfirmed] = useState<RentFacts | null>(null);
+  // Only asked for when this deployment pays on chain; an address is optional even then.
+  const [chainPayouts, setChainPayouts] = useState(false);
+  const [wallet, setWallet] = useState("");
+  const [walletError, setWalletError] = useState("");
   const [appealed, setAppealed] = useState(false);
 
   useEffect(() => {
     getPrograms().then((p) => setProgram(p?.[0] ?? null));
-    getRules().then((rs) => setRule(rs?.find((x) => x.status === "published") ?? null));
+    getRules().then((rs) => setRule(rs?.find((x) => x.in_effect) ?? rs?.find((x) => x.status === "published" && !x.scheduled) ?? null));
+    getCharity().then((c) => setChainPayouts(c?.chain_payouts === true));
   }, []);
 
   async function appeal() {
@@ -66,16 +74,20 @@ export default function ApplyPage() {
       else facts[f.key] = n;
     }
     setErrors(next);
-    if (Object.keys(next).length) return;
+    const address = wallet.trim();
+    const badAddress = address !== "" && !(address.length <= 128 && /^[a-z0-9]{1,83}1[a-z0-9]{6,}$/.test(address));
+    setWalletError(badAddress ? "That does not look like a wallet address: lowercase letters and digits only, no spaces." : "");
+    if (Object.keys(next).length || badAddress) return;
     if (!program) return setApiError("No programme is accepting applications right now.");
     setApiError("");
     setBusy(true);
     try {
-      const app = await send<{ id: string; access_token: string }>("/v1/applications", { program: program.id, channel: "web", facts });
+      const app = await send<{ id: string; access_token: string }>("/v1/applications", { program: program.id, channel: "web", facts, ...(address ? { payout_address: address } : {}) });
       const auth = { "X-Access-Token": app.access_token };
       await send(`/v1/applications/${app.id}/confirm`, { facts }, auth);
       setOutcome(await send<Decision>(`/v1/evaluate/${app.id}`, {}, auth));
       setSession({ id: app.id, token: app.access_token });
+      setConfirmed(facts);
       setStep("result");
     } catch (e) {
       setApiError((e as Error).message);
@@ -143,6 +155,22 @@ export default function ApplyPage() {
                 )}
               </label>
             ))}
+            {chainPayouts && (
+              <label className="field">
+                <span className="label">Wallet address (optional)</span>
+                <input className="input mono" value={wallet} onChange={(e) => setWallet(e.target.value)} aria-invalid={!!walletError} autoCapitalize="off" autoComplete="off" spellCheck={false} />
+                {walletError ? (
+                  <span className="status status-error field-error">
+                    <BlockIcon size={14} />
+                    {walletError}
+                  </span>
+                ) : (
+                  <span className="caption" style={{ display: "block", marginTop: 4 }}>
+                    Only if you want to be paid on chain. It is locked once your payment is approved, so check it carefully.
+                  </span>
+                )}
+              </label>
+            )}
           </div>
           {apiError && (
             <p className="status status-error" role="alert">
@@ -215,6 +243,18 @@ export default function ApplyPage() {
             </div>
           )}
 
+          {session && confirmed && (
+            <div className="panel stack-8">
+              <p className="label">Checked in this browser</p>
+              <DecisionAudit
+                caseId={session.id}
+                facts={confirmed as unknown as Record<string, number>}
+                decision={outcome}
+                ruleRef={rule ? `${rule.rule_id}@${rule.version}` : undefined}
+              />
+            </div>
+          )}
+
           {rule && (
             <div className="panel stack-8">
               <p className="label">Decided by</p>
@@ -222,6 +262,7 @@ export default function ApplyPage() {
                 {rule.rule_id} v{rule.version}, published and signed by {rule.approved_by || "the programme lead"}.
               </p>
               <pre className="code">{`eligible: ${rule.rule.eligible}\namount:   ${rule.rule.amount}`}</pre>
+              <RuleAudit rule={rule} />
             </div>
           )}
 

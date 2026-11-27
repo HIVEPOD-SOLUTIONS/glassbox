@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"glassbox/lib/secrets"
 )
 
 func EnvOr(k, def string) string {
@@ -57,6 +59,24 @@ func BearerAuth(token string, next http.HandlerFunc) http.HandlerFunc {
 		if token != "" {
 			got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+				WriteError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
+// BearerAuthSource is BearerAuth for a secret that can be rotated: the token is compared against
+// the Source's current value, and a mismatch triggers one rate-limited refresh before the request
+// is refused (see secrets.Source.Match). An empty value disables the check, as with BearerAuth,
+// which is only possible in development: with the Secrets Manager provider an empty secret is a
+// startup error.
+func BearerAuthSource(src *secrets.Source, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if src.Value() != "" {
+			got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !src.Match(got) {
 				WriteError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}

@@ -1,0 +1,111 @@
+# chainsync (services/chainsync): registers and revokes delegations on the delegations contract, keeps
+# the fee accounts funded within a daily budget, and copies contract admin events into the log.
+#
+# - Exactly one instance may ever run: replicas 1 and strategy Recreate (never two at once, not even
+#   during a rollout). Two instances would double-spend the funding budget.
+# - It starts in DRY RUN (CHAINSYNC_DRY_RUN "1"): it computes and logs what it would send and sends nothing.
+#   Flip it to "0" in chainsync-config only when the owner has reviewed /status. See docs/hosting.md.
+# - Every chain-specific value below is a REPLACE_ placeholder with no default; the service refuses to
+#   start on an empty or unparsable value, which is the intended failure.
+# - It runs as its own ServiceAccount, bound by IRSA to the `chainsync` role from infra/terraform/aws:
+#   kms:Sign on me-admin, me-funder and its record key, kms:GetPublicKey on me-agent, and read access to
+#   the internal-token secret. Nothing else.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: glassbox-chainsync
+  annotations:
+    # terraform output service_role_arns -> chainsync
+    eks.amazonaws.com/role-arn: arn:aws:iam::REPLACE_ACCOUNT_ID:role/glassbox-chainsync
+automountServiceAccountToken: false
+---
+# The funding budget state (what has been spent today) lives here. It MUST survive restarts: if it
+# were lost, a restart would reset the daily budget. Back this volume up (docs/hosting.md).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: chainsync-data}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: chainsync-config}
+data:
+  LOG_URL: http://log:8081
+  CHARITY_DID: REPLACE_WITH_CHARITY_DID                  # printed by keyctl wrap-charity-seed
+  ME_REST_URL: REPLACE_WITH_ME_REST_URL
+  ME_CHAIN_ID: REPLACE_WITH_ME_CHAIN_ID
+  ME_BECH32_PREFIX: REPLACE_WITH_BECH32_PREFIX
+  ME_FEE_DENOM: REPLACE_WITH_FEE_DENOM
+  ME_FEE_AMOUNT: REPLACE_WITH_FEE_AMOUNT
+  ME_GAS_LIMIT: REPLACE_WITH_GAS_LIMIT
+  ME_DELEGATIONS_CONTRACT: REPLACE_WITH_DELEGATIONS_CONTRACT_ADDRESS
+  ME_TREASURY_CONTRACT: REPLACE_WITH_TREASURY_CONTRACT_ADDRESS
+  ME_ANCHOR_CONTRACT: REPLACE_WITH_ANCHOR_CONTRACT_ADDRESS
+  # Keys live in AWS KMS. These are key identifiers (aliases), not secrets; the aliases are
+  # alias/<name_prefix>-<key> from infra/terraform/aws (output service_env).
+  GLASSBOX_KEY_PROVIDER: aws-kms
+  ME_ADMIN_KMS_KEY: alias/glassbox-me-admin              # ECC_SECG_P256K1: signs delegation sync
+  ME_FUNDER_KMS_KEY: alias/glassbox-me-funder            # ECC_SECG_P256K1: pays fee top-ups
+  ME_AGENT_KMS_KEY: alias/glassbox-me-agent              # public key ONLY (derives the gateway's address)
+  GLASSBOX_CHAINSYNC_KMS_KEY: alias/glassbox-chainsync   # ECC_NIST_EDWARDS25519: signs the records it appends
+  # Funding policy: addresses it may top up, and the limits. No defaults: money limits are the owner's decision.
+  FUND_ADDRESSES: REPLACE_WITH_COMMA_SEPARATED_ADDRESSES
+  FUND_MIN_UMEC: REPLACE_WITH_UMEC
+  FUND_TOPUP_UMEC: REPLACE_WITH_UMEC
+  FUND_DAILY_BUDGET_UMEC: REPLACE_WITH_UMEC
+  FUND_FUNDER_RESERVE_UMEC: REPLACE_WITH_UMEC
+  CHAINSYNC_MAX_PER_TX_USD: REPLACE_WITH_USD
+  CHAINSYNC_MAX_PER_PERIOD_USD: REPLACE_WITH_USD
+  CHAINSYNC_INTERVAL_SECONDS: "60"
+  CHAINSYNC_DRY_RUN: "1"                                 # "1" = send nothing. Set "0" only after review (docs/hosting.md).
+  CHAINSYNC_PAUSED_FILE: /data/PAUSED                    # create this file on the volume to pause it
+  CHAINSYNC_DATA_DIR: /data
+  CHAINSYNC_ADDR: ":8084"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: chainsync, labels: {app: chainsync}}
+spec:
+  replicas: 1                      # never more than one
+  strategy: {type: Recreate}       # the old pod stops before the new one starts
+  selector: {matchLabels: {app: chainsync}}
+  template:
+    metadata: {labels: {app: chainsync}}
+    spec:
+      serviceAccountName: glassbox-chainsync
+      # IRSA injects its own projected token; the Kubernetes API token is not needed.
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: chainsync
+          image: ghcr.io/glassbox/chainsync:latest
+          ports: [{containerPort: 8084}]
+          # AWS_REGION, GLASSBOX_SECRETS_PROVIDER and INTERNAL_TOKEN_SECRET_ID come from the shared config.
+          # chainsync-config comes second and wins. The shared Secret is NOT mounted (it holds the API's
+          # DATABASE_URL); only INTERNAL_TOKEN is taken from it, and only when Secrets Manager is not used.
+          envFrom:
+            - configMapRef: {name: glassbox-config}
+            - configMapRef: {name: chainsync-config}
+          env:
+            - name: INTERNAL_TOKEN
+              valueFrom: {secretKeyRef: {name: glassbox-secrets, key: INTERNAL_TOKEN, optional: true}}
+          readinessProbe: {httpGet: {path: /healthz, port: 8084}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8084}, periodSeconds: 20, failureThreshold: 3}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: chainsync-data}
+---
+# /status (alerts, last run, funding budget) and /metrics. ClusterIP only; the NetworkPolicy lets pods
+# labelled glassbox/monitoring=true reach it. It is not in the Ingress.
+apiVersion: v1
+kind: Service
+metadata: {name: chainsync}
+spec:
+  selector: {app: chainsync}
+  ports: [{port: 8084, targetPort: 8084}]

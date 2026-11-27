@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -54,8 +55,7 @@ func (a *App) createDonation(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		var err error
-		idx, _, err = a.record(r.Context(), a.apiKey, "donation.received", id, map[string]any{
-			"donation_id": id, "amount": in.Amount, "currency": in.Currency, "program": in.Program, "tracking_commitment": "sha256:" + hashToken(token)}, "")
+		idx, _, err = a.record(r.Context(), a.apiKey, "donation.received", id, donationReceivedBody(id, in.Amount, in.Currency, in.Program, hashToken(token)), "")
 		if err != nil {
 			return err
 		}
@@ -218,25 +218,33 @@ func (a *App) treasury(w http.ResponseWriter, r *http.Request) error {
 func (a *App) programs(w http.ResponseWriter, r *http.Request) error {
 	out := []map[string]any{}
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
-		rows, err := tx.Query(r.Context(), `SELECT DISTINCT ON (rule_id) rule_id, version, body FROM rules WHERE status='published' ORDER BY rule_id, version DESC`)
+		rows, err := tx.Query(r.Context(), `SELECT DISTINCT rule_id FROM rules WHERE status='published' ORDER BY rule_id`)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		var ids []string
 		for rows.Next() {
 			var id string
-			var v int
-			var body []byte
-			if err := rows.Scan(&id, &v, &body); err != nil {
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
 				return err
 			}
-			c, err := ParseRule(body)
-			if err != nil {
-				return err
-			}
-			out = append(out, map[string]any{"id": id, "description": c.def.Description, "rule": id + "@" + itoa(v), "human_review_above_usd": c.def.HumanReviewAbove})
+			ids = append(ids, id)
 		}
-		return rows.Err()
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		// Offer each programme under the version that is in effect now. A version scheduled for a
+		// later date is not offered yet, and a programme with nothing in effect is not offered at all.
+		for _, id := range ids {
+			_, c, err := a.activeRule(r.Context(), tx, id)
+			if err != nil {
+				continue
+			}
+			out = append(out, map[string]any{"id": id, "description": c.def.Description, "rule": id + "@" + itoa(c.def.Version), "human_review_above_usd": c.def.HumanReviewAbove})
+		}
+		return nil
 	})
 	lib.WriteJSON(w, http.StatusOK, out)
 	return err
@@ -249,7 +257,10 @@ func (a *App) charity(w http.ResponseWriter, r *http.Request) error {
 	}); err != nil {
 		return err
 	}
-	lib.WriteJSON(w, http.StatusOK, map[string]string{"id": a.charityID, "name": name, "root_did": a.charityDID, "rules_did": a.rulesKey.DID, "api_did": a.apiKey.DID})
+	// chain_payouts tells the web app whether this deployment pays recipients on chain, so it only
+	// asks for a wallet address when one can be used.
+	lib.WriteJSON(w, http.StatusOK, map[string]any{"id": a.charityID, "name": name, "root_did": a.charityDID, "rules_did": a.rulesKey.DID, "api_did": a.apiKey.DID,
+		"chain_payouts": lib.EnvOr("CHAIN_PAYOUTS", "") == "1"})
 	return nil
 }
 
@@ -278,6 +289,14 @@ func (a *App) createDelegation(w http.ResponseWriter, r *http.Request, s Staff) 
 	if in.TTLSecs < 60 || in.TTLSecs > 7*24*3600 {
 		return fail(http.StatusBadRequest, "ttl_secs must be between 60 and 604800")
 	}
+	if len(in.Tools) > maxDelegTools {
+		return fail(http.StatusBadRequest, "a delegation may list at most %d tools (it lists %d)", maxDelegTools, len(in.Tools))
+	}
+	for _, tl := range in.Tools {
+		if len(tl) > maxToolNameLen {
+			return fail(http.StatusBadRequest, "a tool name may be at most %d characters", maxToolNameLen)
+		}
+	}
 	caps := delegation.Caps{Tools: in.Tools, PerTxCents: cents(in.PerTxUSD), PerPeriodCents: cents(in.PerPeriod), PeriodSecs: in.PeriodSecs}
 	expiry := time.Now().Add(time.Duration(in.TTLSecs) * time.Second).UTC().Truncate(time.Second)
 	token, err := delegation.Issue(a.charityKey.Priv, in.AgentDID, caps, expiry)
@@ -293,10 +312,7 @@ func (a *App) createDelegation(w http.ResponseWriter, r *http.Request, s Staff) 
 			return err
 		}
 		var err error
-		idx, _, err = a.record(r.Context(), a.charityKey, "delegation.grant", id, map[string]any{
-			"delegation_id": id, "agent": in.AgentDID, "token_hash": th, "granted_by": s.ID,
-			"caps":   map[string]any{"tools": caps.Tools, "per_tx_usd": in.PerTxUSD, "per_period_usd": in.PerPeriod, "period_secs": in.PeriodSecs},
-			"expiry": expiry.Format(time.RFC3339)}, "")
+		idx, _, err = a.record(r.Context(), a.charityKey, "delegation.grant", id, delegationGrantBody(id, in.AgentDID, th, s.ID, in, caps, expiry), "")
 		if err != nil {
 			return err
 		}
@@ -327,7 +343,7 @@ func (a *App) revokeDelegation(w http.ResponseWriter, r *http.Request, s Staff) 
 			return err
 		}
 		var err error
-		idx, _, err = a.record(r.Context(), a.charityKey, "delegation.revoke", id, map[string]any{"delegation_id": id, "token_hash": th, "revoked_by": s.ID}, "")
+		idx, _, err = a.record(r.Context(), a.charityKey, "delegation.revoke", id, delegationRevokeBody(id, th, s.ID), "")
 		return err
 	})
 	if err != nil {
@@ -454,6 +470,60 @@ func (a *App) payoutContext(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// chainRecipient reveals, to the gateway only, the chain address and salt behind a case's
+// recipient commitment so the treasury contract can recompute it. It answers 404 unless the case
+// has a payout address, an issued approval and no payout already sent, so it cannot be used to
+// list recipients or to read an address after the money has moved.
+func (a *App) chainRecipient(w http.ResponseWriter, r *http.Request) error {
+	caseID := r.URL.Query().Get("case_id")
+	if caseID == "" {
+		return fail(http.StatusBadRequest, "case_id is required")
+	}
+	var out struct {
+		Recipient string `json:"recipient"`
+		Salt      string `json:"salt"`
+	}
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		var rcpID string
+		var saltEnc []byte
+		var addr *string
+		if err := tx.QueryRow(r.Context(), `SELECT r.id, r.salt_enc, r.payout_address FROM applications ap JOIN recipients r ON r.id=ap.recipient_id WHERE ap.id=$1`, caseID).Scan(&rcpID, &saltEnc, &addr); err != nil {
+			return err
+		}
+		if addr == nil {
+			return pgx.ErrNoRows
+		}
+		_, decisionID, _, err := a.loadApproval(r.Context(), tx, caseID)
+		if err != nil {
+			return err // no approval: pgx.ErrNoRows -> 404
+		}
+		var sent int
+		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM payouts WHERE decision_id=$1 AND status='sent'`, decisionID).Scan(&sent); err != nil {
+			return err
+		}
+		if sent > 0 {
+			return pgx.ErrNoRows
+		}
+		salt, err := a.vault.Open(saltEnc, rcpID)
+		if err != nil {
+			return err
+		}
+		out.Recipient, out.Salt = *addr, base64.StdEncoding.EncodeToString(salt)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// Identity can lapse between approval and payout, so look the recipient up again now. This
+	// runs after the transaction (no database lock is held across a network call) and before the
+	// address is revealed to the gateway.
+	if err := a.checkRecipientIdentity(r.Context(), out.Recipient); err != nil {
+		return err
+	}
+	lib.WriteJSON(w, http.StatusOK, out)
+	return nil
+}
+
 // delegationStatus lets the gateway check revocation for tools that move no money.
 func (a *App) delegationStatus(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
@@ -488,6 +558,9 @@ type reserveIn struct {
 	CaseID         string `json:"case_id"`
 	IdempotencyKey string `json:"idempotency_key"`
 	Rail           string `json:"rail"`
+	// DailyCapCents, when positive, is the most that may be paid out or pending across every rail in
+	// 24 hours. It is checked here, under a lock, so two payouts reserved together cannot both pass.
+	DailyCapCents int64 `json:"daily_cap_cents"`
 }
 
 // reservePayout creates the one payout row a decision can ever have. The amount comes from the
@@ -509,11 +582,32 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 		var id, status string
 		var txRef *string
 		var amount float64
+		if in.DailyCapCents > 0 {
+			if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(727275)`); err != nil {
+				return err
+			}
+		}
+		overCap := func(exclude string) error {
+			if in.DailyCapCents <= 0 {
+				return nil
+			}
+			total, err := dailyTotalCents(r, tx, exclude)
+			if err != nil {
+				return err
+			}
+			if total+cents(ap.AmountUSD) > in.DailyCapCents {
+				return fail(http.StatusConflict, "the daily payout cap would be exceeded")
+			}
+			return nil
+		}
 		err = tx.QueryRow(r.Context(), `SELECT id, status, tx_ref, amount::float8 FROM payouts WHERE decision_id=$1 FOR UPDATE`, decisionID).Scan(&id, &status, &txRef, &amount)
 		switch {
 		case err == nil:
 			existing := true
 			if status == "failed" {
+				if err := overCap(id); err != nil {
+					return err
+				}
 				if _, err := tx.Exec(r.Context(), `UPDATE payouts SET status='pending' WHERE id=$1`, id); err != nil {
 					return err
 				}
@@ -540,6 +634,9 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 		if cents(available) < cents(ap.AmountUSD) {
 			return fail(http.StatusConflict, "insufficient funds in the %s pool", program)
 		}
+		if err := overCap(""); err != nil {
+			return err
+		}
 		id = lib.NewID("pay")
 		_, err = tx.Exec(r.Context(), `INSERT INTO payouts (id, charity_id, decision_id, amount, rail, idempotency_key, status) VALUES ($1,$2,$3,$4,$5,$6,'pending')`,
 			id, a.charityID, decisionID, ap.AmountUSD, in.Rail, in.IdempotencyKey)
@@ -564,6 +661,7 @@ func (a *App) completePayout(w http.ResponseWriter, r *http.Request) error {
 		Status   string `json:"status"` // sent | failed
 		TxRef    string `json:"tx_ref"`
 		LogIndex *int64 `json:"log_index"`
+		Reason   string `json:"reason"` // why a payout failed, for people (shortened, optional)
 	}
 	if !lib.ReadJSON(w, r, &in) {
 		return nil
@@ -584,7 +682,11 @@ func (a *App) completePayout(w http.ResponseWriter, r *http.Request) error {
 			return nil // idempotent
 		}
 		if in.Status == "failed" {
-			_, err := tx.Exec(r.Context(), `UPDATE payouts SET status='failed' WHERE id=$1`, id)
+			reason := in.Reason
+			if len(reason) > 300 {
+				reason = strings.ToValidUTF8(reason[:300], "")
+			}
+			_, err := tx.Exec(r.Context(), `UPDATE payouts SET status='failed', failure_reason=NULLIF($2,'') WHERE id=$1`, id, reason)
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), `UPDATE payouts SET status='sent', tx_ref=$2, log_index=$3 WHERE id=$1`, id, in.TxRef, in.LogIndex); err != nil {

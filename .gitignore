@@ -40,3 +40,8 @@ redteam/results.json
 # Playwright output
 web/test-results/
 web/playwright-report/
+
+# Terraform provider cache and local state
+**/.terraform/
+*.tfstate
+*.tfstate.*

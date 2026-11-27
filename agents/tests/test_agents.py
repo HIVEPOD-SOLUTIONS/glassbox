@@ -112,3 +112,23 @@ def test_payout_agent_reports_refusals_and_never_retries_them():
     assert [p["case_id"] for p in run.paid] == ["case_ok"]
     assert run.refused == [("case_bad", "recipient_verified", 42)] and run.failed[0][0] == "case_down"
     assert calls.count("treasury.pay") == 3
+
+
+def test_texts_name_the_case_never_a_number():
+    # The gateway resolves the number from the case; an agent that could pass one could be steered to any number.
+    from glassbox_agents.intake import send_sms
+    from glassbox_agents.support import reply
+
+    calls = []
+
+    class Recorder:
+        def call(self, server, tool, args):
+            calls.append((tool, args))
+            return {"status": "received"} if tool == "case.status" else {"queued": True}
+
+    gw = Recorder()
+    send_sms(gw, "case_X", "hello")
+    reply(gw, "case_X", "acc_secret")
+    sms = [a for t, a in calls if t == "sms.send"]
+    assert sms and all(set(a) == {"case_id", "text"} for a in sms), sms
+    assert not any("to" in a or "phone" in a for a in sms)

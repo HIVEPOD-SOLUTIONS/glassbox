@@ -9,13 +9,18 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"glassbox/lib/secrets"
 )
 
 // LogClient talks to services/log.
 type LogClient struct {
 	BaseURL string
 	Token   string // internal append token
-	HTTP    *http.Client
+	// TokenSource, when set, supplies the token instead of Token and lets it rotate: a 401 triggers
+	// one rate-limited refresh and, if the token changed, one retry.
+	TokenSource *secrets.Source
+	HTTP        *http.Client
 }
 
 func NewLogClient(baseURL, token string) *LogClient {
@@ -40,26 +45,46 @@ func (c *LogClient) Checkpoint(ctx context.Context) (Checkpoint, error) {
 	return out, err
 }
 
+func (c *LogClient) token() string {
+	if c.TokenSource != nil {
+		return c.TokenSource.Value()
+	}
+	return c.Token
+}
+
 func (c *LogClient) do(ctx context.Context, method, path string, in, out any) error {
-	var body io.Reader
+	var payload []byte
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return err
 		}
-		body = bytes.NewReader(b)
+		payload = b
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, body)
+	send := func() (*http.Response, error) {
+		var body io.Reader
+		if payload != nil {
+			body = bytes.NewReader(payload)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, body)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if tok := c.token(); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		return c.HTTP.Do(req)
+	}
+	resp, err := send()
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return err
+	if resp.StatusCode == http.StatusUnauthorized && c.TokenSource != nil && c.TokenSource.RefreshOnFailure(ctx) {
+		resp.Body.Close()
+		if resp, err = send(); err != nil {
+			return err
+		}
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))

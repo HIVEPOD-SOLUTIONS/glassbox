@@ -2,6 +2,7 @@
 name = "glassbox-delegations"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [lib]
@@ -14,8 +15,11 @@ library = []
 cosmwasm-std.workspace = true
 cosmwasm-schema.workspace = true
 cw-storage-plus.workspace = true
+cw2.workspace = true
+glassbox-common.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 cw-multi-test.workspace = true
 anyhow = "1"
+serde_json.workspace = true

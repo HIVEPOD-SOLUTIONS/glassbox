@@ -28,6 +28,20 @@ type fakeAPI struct {
 	payouts     map[string]string // case -> status
 	log         []lib.Record
 	audits      int
+
+	recipients map[string]chainRec // case -> what GET /internal/payouts/chain-recipient reveals
+	chainToken string              // the bearer the endpoint requires; "" disables the check
+	chainCalls int
+	chainErr   *struct {
+		code int
+		body string
+	} // when set, the chain-recipient endpoint answers this (the ME ID refusals)
+	failReasons map[string]string // case -> the reason sent with a failed payout completion
+}
+
+type chainRec struct {
+	Recipient string `json:"recipient"`
+	Salt      string `json:"salt"`
 }
 
 type delState struct {
@@ -76,6 +90,24 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.payouts[c] = "pending"
 		lib.WriteJSON(w, 200, map[string]any{"payout_id": "pay_" + c, "status": "pending"})
+	case "/internal/payouts/chain-recipient":
+		f.chainCalls++
+		if f.chainToken != "" && r.Header.Get("Authorization") != "Bearer "+f.chainToken {
+			http.Error(w, `{"error":"unauthorized"}`, 401)
+			return
+		}
+		if f.chainErr != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(f.chainErr.code)
+			w.Write([]byte(f.chainErr.body))
+			return
+		}
+		rec, ok := f.recipients[r.URL.Query().Get("case_id")]
+		if !ok || f.payouts[r.URL.Query().Get("case_id")] == "sent" {
+			http.Error(w, `{"error":"not found"}`, 404)
+			return
+		}
+		lib.WriteJSON(w, 200, rec)
 	case "/internal/agent-actions":
 		f.audits++
 		w.WriteHeader(204)
@@ -83,6 +115,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/complete") {
 			c := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/internal/payouts/pay_"), "/complete")
 			f.payouts[c] = str("status")
+			if f.failReasons == nil {
+				f.failReasons = map[string]string{}
+			}
+			f.failReasons[c] = str("reason")
 			w.Write([]byte("{}"))
 			return
 		}
@@ -110,7 +146,13 @@ type rig struct {
 
 func newRig(t *testing.T, caps delegation.Caps) *rig {
 	t.Helper()
-	api := &fakeAPI{charity: lib.DevSigner("charity"), rules: lib.DevSigner("rules"), approvals: map[string]lib.Approval{},
+	return newRigConn(t, caps, func(string) PayoutConnector { return SimulatedConnector{} })
+}
+
+// newRigConn builds the rig with the payout connector mk makes from the fake API's URL.
+func newRigConn(t *testing.T, caps delegation.Caps, mk func(apiURL string) PayoutConnector) *rig {
+	t.Helper()
+	api := &fakeAPI{recipients: map[string]chainRec{}, charity: lib.DevSigner("charity"), rules: lib.DevSigner("rules"), approvals: map[string]lib.Approval{},
 		delegations: map[string]*delState{}, verified: map[string]bool{}, payouts: map[string]string{}}
 	as := httptest.NewServer(api)
 	t.Cleanup(as.Close)
@@ -122,7 +164,7 @@ func newRig(t *testing.T, caps delegation.Caps) *rig {
 	g := &Gateway{manifests: manifests, signer: lib.DevSigner("gateway"), ledger: lib.NewLogClient(as.URL, ""), apiURL: as.URL,
 		httpc: http.DefaultClient, now: func() time.Time { return r.now }, revoked: map[string]time.Time{}, revokeTTL: 5 * time.Second}
 	outbox := &SMSOutbox{}
-	g.runner = NewBuiltinRunner(map[string]ToolFunc{"treasury.pay": g.treasuryPay(SimulatedConnector{}, lib.DevSigner("payout")), "sms.send": outbox.send})
+	g.runner = NewBuiltinRunner(map[string]ToolFunc{"treasury.pay": g.treasuryPay(mk(as.URL), lib.DevSigner("payout")), "sms.send": outbox.send})
 	r.g = g
 	r.gw = httptest.NewServer(g.Routes())
 	t.Cleanup(r.gw.Close)

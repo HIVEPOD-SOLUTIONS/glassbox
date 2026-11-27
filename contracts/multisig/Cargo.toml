@@ -1,0 +1,29 @@
+[package]
+name = "glassbox-multisig"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Fixed-membership multisig that holds the Glassbox contracts' admin authority: a thin wrapper over cw-plus cw3-fixed-multisig"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+library = []
+
+[dependencies]
+cosmwasm-std.workspace = true
+cosmwasm-schema.workspace = true
+cw3-fixed-multisig.workspace = true
+glassbox-common.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+cw-multi-test.workspace = true
+cw3.workspace = true
+cw-utils = "=1.0.3"
+cw2 = "=1.1.2"
+glassbox-treasury = { path = "../treasury", features = ["library"] }
+serde_json.workspace = true
+anyhow = "1"

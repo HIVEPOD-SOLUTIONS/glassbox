@@ -176,3 +176,8 @@ func esNumber(f float64) (string, error) {
 	}
 	return out, nil
 }
+
+// JSONNumber is the RFC 8785 / ECMAScript text of f. It is the exact lexeme JCS puts in signing
+// bytes, so anything that must reproduce a signed number byte for byte (the treasury contract's
+// amount_usd) uses this and not strconv.
+func JSONNumber(f float64) (string, error) { return esNumber(f) }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "./api";
+import { explainCeremonyError, fetchAuthConfig, passkeysSupported, signInWithPasskey, type AuthConfig } from "./staff-passkeys";
 
 export type StaffMember = { id: string; display_name: string; role: string; signing_did: string };
 
@@ -17,6 +18,16 @@ export async function staffCall<T>(path: string, method: "GET" | "POST" = "GET",
   return data as T;
 }
 
+/** Which sign-in methods the API offers, and whether this browser can use passkeys. null while loading. */
+export function useAuthConfig(): (AuthConfig & { supported: boolean }) | null {
+  const [cfg, setCfg] = useState<(AuthConfig & { supported: boolean }) | null>(null);
+  useEffect(() => {
+    // If the API cannot say, offer the shared-token form: it is what staff had before passkeys.
+    fetchAuthConfig().then((c) => setCfg({ ...(c ?? { mode: "token", passkey: false, token: true }), supported: passkeysSupported() }));
+  }, []);
+  return cfg;
+}
+
 export function useStaff() {
   const [staff, setStaff] = useState<StaffMember | null | undefined>(undefined); // undefined = still checking
   useEffect(() => {
@@ -28,9 +39,16 @@ export function useStaff() {
     if (!res.ok) throw new ApiError(data.error ?? "Sign in failed", res.status);
     setStaff(data);
   }, []);
+  const signInPasskey = useCallback(async () => {
+    try {
+      setStaff(await signInWithPasskey());
+    } catch (e) {
+      throw new Error(explainCeremonyError(e, "sign in"));
+    }
+  }, []);
   const signOut = useCallback(async () => {
     await fetch("/api/staff/logout", { method: "POST" });
     setStaff(null);
   }, []);
-  return { staff, signIn, signOut };
+  return { staff, signIn, signInPasskey, signOut };
 }

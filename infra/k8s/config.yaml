@@ -10,6 +10,37 @@ data:
   TOOLS_DIR: /tools
   PAYOUT_RAIL: simulated        # simulated | me
   ANCHOR_CHAIN: mock            # mock | me
+  # For PAYOUT_RAIL=me / ANCHOR_CHAIN=me also set ME_REST_URL, ME_CHAIN_ID, ME_BECH32_PREFIX, ME_FEE_DENOM,
+  # ME_FEE_AMOUNT, ME_GAS_LIMIT, ME_TREASURY_CONTRACT, ME_ANCHOR_CONTRACT (no defaults). Keys go in the Secret.
+  # AWS KMS (production; docs/kms.md). Uncomment to put every private key in KMS. These are key
+  # IDENTIFIERS (ids, ARNs or aliases), not secrets, so they belong here and not in the Secret.
+  # GLASSBOX_DEV_KEYS and every GLASSBOX_<ROLE>_KEY are refused once this is on.
+  # GLASSBOX_KEY_PROVIDER: aws-kms
+  # AWS_REGION: eu-west-1
+  # GLASSBOX_LOG_KMS_KEY: alias/glassbox-log             # ECC_NIST_EDWARDS25519
+  # GLASSBOX_API_KMS_KEY: alias/glassbox-api             # ECC_NIST_EDWARDS25519
+  # GLASSBOX_RULES_KMS_KEY: alias/glassbox-rules         # ECC_NIST_EDWARDS25519
+  # GLASSBOX_GATEWAY_KMS_KEY: alias/glassbox-gateway     # ECC_NIST_EDWARDS25519
+  # GLASSBOX_ANCHOR_KMS_KEY: alias/glassbox-anchor       # ECC_NIST_EDWARDS25519
+  # GLASSBOX_PAYOUT_KMS_KEY: alias/glassbox-payout       # ECC_NIST_EDWARDS25519
+  # GLASSBOX_CHARITY_KMS_KEY: alias/glassbox-charity-wrap   # SYMMETRIC_DEFAULT: wraps the Biscuit root seed
+  # GLASSBOX_CHARITY_SEED_CIPHERTEXT: <base64 from keyctl wrap-charity-seed>   # ciphertext, safe in a ConfigMap
+  # GLASSBOX_VAULT_KMS_KEY: alias/glassbox-vault         # SYMMETRIC_DEFAULT
+  # GLASSBOX_VAULT_KEY_CIPHERTEXT: <base64 from keyctl wrap-vault-key>         # ciphertext, safe in a ConfigMap
+  # ME_OPERATOR_KMS_KEY: alias/glassbox-me-operator      # ECC_SECG_P256K1 (anchor)
+  # ME_AGENT_KMS_KEY: alias/glassbox-me-agent            # ECC_SECG_P256K1 (gateway)
+  # LOG_ALLOWED_SIGNERS: <did:key values printed by `keyctl did` for the api, rules, gateway, anchor, payout and charity keys>
+  # LOG_SIGNER_DID: <keyctl did for the log key>   CHARITY_DID: <DID printed by keyctl wrap-charity-seed>
+  # AWS Secrets Manager (production; docs/kms.md "Shared secrets"). Uncomment, then REMOVE INTERNAL_TOKEN, STAFF_TOKEN and
+  # DATABASE_URL from the Secret (a plaintext value is refused when this is on). Secret ids/ARNs are not secret.
+  # Each service role may read only its own secrets (see infra/terraform/aws, which prints these values).
+  # GLASSBOX_SECRETS_PROVIDER: aws-secretsmanager
+  # INTERNAL_TOKEN_SECRET_ID: arn:aws:secretsmanager:<region>:<account>:secret:glassbox/prod/internal-token-XXXXXX
+  # STAFF_TOKEN_SECRET_ID: arn:aws:secretsmanager:<region>:<account>:secret:glassbox/prod/staff-token-XXXXXX      # api only
+  # DATABASE_URL_SECRET_ID: arn:aws:secretsmanager:<region>:<account>:secret:glassbox/prod/database-url-XXXXXX    # api only
+  # ME ID check before chain payouts (off unless ME_ID_REQUIRED is "1"; API-side, not on chain). ME_REST_URL has no default.
+  # ME_ID_REQUIRED: "1"
+  # ME_ID_MIN_KYC: KYC_LEVEL_ONE
   ANCHOR_EVERY_SECONDS: "300"
   ANCHOR_EVERY_RECORDS: "100"
   CORS_ORIGIN: https://glassbox.example.org

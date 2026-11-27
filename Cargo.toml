@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/delegation", "crates/delegation-wasm", "crates/verifier"]
+members = ["crates/attest", "crates/delegation", "crates/delegation-wasm", "crates/verifier"]
 exclude = ["contracts"]
 
 [workspace.package]

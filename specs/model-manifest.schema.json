@@ -5,25 +5,104 @@
   "description": "The inference service refuses to load weights whose digest does not match a manifest recorded on the log.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["model", "digest", "source", "license", "parent", "changes", "signed_with"],
+  "required": [
+    "model",
+    "digest",
+    "source",
+    "license",
+    "parent",
+    "changes",
+    "signed_with"
+  ],
   "properties": {
-    "model": { "type": "string" },
-    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-    "source": { "type": "string", "description": "<publisher/repo@revision>" },
-    "license": { "type": "string" },
-    "parent": { "type": ["string", "null"] },
+    "model": {
+      "type": "string"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "source": {
+      "type": "string",
+      "description": "<publisher/repo@revision>"
+    },
+    "license": {
+      "type": "string"
+    },
+    "parent": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "changes": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["type", "tool", "output_digest"],
+        "required": [
+          "type",
+          "tool",
+          "output_digest"
+        ],
         "properties": {
-          "type": { "type": "string" },
-          "tool": { "type": "string" },
-          "output_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+          "type": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "output_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
         }
       }
     },
-    "signed_with": { "type": "string" }
+    "signed_with": {
+      "type": "string"
+    },
+    "attestation_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "pcr0",
+        "pcr1",
+        "pcr2",
+        "max_age_seconds"
+      ],
+      "description": "Which enclave image may serve this model digest, so a verifier can tell an attested receipt from the right image from one from any other. The PCR values are those `nitro-cli build-enclave` prints for the published enclave image. Copied into the model.manifest log record. Rotating the image means publishing a new manifest.",
+      "properties": {
+        "type": {
+          "const": "aws-nitro"
+        },
+        "pcr0": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{96}$",
+          "description": "Enclave image file measurement (SHA-384)."
+        },
+        "pcr1": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{96}$",
+          "description": "Linux kernel and bootstrap measurement."
+        },
+        "pcr2": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{96}$",
+          "description": "Application measurement."
+        },
+        "pcr8": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{96}$",
+          "description": "Optional: measurement of the certificate that signed the enclave image (only when the image was built with --signing-certificate)."
+        },
+        "max_age_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2592000,
+          "description": "How old the attestation document may be at the time of the receipt."
+        }
+      }
+    }
   }
 }

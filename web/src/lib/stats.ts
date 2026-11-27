@@ -90,24 +90,47 @@ export function modelFigures(log: LogEntry[]): ModelFigures {
   return { manifests, receipts };
 }
 
-/** The treasury as the log tells it: donations in, payouts out. */
-export type TreasuryFigures = { donated: number; paid_out: number; programs: { id: string; donated: number }[] };
+/** The treasury as the log tells it: donations in, payouts out, per programme where the log says which. */
+export type TreasuryFigures = {
+  donated: number;
+  paid_out: number;
+  /** `paid_out` is null for a programme when some payout cannot be tied to one (older records name no programme). */
+  programs: { id: string; donated: number; paid_out: number | null }[];
+};
 
 export function treasuryFromLog(log: LogEntry[]): TreasuryFigures {
-  const byProgram = new Map<string, number>();
+  const donatedBy = new Map<string, number>();
+  const paidBy = new Map<string, number>();
+  const programOfCase = new Map<string, string>();
   let donated = 0;
   let paid = 0;
+  let untied = 0;
+  for (const e of log) {
+    const b = e.record.body as Record<string, unknown>;
+    if (e.record.type === "case.decision" && typeof b.program === "string" && b.program) programOfCase.set(e.record.subject, b.program);
+  }
   for (const e of log) {
     const b = e.record.body as Record<string, unknown>;
     if (e.record.type === "donation.received") {
       donated += Number(b.amount);
-      byProgram.set(String(b.program), (byProgram.get(String(b.program)) ?? 0) + Number(b.amount));
-    } else if (e.record.type === "payout.sent") paid += Number(b.amount);
+      donatedBy.set(String(b.program), (donatedBy.get(String(b.program)) ?? 0) + Number(b.amount));
+    } else if (e.record.type === "payout.sent") {
+      paid += Number(b.amount);
+      const program = programOfCase.get(e.record.subject);
+      if (program) paidBy.set(program, (paidBy.get(program) ?? 0) + Number(b.amount));
+      else untied += Number(b.amount);
+    }
   }
-  return { donated, paid_out: paid, programs: [...byProgram].map(([id, d]) => ({ id, donated: d })).sort((a, b) => a.id.localeCompare(b.id)) };
+  const ids = [...new Set([...donatedBy.keys(), ...paidBy.keys()])].sort((a, b) => a.localeCompare(b));
+  return {
+    donated,
+    paid_out: paid,
+    // With any untied payout we cannot say what each programme paid, so none is claimed.
+    programs: ids.map((id) => ({ id, donated: donatedBy.get(id) ?? 0, paid_out: untied > 0 ? null : (paidBy.get(id) ?? 0) })),
+  };
 }
 
-type ServerTreasury = { donated: number; paid_out: number; programs: { id: string; donated: number }[] };
+type ServerTreasury = { donated: number; paid_out: number; programs: { id: string; donated: number; paid_out?: number }[] };
 const near = (a: number, b: number) => Math.abs(a - b) < 0.005;
 
 /** Compare the API's totals with the log's. Returns what differs, empty when they agree. */
@@ -115,8 +138,14 @@ export function treasuryDifferences(server: ServerTreasury, mine: TreasuryFigure
   const out: string[] = [];
   if (!near(server.donated, mine.donated)) out.push(`donated ${server.donated} vs ${mine.donated} on the log`);
   if (!near(server.paid_out, mine.paid_out)) out.push(`paid out ${server.paid_out} vs ${mine.paid_out} on the log`);
-  const logged = new Map(mine.programs.map((p) => [p.id, p.donated]));
-  for (const p of server.programs) if (!near(p.donated, logged.get(p.id) ?? 0)) out.push(`${p.id} donations ${p.donated} vs ${logged.get(p.id) ?? 0} on the log`);
-  for (const [id, d] of logged) if (!server.programs.some((p) => p.id === id) && d !== 0) out.push(`${id} has logged donations the API does not list`);
+  const logged = new Map(mine.programs.map((p) => [p.id, p]));
+  for (const p of server.programs) {
+    const m = logged.get(p.id);
+    if (!near(p.donated, m?.donated ?? 0)) out.push(`${p.id} donations ${p.donated} vs ${m?.donated ?? 0} on the log`);
+    if (m?.paid_out != null && p.paid_out !== undefined && !near(p.paid_out, m.paid_out)) out.push(`${p.id} paid out ${p.paid_out} vs ${m.paid_out} on the log`);
+  }
+  for (const [id, m] of logged) {
+    if (!server.programs.some((p) => p.id === id) && (m.donated !== 0 || (m.paid_out ?? 0) !== 0)) out.push(`${id} has logged money the API does not list`);
+  }
   return out;
 }

@@ -1,4 +1,3 @@
-use cosmwasm_std::testing::MockApi;
 use cosmwasm_std::{coin, Addr, Binary, Empty, Timestamp, Uint128};
 use cw_multi_test::{App, AppBuilder, AppResponse, Contract, ContractWrapper, Executor};
 use ed25519_dalek::{Signer, SigningKey};
@@ -40,11 +39,10 @@ struct T {
 }
 
 fn setup() -> T {
-    let api = MockApi::default();
-    let admin = api.addr_make("admin");
-    let agent = api.addr_make("agent");
-    let recipient = api.addr_make("beneficiary");
-    let donor = api.addr_make("donor");
+    let admin = Addr::unchecked("admin");
+    let agent = Addr::unchecked("agent");
+    let recipient = Addr::unchecked("beneficiary");
+    let donor = Addr::unchecked("donor");
     let mut app = AppBuilder::new().build(|r, _, s| {
         r.bank
             .init_balance(s, &donor, vec![coin(1_000_000_000_000, DENOM)])
@@ -75,6 +73,7 @@ fn setup() -> T {
                 rules_pubkey: Binary::from(rules.verifying_key().to_bytes().to_vec()),
                 delegations: deleg.to_string(),
                 units_per_cent: Uint128::new(UNITS_PER_CENT),
+                ..Default::default()
             },
             &[],
             "t",
@@ -376,7 +375,7 @@ fn window_rolls_off_so_a_later_payment_succeeds() {
 fn wrong_recipient_commitment_mismatch() {
     let mut t = setup();
     // The approval commits to the beneficiary; the server asks to pay someone else.
-    let thief = MockApi::default().addr_make("thief");
+    let thief = Addr::unchecked("thief");
     let mut r = req(&t, "c1", "10");
     r.recipient = thief.to_string();
     assert_err(pay(&mut t, &r), "recipient is not the one");
@@ -400,7 +399,7 @@ fn wrong_recipient_commitment_mismatch() {
 #[test]
 fn wrong_sender() {
     let mut t = setup();
-    let other = MockApi::default().addr_make("stranger");
+    let other = Addr::unchecked("stranger");
     let r = req(&t, "c1", "10");
     assert_err(pay_as(&mut t, &other, &r), "not the delegated agent");
     let admin = t.admin.clone();
@@ -551,7 +550,7 @@ fn failed_payment_leaves_no_trace() {
 #[test]
 fn pay_takes_no_funds() {
     let mut t = setup();
-    let donor = MockApi::default().addr_make("donor");
+    let donor = Addr::unchecked("donor");
     let e = t
         .app
         .execute_contract(
@@ -567,7 +566,7 @@ fn pay_takes_no_funds() {
 #[test]
 fn deposit_requires_exactly_the_configured_denom() {
     let mut t = setup();
-    let donor = MockApi::default().addr_make("donor");
+    let donor = Addr::unchecked("donor");
     let m = ExecuteMsg::Deposit {
         donation_ref: "x".into(),
         program: "p".into(),
@@ -586,3 +585,7 @@ fn deposit_requires_exactly_the_configured_denom() {
         .unwrap();
     assert!(res.events.iter().any(|e| e.ty == "wasm-glassbox_deposit"));
 }
+
+mod admin_tests;
+mod me_id_tests;
+mod settings_tests;

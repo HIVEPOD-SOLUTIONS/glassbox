@@ -1,0 +1,153 @@
+# NetworkPolicies. Apply to the namespace the workloads run in. Enforcement needs a CNI that implements
+# them: on EKS, the VPC CNI add-on with enableNetworkPolicy (infra/terraform/hosting sets it). Without
+# that, these objects are accepted and silently do nothing. Not yet exercised against a real cluster.
+#
+# Model: deny all ingress and all egress for every pod, then allow exactly the paths the services use.
+#   web      -> api, log, anchor, gateway (server-side rendering; gateway only for the /network health check)
+#   api      -> log, Postgres (RDS), AWS/HTTPS
+#   gateway  -> api, log, AWS/HTTPS     (callers: pods labelled glassbox/gateway-client=true, such as the agents)
+#   anchor   -> log, AWS/HTTPS
+#   chainsync-> log, AWS/HTTPS          (/status read by pods labelled glassbox/monitoring=true)
+#   log      -> AWS/HTTPS
+#   everything -> cluster DNS
+#   Ingress controller (namespace ingress-nginx; change the label value if yours differs) -> web, api, log
+#   Kubelet health probes come from the node and are expected to be allowed by the CNI.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-dns}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: web}
+spec:
+  podSelector: {matchLabels: {app: web}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]   # the Ingress controller's namespace
+      ports: [{port: 3000}]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: api}}}]
+      ports: [{port: 8080}]
+    - to: [{podSelector: {matchLabels: {app: log}}}]
+      ports: [{port: 8081}]
+    - to: [{podSelector: {matchLabels: {app: anchor}}}]
+      ports: [{port: 8083}]
+    # The /network page checks the gateway's /healthz (a NetworkPolicy cannot limit the path).
+    - to: [{podSelector: {matchLabels: {app: gateway}}}]
+      ports: [{port: 8082}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: api}
+spec:
+  podSelector: {matchLabels: {app: api}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: web}}
+        - podSelector: {matchLabels: {app: gateway}}
+      ports: [{port: 8080}]
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]   # the Ingress controller's namespace
+      ports: [{port: 8080}]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: log}}}]
+      ports: [{port: 8081}]
+    # PostgreSQL in the VPC. Set the CIDR to the vpc_cidr of infra/terraform/hosting (default 10.0.0.0/16).
+    - to: [{ipBlock: {cidr: 10.0.0.0/16}}]
+      ports: [{port: 5432, protocol: TCP}]
+    # HTTPS to anything outside the private ranges: AWS APIs (KMS, STS, Secrets Manager, SNS) and the chain REST node.
+    # If ME_REST_URL is not on port 443, add its port here.
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]
+      ports: [{port: 443, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gateway}
+spec:
+  podSelector: {matchLabels: {app: gateway}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: web}}
+        - podSelector: {matchLabels: {glassbox/gateway-client: "true"}}
+      ports: [{port: 8082}]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: api}}}]
+      ports: [{port: 8080}]
+    - to: [{podSelector: {matchLabels: {app: log}}}]
+      ports: [{port: 8081}]
+    # HTTPS to anything outside the private ranges: AWS APIs (KMS, STS, Secrets Manager, SNS) and the chain REST node.
+    # If ME_REST_URL is not on port 443, add its port here.
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]
+      ports: [{port: 443, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: log}
+spec:
+  podSelector: {matchLabels: {app: log}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: web}}
+        - podSelector: {matchLabels: {app: api}}
+        - podSelector: {matchLabels: {app: gateway}}
+        - podSelector: {matchLabels: {app: anchor}}
+        - podSelector: {matchLabels: {app: chainsync}}
+      ports: [{port: 8081}]
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]   # the Ingress controller's namespace
+      ports: [{port: 8081}]
+  egress:
+    # HTTPS to anything outside the private ranges: AWS APIs (KMS, STS, Secrets Manager, SNS) and the chain REST node.
+    # If ME_REST_URL is not on port 443, add its port here.
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]
+      ports: [{port: 443, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: anchor}
+spec:
+  podSelector: {matchLabels: {app: anchor}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: web}}
+      ports: [{port: 8083}]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: log}}}]
+      ports: [{port: 8081}]
+    # HTTPS to anything outside the private ranges: AWS APIs (KMS, STS, Secrets Manager, SNS) and the chain REST node.
+    # If ME_REST_URL is not on port 443, add its port here.
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]
+      ports: [{port: 443, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: chainsync}
+spec:
+  podSelector: {matchLabels: {app: chainsync}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {glassbox/monitoring: "true"}}
+      ports: [{port: 8084}]
+  egress:
+    - to: [{podSelector: {matchLabels: {app: log}}}]
+      ports: [{port: 8081}]
+    # HTTPS to anything outside the private ranges: AWS APIs (KMS, STS, Secrets Manager, SNS) and the chain REST node.
+    # If ME_REST_URL is not on port 443, add its port here.
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]
+      ports: [{port: 443, protocol: TCP}]

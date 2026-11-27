@@ -10,23 +10,25 @@ Needs secrets/seed.json (written by the seed command) and STAFF_TOKEN for the re
 
 from __future__ import annotations
 
-import json
+import base64
 import os
 import sys
 import time
-from pathlib import Path
 
 import httpx
 from glassbox_provenance.records import LogClient, Signer, jcs, leaf_hash, verify_inclusion, verify_record
 
-from . import intake, payout, support
+from glassbox_provenance import secretstore
+from glassbox_provenance.records import sha256_hex
+
+from . import credentials, intake, payout, support
 from .gateway import GatewayClient, GatewayDenied
 from .model import ReceiptSink, default_model
 
 API = os.environ.get("API_URL", "http://localhost:8080")
 LOG = os.environ.get("LOG_URL", "http://localhost:8081")
 GW = os.environ.get("GATEWAY_URL", "http://localhost:8082")
-STAFF = {"Authorization": f"Bearer {os.environ.get('STAFF_TOKEN', 'dev-staff-token')}", "X-Staff-Id": "stf_reviewer"}
+STAFF_TOKEN = secretstore.resolve("STAFF_TOKEN", default="dev-staff-token")  # Secrets Manager with the provider set
 MESSAGE = "I am two months behind on rent after losing shifts. My income is $120 a month. I owe $150. There are 4 people in my household."
 
 http = httpx.Client(timeout=30)
@@ -43,13 +45,17 @@ def check(cond: bool, msg: str) -> None:
 
 
 def main() -> None:
-    seed_path = Path(os.environ.get("SEED_FILE", "secrets/seed.json"))
-    if not seed_path.exists():
-        sys.exit(f"{seed_path} not found: run `make seed` first")
-    seed = json.loads(seed_path.read_text())
-    intake_gw, payout_gw = GatewayClient(seed["intake"]["token"]), GatewayClient(seed["payout"]["token"])
-    support_gw = GatewayClient(seed["support"]["token"])
-    reader_gw = GatewayClient(seed["payout_reader"]["token"])
+    # Tokens come from the seed file (development) or, with GLASSBOX_SECRETS_PROVIDER=aws-secretsmanager,
+    # from Secrets Manager (see credentials.py).
+    seed = credentials.load_seed()
+    if seed is None and not secretstore.selected():
+        sys.exit(f"{os.environ.get('SEED_FILE', 'secrets/seed.json')} not found: run `make seed` first")
+    try:
+        payout_token = credentials.agent_token("payout", seed=seed)
+        intake_gw, payout_gw = credentials.gateway_client("intake", seed=seed), GatewayClient(payout_token)
+        support_gw, reader_gw = credentials.gateway_client("support", seed=seed), credentials.gateway_client("payout_reader", seed=seed)
+    except secretstore.SecretsError as e:
+        sys.exit(str(e))
     ledger = LogClient()
     model = default_model()
     n = 8
@@ -78,17 +84,29 @@ def main() -> None:
     step(4, n, "the signed rule decides")
     dec = http.post(f"{API}/v1/evaluate/{case}", json={}, headers=acc).json()
     check(dec["outcome"] == "approved" and dec["amount"] == 150, f"{dec['outcome']} ${dec['amount']:.2f}: {dec['reason_text']}")
-    http.post(f"{API}/v1/applications/{case}/verify-identity", headers=STAFF)
+    http.post(f"{API}/v1/applications/{case}/verify-identity", headers={"Authorization": f"Bearer {STAFF_TOKEN.value()}", "X-Staff-Id": "stf_reviewer"})
     print("      " + support.answer(support_gw, case, app["access_token"]))
 
     step(5, n, "the payout agent pays through the gateway")
     run = payout.run_payout(payout_gw, reader_gw)
     mine = [p for p in run.paid if p["case_id"] == case]
-    check(len(mine) == 1, f"paid, reference {mine[0]['tx_ref'] if mine else '?'}")
+    if mine and mine[0].get("status") == "pending":
+        # An asynchronous rail (simulated-async, mobile money): the provider confirms later, and only
+        # then does the gateway write payout.sent and mark the case paid.
+        print("      payout accepted, waiting for the provider to confirm")
+        for _ in range(60):
+            st = http.get(f"{API}/v1/applications/{case}", headers=acc).json()
+            if st.get("status") == "paid" and st.get("payout", {}).get("tx_ref"):
+                mine[0]["tx_ref"] = st["payout"]["tx_ref"]
+                break
+            time.sleep(0.5)
+    check(len(mine) == 1 and "tx_ref" in mine[0], f"paid, reference {mine[0].get('tx_ref', '?') if mine else '?'}")
 
+    # The gateway identifies a delegation by the hash of the token's bytes.
+    payout_hash = seed["payout"]["token_hash"] if seed else sha256_hex(base64.urlsafe_b64decode(payout_token.value()))
     step(6, n, "a hidden-instruction attack makes the payout agent try to pay an attacker: blocked and logged")
-    ap = http.post(f"{API}/internal/payout-context", json={"case_id": case, "token_hash": seed["payout"]["token_hash"]},
-                   headers={"Authorization": f"Bearer {os.environ.get('INTERNAL_TOKEN', 'dev-internal-token')}"}).json().get("approval")
+    ap = http.post(f"{API}/internal/payout-context", json={"case_id": case, "token_hash": payout_hash},
+                   headers={"Authorization": f"Bearer {credentials.internal_token(default='dev-internal-token').value()}"}).json().get("approval")
     evil = {"case_id": case, "amount_usd": 5000, "recipient_commitment": "sha256:" + "d" * 64, "approval": ap}
     try:
         payout_gw.call("treasury", "treasury.pay", evil)

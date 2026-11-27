@@ -2,7 +2,7 @@
 .PHONY: help dev down seed demo test test-go test-rust test-py test-web test-e2e test-contracts redteam wasm fmt
 
 GO_SERVICES := lib services/log services/api services/gateway services/anchor
-PY_PKGS     := agents redteam
+PY_PKGS     := agents redteam enclave
 
 help:
 	@echo "make dev | down | seed | demo | test | redteam | wasm | fmt"

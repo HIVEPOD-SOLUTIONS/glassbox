@@ -1,0 +1,498 @@
+# Deploying Glassbox to the ME Hub testnet
+
+A runbook for the **owner**, with the owner's own funded testnet account.
+
+**No one has run this against the live chain.** The author had no funded account and sent nothing to any
+public node. What has been exercised is the tooling against (a) a fake REST node (`lib/chain/chaintest`) and
+(b) an in-process chain built from the Hub's own software versions (`lib/chain/chainsim`, see "What was and
+was not verified"). Treat the first live deployment as the real test, start with `dry-run`, and expect to
+adjust gas.
+
+## Chain facts
+
+Read from the live node's own `node_info` on 2026-11-27 (read-only):
+
+| | |
+|---|---|
+| chain id | `mechain_400-1` |
+| app | `me-hub v2.0.18` |
+| cosmos-sdk / CometBFT / wasmd / wasmvm | v0.47.13 / 0.37.5 / v0.43.0 / v1.4.1 |
+| bech32 prefix | `me` |
+| fee denom | `umec`, 8 decimals (1 MEC = 10^8 umec) |
+| minimum gas price | 0.02 umec per gas |
+| code upload / instantiate permission | `Everybody` |
+| accounts | `/cosmos.auth.v1beta1.BaseAccount`, `/cosmos.crypto.secp256k1.PubKey` |
+
+The faucet (https://www.mec.me/en-US/faucet) and the endpoints (RPC https://beta-hub-26657.explorer-testnet.me,
+REST https://beta-hub-1317.explorer-testnet.me) come from third-party project READMEs plus one live read-only
+check. **Confirm them yourself** before putting a key anywhere near them. This tooling only uses REST.
+
+Consequences that shaped the code: wasmvm 1.4.1 runs CosmWasm 1.x contracts only, so the contracts are
+`cosmwasm-std` 1.5.11 (`interface_version_8`; 1.4.5 builds abort on instantiate, see below); it rejects wasm with bulk-memory instructions, so they are built
+with Rust 1.81.0, not current stable.
+
+## Contract binaries: what was verified on the real VM
+
+`contracts/build.sh` builds the four contracts (anchor, delegations, treasury and the optional admin multisig) on `cosmwasm-std` 1.5.11 with Rust 1.81.0 and checks them
+against the VM's rules. They were then run in `lib/chain/chainsim`, an in-process chain running the exact Hub
+software (wasmd v0.43.0 on cosmos-sdk v0.47.13 with wasmvm v1.4.1): stored, instantiated, and exercised end to
+end through this tooling. That is what can be confirmed without the live chain.
+
+Two things only a real VM revealed, both now guarded by tests in `chainsim`:
+
+- `cosmwasm-std` 1.4.5 builds pass store-code but **abort on every instantiate** under wasmvm 1.4.1
+  (`assertion failed: psize <= size + max_overhead`). Fixed by 1.5.x.
+- Wasm built by current stable Rust (1.96) uses bulk-memory instructions and is **rejected at store-code**
+  (`Bulk memory operation detected`). `build.sh` uses 1.81.0 for that reason.
+
+Rebuild before deploying, and compare `contracts/artifacts/checksums.txt` with what `deploy --dry-run` prints.
+The release profile now strips the wasm name section (`strip = true`), which made every artifact about 30 % smaller
+(anchor 226 KB, delegations 206 KB, treasury 384 KB, multisig 350 KB) and so cheaper to store; the code is the same.
+None of the four declares a required capability beyond what wasmd 0.43 offers by default (`iterator`): the treasury's ME ID
+query is a stargate query written out as JSON by hand, so the contract uploads to a chain without the `stargate` capability
+and only fails closed if it is ever asked to check an ME ID there.
+
+## 1. Accounts and funds
+
+You need one **deployer** account (pays for the six deployment transactions), plus accounts that the deployed
+system will use, all funded:
+
+| account | key variable | used by | needs funds for |
+|---|---|---|---|
+| deployer | `ME_DEPLOYER_KEY_HEX` / `ME_DEPLOYER_KMS_KEY` | `chainctl deploy` | 6 deployment transactions |
+| anchor operator | `ME_OPERATOR_*` | anchor service | one anchor tx per checkpoint |
+| delegation admin | `ME_ADMIN_*` | `chainctl register-delegation` | a few txs |
+| agent | `ME_AGENT_*` | gateway | one tx per payout |
+| treasury | (the contract) | holds the payout funds | deposits (`Deposit` message) |
+
+Print an account's address (no network access) and fund it from the faucet:
+
+```
+export ME_BECH32_PREFIX=me ME_DEPLOYER_KEY_HEX=<throwaway testnet key, 64 hex>   # see "What not to do"
+cd lib && go run ./chain/cmd/chainctl address
+```
+
+## 2. deploy.json
+
+```json
+{
+  "contracts": {
+    "anchor":      { "wasm": "fixed-artifacts/glassbox_anchor.wasm",      "sha256": "<from fixed-artifacts/checksums.txt>" },
+    "delegations": { "wasm": "fixed-artifacts/glassbox_delegations.wasm", "sha256": "<from fixed-artifacts/checksums.txt>" },
+    "treasury":    { "wasm": "fixed-artifacts/glassbox_treasury.wasm",    "sha256": "<from fixed-artifacts/checksums.txt>" }
+  },
+  "anchor":      { "operators": ["me1<operator address>"], "log_pubkey": "<LOG_SIGNER_DID of the log service, e.g. did:key:z6Mk...>" },
+  "delegations": { "admins": ["me1<delegation admin address>"] },
+  "treasury":    { "denom": "umec", "rules_pubkey": "<the rules service's did:key, or 64 hex, or base64>", "units_per_cent": "10000" },
+  "label_prefix": "glassbox-testnet-1",
+  "admin": "me1<address allowed to migrate the contracts, or leave out for immutable contracts>",
+  "gas": {
+    "store_code":  { "gas_limit": 8000000, "fee": "160000" },
+    "instantiate": { "gas_limit": 800000,  "fee": "16000" }
+  }
+}
+```
+
+- Relative `wasm` paths are relative to the config file. `sha256` (optional, recommended) pins the file; a
+  mismatch refuses before any request.
+- `log_pubkey` and `rules_pubkey` are ed25519 keys: a `did:key:z...`, 64 hex characters or standard base64 of
+  the 32 bytes. They must be the real keys of the log service (`LOG_SIGNER_DID`) and the rules service.
+- `units_per_cent` is how many `umec` one US cent pays out. It depends on what you decide MEC is worth;
+  testnet tokens have no value, 10000 umec (0.0001 MEC) per cent is only an example.
+- Fees: `fee` is in the fee denom and must be at least `ceil(gas_limit * 0.02)`: 8,000,000 gas needs 160,000
+  umec, 800,000 gas needs 16,000 umec. The preflight refuses anything lower. The treasury upload used 5.05 million gas
+  on the in-process chain (see section 6), so 8,000,000 leaves room; the same `store_code` limit applies to every upload.
+- Unknown fields are an error. `admin` and the three `label`s end up in the contracts' on-chain metadata.
+  (That top-level `admin` is the wasm-level admin that may migrate a contract. Anchor, delegations and treasury each have
+  a `migrate` entry point, so it can now upgrade them: see "Upgrading a contract" below. It is not the same as the admin
+  controls below, which are set in `treasury` and `anchor`. With a `multisig` section it is set to the multisig's address
+  and must be left out.)
+
+### Optional admin controls
+
+All optional; **absent means off**, and a config without them instantiates the contracts exactly as before
+(immutable). Nothing has an implicit default. **The values are the owner's to ratify**
+(`docs/decisions/treasury-admin.md` has the suggested ones); the numbers below are the suggestion, not a decision.
+
+```json
+"treasury": {
+  "denom": "umec", "rules_pubkey": "...", "units_per_cent": "10000",
+  "admin": "me1<admin: an address, or a multisig contract address>",
+  "pausers": ["me1<on-call 1>", "me1<on-call 2>"],
+  "reserve": "me1<cold reserve>",
+  "delay_secs": 172800,
+  "sweep_delay_secs": 604800,
+  "global_cap_cents": 500000,
+  "global_window_secs": 86400,
+  "max_rate_change_bps": 500
+},
+"anchor": { "operators": ["me1..."], "log_pubkey": "...", "admin": "me1<same multisig>", "delay_secs": 172800 }
+```
+
+| field | meaning |
+|---|---|
+| `treasury.admin` | may pause/unpause, propose a rules key, sweep, rate or cap change, and hand the role on |
+| `treasury.pausers` | may `Pause` (not `Unpause`); needs `admin` |
+| `treasury.reserve` | the only address a sweep can pay; changed later only through `propose-reserve`, after `sweep_delay_secs` |
+| `treasury.delay_secs` | wait before a rules-key, rate or cap-raising change can be applied |
+| `treasury.sweep_delay_secs` | wait before a sweep can be executed |
+| `treasury.global_cap_cents`, `global_window_secs` | total cents payable across all delegations per rolling window (both or neither) |
+| `treasury.max_rate_change_bps` | largest relative change of `units_per_cent` per change, in basis points; 0 means the rate is fixed |
+| `treasury.require_me_id`, `treasury.min_kyc` | when `require_me_id` is true, `Pay` refuses a recipient without an ACTIVE ME ID at KYC level `min_kyc` (0 to 5; absent = 1) or above, checked on chain. Default false. See "ME ID" below |
+| `anchor.admin`, `anchor.delay_secs` | may update operators now and rotate the log key after the delay |
+
+`chainctl` refuses combinations the contract would refuse or that do nothing (pausers without an admin, a cap without
+a window, a reserve or delay without an admin, `min_kyc` without `require_me_id`). It cannot check that an address is a multisig or that anyone holds
+its key: **a wrong `admin` cannot be corrected after deployment** except by `ProposeAdmin` / `AcceptAdmin` from the
+address you gave, so check it twice.
+
+
+### A multisig as the admin (optional `multisig` section)
+
+No multisig contract is known to exist on the ME Hub, so one is provided (`contracts/multisig`, a wrapper over the audited
+cw-plus `cw3-fixed-multisig` 1.1.2). Add it to `deploy.json`:
+
+```json
+"contracts": { "...": "...", "multisig": { "wasm": "fixed-artifacts/glassbox_multisig.wasm", "sha256": "<from checksums.txt>" } },
+"multisig": {
+  "members": [
+    { "address": "me1<programme lead>", "weight": 1 },
+    { "address": "me1<treasurer>", "weight": 1 },
+    { "address": "me1<independent trustee>", "weight": 1 }
+  ],
+  "threshold": 2,
+  "voting_period_secs": 259200
+}
+```
+
+`chainctl deploy` then uploads and instantiates the multisig FIRST, and uses its address as the CosmWasm migrate admin of
+all three contracts, as `treasury.admin` and `anchor.admin`, and as a delegations admin (admins listed in `delegations.admins`
+are kept alongside it; leave the list empty to make registering a delegation a multisig decision too). `admin`,
+`anchor.admin` and `treasury.admin` must then be absent from the config: they come from the multisig, and `chainctl` refuses
+a config that sets both. `threshold` is a total voting weight; members, weights, threshold and voting period are fixed when
+the multisig is instantiated and there is no message to change them. The multisig's own code has no CosmWasm admin (it is
+fixed). `deployment.json` records it as `contracts.multisig`, `admin`, and `ME_MULTISIG_CONTRACT` in `env`. Members must be
+accounts that exist on chain (an address that has never been funded can still vote once it has been, but check each one).
+
+### ME ID (`treasury.require_me_id`)
+
+With `require_me_id` true, `Pay` asks the Hub's DID module whether the recipient has an ME ID before it sends anything:
+`QueryRequest::Stargate` with path `/metaearth.did.Query/Did` and a hand-encoded `QueryDid{address}`; the answer must be
+a `DidInfo` for exactly that address with `status` ACTIVE and `kycLevel` at least `min_kyc`. Anything else refuses the payment
+(`ME ID check failed: ...`): a query error, including `unsupported stargate query` and a path the chain does not whitelist for
+contracts, an empty or unparsable answer, an address mismatch, a missing `DidInfo`, an inactive DID, a level below the minimum.
+The policy can be changed after deployment with `propose-me-id-policy` (after `delay_secs`).
+
+**What is and is not verified.** The protobuf encoding and the hand-written parser are checked against bytes produced by the
+real Go protobuf runtime from the published definitions (`github.com/openmetaearth/me-hub`, `proto/metaearth/did/query.proto`
+and `did.proto`, retrieved 2026-11-27), including the proto3 rule that a zero field is absent on the wire, unknown
+fields, truncation and garbage. **It is NOT verified against the live Hub.** That the Hub whitelists
+`/metaearth.did.Query/Did` for contracts is stated by a third-party project (leash-id), not by anything this repository
+could check, and nobody has called that query from a contract on the live chain. On the in-process chain (stock wasmd, no
+DID module) a treasury that requires an ME ID refuses every payment with `Unsupported query type: Stargate queries are disabled`
+and a treasury that does not require it pays as before. **Before switching it on in a real deployment, deploy with it off, then
+propose the policy on a testnet treasury and send one payment to a recipient with an ME ID.** If the Hub refuses the query, every
+payment fails while the policy is on; propose the policy off again (it waits `delay_secs`), or deploy without it.
+
+## 3. Commands
+
+Set the environment (all required, no defaults, nothing is guessed):
+
+```
+export ME_REST_URL=https://beta-hub-1317.explorer-testnet.me     # confirm it first
+export ME_CHAIN_ID=mechain_400-1 ME_BECH32_PREFIX=me ME_FEE_DENOM=umec
+export ME_DEPLOYER_KEY_HEX=...        # a throwaway testnet key; production: ME_DEPLOYER_KMS_KEY (docs/kms.md)
+```
+
+Then, from `lib/`, in this order. Each command runs the read-only preflight first (chain id equals
+`--expect-chain-id` and `ME_CHAIN_ID`, the sender exists, its balance covers all fees, each fee meets the
+node's minimum gas price, code upload is allowed) and prints the plan.
+
+```
+cd lib
+# 1. read-only: preflight + build and sign all six transactions, broadcast nothing
+go run ./chain/cmd/chainctl deploy --expect-chain-id mechain_400-1 --config ../deploy.json --dry-run
+
+# 2. optional: ask the node how much gas the three uploads take (nothing is broadcast)
+go run ./chain/cmd/chainctl deploy --expect-chain-id mechain_400-1 --config ../deploy.json --simulate
+
+# 3. the real thing: spends testnet funds; the result is written to deployment.json (refuses to overwrite one)
+go run ./chain/cmd/chainctl deploy --expect-chain-id mechain_400-1 --config ../deploy.json --yes
+```
+
+`scripts/me-testnet.sh dry-run | simulate | deploy --yes` is the same thing as a wrapper: it refuses unless the
+variables above, `ME_EXPECT_CHAIN_ID`, `DEPLOY_CONFIG` and a key are set, `deploy` refuses without an explicit
+`--yes`, and `ME_CHAIN_ID` must equal `ME_EXPECT_CHAIN_ID` (type the chain id you mean twice).
+
+`deploy` stores and instantiates in order anchor, delegations, treasury (the treasury is instantiated with the
+real delegations address). `deployment.json` is rewritten after every transaction, so a failure part-way
+still leaves the code ids and addresses created so far on disk. Single steps exist too:
+
+```
+chainctl store-code  --expect-chain-id ID --wasm FILE --gas-limit N --fee N --yes
+chainctl instantiate --expect-chain-id ID --code-id N --label L --msg-file init.json [--admin ADDR] --gas-limit N --fee N --yes
+```
+
+`deployment.json` records chain id, deployer, per contract: code id, address, store and instantiate tx hashes,
+wasm sha256 and size, and an `env` block with the three `ME_*_CONTRACT` values.
+
+## 4. Point the services at the deployment
+
+From `deployment.json`'s `env` block, plus the chain settings (same on every service):
+
+| service | variables |
+|---|---|
+| anchor | `ANCHOR_CHAIN=me`, `ME_REST_URL`, `ME_CHAIN_ID`, `ME_BECH32_PREFIX`, `ME_FEE_DENOM`, `ME_FEE_AMOUNT`, `ME_GAS_LIMIT`, `ME_ANCHOR_CONTRACT`, and the operator key `ME_OPERATOR_KMS_KEY` (dev only: `ME_OPERATOR_KEY_HEX`) |
+| gateway | `PAYOUT_RAIL=me`, the same chain settings, `ME_TREASURY_CONTRACT`, the agent key `ME_AGENT_KMS_KEY` (dev only: `ME_AGENT_KEY_HEX`), `INTERNAL_TOKEN` |
+| chainctl (admin's machine only) | the chain settings, `ME_DELEGATIONS_CONTRACT` (register/revoke, `delegations ...`), `ME_TREASURY_CONTRACT` (`treasury ...`), `ME_ANCHOR_CONTRACT` (`anchor ...`), `ME_ADMIN_KMS_KEY` (dev only: `ME_ADMIN_KEY_HEX`) |
+
+`ME_FEE_AMOUNT` and `ME_GAS_LIMIT` apply to each anchor, payout and delegation transaction: 400,000 gas with a
+fee of 8,000 umec covers them with room (see the table below). The operator and agent accounts must be funded,
+and the agent's address is what you register in the delegation:
+
+```
+chainctl register-delegation --id dlg_1 --agent-address me1<agent> --token-hash sha256:<hex> \
+   --per-tx-cents 50000 --per-period-cents 100000 --period-secs 86400 --expires 2027-01-31T00:00:00Z
+```
+
+### Admin commands
+
+All sign with the admin key (`ME_ADMIN_KMS_KEY`, dev only `ME_ADMIN_KEY_HEX`: the same KMS-or-env rules as
+`register-delegation`; setting both is refused) and print the transaction hash once the chain reports it included.
+The treasury admin and the delegations admin are separate addresses in a real deployment, so run these with the right
+key for the contract. `status` only reads and needs no key. There is no confirmation prompt: look at `status` first.
+
+```
+chainctl treasury status                                          # config, pending changes, global spend, balance (JSON)
+chainctl treasury pause | unpause
+chainctl treasury propose-rules-key --pubkey <did:key | 64 hex | base64>
+chainctl treasury cancel-rules-key | apply-rules-key
+chainctl treasury propose-sweep --amount <base units>            # pays only the reserve fixed at deploy
+chainctl treasury cancel-sweep | execute-sweep
+chainctl treasury propose-rate --units-per-cent N ; apply-rate ; cancel-rate
+chainctl treasury set-global-cap --cap-cents N --window-secs N     # immediate; refused unless it tightens
+chainctl treasury propose-global-cap --cap-cents N --window-secs N ; apply-global-cap ; cancel-global-cap
+chainctl treasury propose-admin --new-admin me1... ; accept-admin  # accept-admin is run with the NEW admin's key
+chainctl anchor status | update-operators [--add A,B] [--remove C] | propose-log-key --pubkey K | apply-log-key | cancel-log-key
+chainctl delegations status | update-admins [--add A,B] [--remove C]
+chainctl treasury update-pausers [--add A,B] [--remove C]         # immediate: a pauser can only stop payments
+chainctl treasury propose-reserve --address me1... ; apply-reserve ; cancel-reserve   # after sweep_delay_secs
+chainctl treasury propose-delays --delay-secs N --sweep-delay-secs N ; apply-delays ; cancel-delays
+chainctl treasury propose-me-id-policy --require true|false --min-kyc 0..5 ; apply-me-id-policy ; cancel-me-id-policy
+chainctl migrate --contract ADDR --code-id N --msg-file migrate.json   # upgrade; the sender must be the CosmWasm admin
+```
+
+`apply-reserve`, `apply-delays` and `apply-me-id-policy` may be sent by anyone once the delay has passed, like the other `apply-*`.
+A delay change that SHORTENS a delay waits the longest current delay it shortens (so the safety delays cannot be made shorter
+faster than the current ones allow anyone to react); one that only lengthens waits the current `delay_secs`; none may exceed
+365 days. Giving both flags of `propose-delays` is required: repeat the value you do not want to change.
+
+### Multisig commands
+
+Run with a MEMBER's key (`ME_ADMIN_KMS_KEY`, dev only `ME_ADMIN_KEY_HEX`). The contract is `--contract` or
+`ME_MULTISIG_CONTRACT`. `status` only reads.
+
+```
+chainctl multisig status [--proposal N]                   # threshold, members, recent proposals; or one proposal and its votes
+chainctl multisig propose --execute-contract ADDR --msg-file msg.json [--title T] [--description D]   # prints the hash, then proposal_id=N
+chainctl multisig propose --migrate-contract ADDR --code-id N --msg-file migrate.json
+chainctl multisig vote --proposal N --vote yes|no|abstain|veto
+chainctl multisig execute --proposal N                    # anyone, once passed
+chainctl multisig close --proposal N                      # anyone, once an unpassed proposal has expired
+```
+
+`msg.json` is the target contract's ExecuteMsg, for example `{"pause":{}}` (the `chain.*Msg` builders write them; the vectors in
+`lib/testdata/chain-vectors.json` show each one). Your own proposal counts as your yes vote.
+
+### Operations
+
+**Emergency: stop payments.** Any `pausers` address, or the admin:
+
+```
+ME_TREASURY_CONTRACT=... ME_ADMIN_KMS_KEY=<pauser's key> chainctl treasury pause
+chainctl treasury status        # "paused": true
+```
+
+`Pay` now fails with `payments are paused` for every delegation. Deposits and queries still work, and the admin can
+still sweep and rotate while paused. Only the admin can `unpause`. To stop one delegation only, `revoke-delegation`.
+If the rules key may be compromised, pause first, then rotate it.
+
+**Rotate the rules key (with the delay).**
+
+1. Generate the new key in the rules service's KMS; get its `did:key`.
+2. Admin: `chainctl treasury propose-rules-key --pubkey did:key:...`. `status` shows `pending_rules_key.effective_at`
+   (unix seconds, block time plus `delay_secs`). The public `wasm-glassbox_admin` event `propose_rules_key` is the notice.
+3. Until it is applied the old key still works. To abandon: `cancel-rules-key` (only one change may be pending).
+4. After `effective_at`, anyone: `chainctl treasury apply-rules-key`. **From that block, approvals signed by the old key are
+   refused**, so switch the rules service to the new key before applying and let in-flight approvals expire or re-issue them.
+
+The anchor's log key is the same procedure with `chainctl anchor propose-log-key | apply-log-key`. Operator and
+delegations-admin changes (`update-operators`, `update-admins`) are immediate. An admin handover is
+`propose-admin` then `accept-admin` from the new address (a wrong address can never accept, so the old admin keeps authority).
+
+**Upgrading a contract.** Anchor, delegations and treasury have a `migrate` entry point (`MigrateMsg{}`, empty today): it checks the
+contract's recorded name (so the anchor's code cannot be migrated over the treasury's state) and refuses a version lower than
+the stored one, and changes no data yet.
+
+1. Build and check the new wasm (`contracts/build.sh`), then `chainctl store-code ... --wasm new.wasm --yes`; note the new `code_id`.
+2. With a single-key admin: `echo '{}' > migrate.json; chainctl migrate --contract ME1... --code-id N --msg-file migrate.json`,
+   signed by the CosmWasm admin (the deploy.json top-level `admin`), not by the contract's own admin.
+3. With a multisig (the multisig is the CosmWasm admin): `chainctl multisig propose --migrate-contract ME1... --code-id N --msg-file migrate.json`,
+   then members vote and anyone executes. Verify afterwards: `curl $R/cosmwasm/wasm/v1/contract/ME1... | jq .contract_info.code_id`.
+
+**Pause when the multisig is the admin.** A pauser (or any member who is also a pauser) pauses alone, at once:
+`chainctl treasury pause`. To pause through the multisig instead: `echo '{"pause":{}}' > pause.json`,
+`chainctl multisig propose --execute-contract $ME_TREASURY_CONTRACT --msg-file pause.json`, another member
+`chainctl multisig vote --proposal N --vote yes`, anyone `chainctl multisig execute --proposal N`. **Unpausing is admin-only**, so it
+always needs the multisig: same steps with `{"unpause":{}}`.
+
+**Rotate a key through the multisig.** Rules key: propose `{"propose_rules_key":{"pubkey":"<base64 of the 32 bytes>"}}`
+(`chain.ProposeRulesKeyMsg`) through the multisig; once executed, `treasury status` shows `pending_rules_key`; after `delay_secs` anyone sends
+`chainctl treasury apply-rules-key`. The anchor's log key is the same with `propose_log_key` and `chainctl anchor apply-log-key`. Add or
+remove an anchor operator: propose `chain.UpdateOperatorsMsg` (immediate once executed). Add or remove a pauser: `{"update_pausers":{"add":["me1..."],"remove":[]}}`.
+
+**Change the reserve.** Propose `{"propose_reserve":{"address":"me1<new reserve>"}}` (admin or through the multisig). The public
+`propose_reserve` event is the notice; it applies after `sweep_delay_secs`, when anyone sends `chainctl treasury apply-reserve`; `cancel-reserve`
+(admin) abandons it. A sweep proposed meanwhile still pays whichever reserve is current when it is executed.
+
+**Change the delays or the ME ID policy.** `propose-delays` / `propose-me-id-policy` as above; check `treasury status` for
+`pending_delays` / `pending_me_id_policy` and their `effective_at`.
+
+Fund the treasury with the contract's `Deposit` message (funds in `umec`): the treasury pays only from its own balance.
+
+## 5. Verify afterwards (read-only)
+
+```
+R=$ME_REST_URL
+curl -s $R/cosmos/base/tendermint/v1beta1/node_info | jq .default_node_info.network          # mechain_400-1
+curl -s $R/cosmwasm/wasm/v1/code/<code_id> | jq -r .code_info.data_hash                       # == wasm_sha256 in deployment.json (upper case)
+curl -s $R/cosmwasm/wasm/v1/contract/<address> | jq .contract_info                           # code_id, creator, admin, label
+curl -s $R/cosmos/tx/v1beta1/txs/<tx hash> | jq '.tx_response | {code, gas_used, gas_wanted}'  # code 0
+curl -s $R/cosmos/bank/v1beta1/balances/<treasury address>
+```
+
+A smart query takes the query JSON as **URL-safe base64 with padding** in the path (checked against the real
+SDK gateway: unpadded gets 400, the standard alphabet's `/` breaks the route):
+
+```
+q=$(printf '%s' '{"latest":{"log_id":"glassbox"}}' | base64 -w0 | tr '+/' '-_')
+curl -s $R/cosmwasm/wasm/v1/contract/<anchor address>/smart/$q
+q=$(printf '%s' '{"payout":{"case_id":"case_123"}}' | base64 -w0 | tr '+/' '-_')
+curl -s $R/cosmwasm/wasm/v1/contract/<treasury address>/smart/$q          # null until paid
+```
+
+## 6. Fees and gas
+
+The minimum gas price is 0.02 umec per gas; the fee must be at least `ceil(gas_limit * 0.02)` or the node
+refuses the broadcast with `insufficient fees; got: ... required: ...`. A transaction that runs out of gas is
+still included (and fails, with the fee spent), so be generous with limits: unused gas is not refunded but is
+cheap (400,000 gas costs 8,000 umec = 0.00008 MEC).
+
+Gas measured on the in-process chain with wasmd's default gas settings (the Hub's may differ: confirm with
+`--simulate` and `SimulateExecute` before trusting these):
+
+| operation | gas used | limit used in the tests |
+|---|---|---|
+| store-code anchor (225,892 B) | 3,002,088 | 6,000,000 |
+| store-code delegations (205,605 B) | 2,728,668 | 6,000,000 |
+| store-code treasury (384,411 B) | 5,053,146 | 6,000,000 |
+| store-code multisig (350,062 B) | 4,616,298 | 6,000,000 |
+| instantiate anchor / delegations / treasury | 166,665 / 157,727 / 181,195 | 800,000 |
+| instantiate multisig (2-of-3) | 185,290 | 800,000 |
+| register delegation (execute) | 136,385 | 400,000 |
+| treasury deposit (execute) | 140,902 | 400,000 |
+| anchor checkpoint (execute) | 141,882 | 400,000 |
+| treasury pay (ed25519 verify + bank send) | 238,533 | 400,000 |
+| treasury pay with the admin controls and a global cap configured | 223,162 to 236,122 | 400,000 |
+| instantiate treasury / anchor with the admin configuration | 188,790 / 166,203 | 800,000 |
+| treasury pause / unpause | 138,007 / 138,057 | 400,000 |
+| treasury propose-rules-key / apply-rules-key / cancel-rules-key | 131,559 / 139,073 / 128,673 | 400,000 |
+| treasury propose-sweep / execute-sweep / cancel-sweep | 130,075 / 147,140 / 130,499 | 400,000 |
+| treasury set-global-cap / propose-global-cap / apply / cancel | 128,890 / 130,919 / 128,756 / 128,634 | 400,000 |
+| treasury propose-rate / apply-rate / cancel-rate | 131,910 / 138,899 / 128,542 | 400,000 |
+| treasury propose-admin / accept-admin | 130,263 / 138,382 | 400,000 |
+| anchor update-operators (add / remove) | 131,836 / 120,907 | 400,000 |
+| anchor propose-log-key / apply-log-key / cancel-log-key | 121,029 / 127,945 / 118,132 | 400,000 |
+| delegations update-admins (add / remove) | 119,844 / 118,800 | 400,000 |
+| migrate anchor / delegations / treasury (to a second code id) | 133,835 / 133,377 / 135,149 | 400,000 |
+| treasury update-pausers (add / remove) | 133,817 / 132,632 | 400,000 |
+| treasury propose-reserve / apply-reserve / cancel-reserve | 134,742 / 132,017 / 131,932 | 400,000 |
+| treasury propose-delays (shorter / longer) / apply-delays / cancel-delays | 134,159 / 134,220 / 131,901 / 131,822 | 400,000 |
+| treasury propose-me-id-policy / apply-me-id-policy / cancel-me-id-policy | 133,615 / 131,885 / 131,838 | 400,000 |
+| treasury pay, ME ID not required | 217,253 | 400,000 |
+| multisig propose (a treasury message) | 144,154 to 154,625 | 400,000 |
+| multisig vote | 150,297 | 400,000 |
+| multisig execute (pause / unpause / propose-rules-key / propose-sweep / anchor update-operators / migrate) | 228,612 / 219,163 / 227,424 / 222,930 / 214,537 / 221,998 | 400,000 |
+| multisig close | 132,691 | 400,000 |
+
+(The sizes are of the artifacts built by `contracts/build.sh` with the stripped name section.) The chain also refuses code
+over 800 KiB. Recommend 1.5x to 2x of these as limits on the first run. To estimate on the live chain without
+spending: `--simulate` for the uploads, and for an execute use `chain.Client.SimulateExecute`
+(`POST /cosmos/tx/v1beta1/simulate`).
+
+## 7. What not to do
+
+- **Never put a production key in an environment file, shell history, CI variable or container.** `*_KEY_HEX` exists for
+  throwaway testnet keys and tests. Production signing keys are AWS KMS `ECC_SECG_P256K1` keys (`*_KMS_KEY`,
+  see `docs/kms.md`); the tooling refuses both being set, and refuses `*_KEY_HEX` under `GLASSBOX_KEY_PROVIDER=aws-kms`.
+- Do not give the admin or deployer key to the API, gateway or any agent: the admin key decides what agents may spend.
+- Do not use a mainnet or a funded production account for this testnet run, and do not reuse a key across chains.
+- Do not skip `--dry-run`, and do not set `--expect-chain-id` from the same variable you are checking: type the
+  chain id you intend.
+- Do not deploy `contracts/artifacts/*.wasm` as they are (section 0).
+- Do not re-run `deploy --yes` after a partial failure without reading `deployment.json`: it refuses to overwrite
+  the file, resume with `store-code` / `instantiate` for the missing steps.
+- Do not treat a tx hash as a payout until the tool says the transaction is included and successful.
+
+## What was and was not verified
+
+Verified (tests in this repository):
+
+- `lib/chain/chainsim` boots wasmd v0.43.0 on cosmos-sdk v0.47.13 (CometBFT 0.37.5 types, wasmvm v1.4.1 with
+  its real libwasmvm) with the Hub's chain id, `me` prefix, `umec` and a 0.02 umec minimum gas price, and
+  serves the **real SDK gRPC-gateway REST API**. Only consensus is simulated. `chainctl deploy`, the contracts, a delegation,
+  an anchor, a deposit and a payout all run through our `Client` against it, including the real ante handler
+  (fees, minimum gas price, sequences), the real contract errors, and slow-confirmation recovery.
+- The wire encoding of the new messages against the official wasmd v0.53 types (`lib/chain/interop`).
+
+Only the live chain can confirm: that the Hub's wasm gas settings and block gas limit match wasmd's defaults,
+that its REST/RPC endpoints are as listed and do not rate-limit or prune, that its `store_code` / `instantiate`
+event attributes and tx indexer behave as wasmd v0.43.0's, that the `me-hub` fork does not add an ante
+decorator, fee market or message filter on top, that the faucet funds a plain `me1...` account, and that
+`mechain_400-1`'s `Everybody` upload permission still holds when you run it.
+
+## Findings from running against the real SDK/wasmd code
+
+These contradicted earlier assumptions and are fixed in the tooling (details in the commit notes / tests):
+
+1. The committed wasm does not instantiate (section 0).
+2. REST tx search by a contract event is impossible: SDK v0.47's `/cosmos/tx/v1beta1/txs` accepts only
+   `^[a-zA-Z_]+\.[a-zA-Z_]+[<>]?=\S+$`, and the treasury's event type is `wasm-glassbox_payout` (hyphen). The
+   query value is also unquoted (`type.attr=value`) and `order_by=ORDER_BY_ASC` fails to parse. So `Pay` now also puts
+   a plain `case_id` response attribute, which the node records in its `wasm` event, and the payout lookup searches
+   `wasm.case_id=<id>` (one indexed request, confirmed on the real gateway) and checks the hit is the treasury's. Only if
+   that finds nothing, or the case id has a space/quote the search cannot express, does it fall back to scanning the
+   treasury's `execute._contract_address` transactions (capped, with a clear error): that is the path for an instance
+   deployed before the attribute existed.
+3. Smart-query base64: URL-safe with padding works; unpadded or standard alphabet does not (section 5).
+4. A transaction below the minimum gas price is refused at broadcast (code 13, `insufficient fees`), never
+   included; an out-of-gas transaction is included and fails with code 11.
+5. Admin controls (this round): the in-process chain agreed with every behaviour that was tested: the admin
+   transactions, the delays (driven by advancing the chain clock), pause, rotation, sweep, caps, rate and handover
+   behaved as in the unit tests, and `wasm.case_id` is searchable through the real REST gateway. Nothing in the
+   admin work was contradicted by the chain. The one surprise came from the unit tests (cw-multi-test): CosmWasm
+   refuses an event attribute with an **empty value**, so an admin event leaves out an empty list
+   (`added`/`removed`) rather than writing it. The in-process chain was not asked to emit one, so that is a rule
+   followed, not one the chain was seen to enforce.
+6. A CheckTx before the first block runs the ante handler at height 0 (account number 0): an artefact of the
+   simulator, not of a real node, noted because it cost a debugging round.
+7. Upgrades, settings, ME ID and the multisig (this round). What the real chain showed: (a) wasmd refuses a `MsgMigrateContract` from
+   anyone but the CosmWasm admin with `unauthorized`, including the contract's own application-level admin; (b) the contract's own cw2
+   name check refuses migrating the treasury onto the anchor's code; (c) **a `QueryRequest::Stargate` reaches the VM fine when sent as
+   hand-written JSON, and stock wasmd 0.43 / wasmvm 1.4.1 refuses it with `Unsupported query type: Stargate queries are disabled`**, which
+   the treasury turns into a clean refusal of the payment; whether the live Hub answers or whitelists `/metaearth.did.Query/Did` is unknown;
+   (d) the contract bytes grew with the new code (treasury 330 KB to 516 KB before stripping), the treasury upload went over the
+   old 6,000,000 store-code gas limit, which is why the artifacts are now stripped and the example limit is 8,000,000; (e) cosmwasm-std's `stargate`
+   feature would have made every contract in one build declare `requires_stargate` (cargo unifies features across one build), so the
+   query is written out as JSON instead and no contract requires it; (f) CosmWasm refuses an event attribute with an empty value, so the
+   `update_pausers` event writes `none` for an empty list.

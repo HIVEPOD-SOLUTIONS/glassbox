@@ -30,7 +30,54 @@ export function describeRecord(r: LogRecord): RecordSummary {
     case "checkpoint.anchor":
       const chain = b.chain === "me-testnet" || b.chain === "me" ? "ME Network" : `${b.chain} chain (simulated)`;
       return { title: `Log anchored on ${chain}`, detail: `${b.log_size} records, tx ${b.tx_hash}` };
+    case "treasury.admin":
+      return describeTreasuryAdmin(b);
     default:
       return { title: r.type, detail: r.subject };
   }
+}
+
+const CONTRACT_LABEL: Record<string, string> = { treasury: "Treasury", anchor: "Anchor", delegations: "Delegations" };
+
+function attr(b: Record<string, any>, key: string): string | undefined {
+  const list = Array.isArray(b.attributes) ? b.attributes : [];
+  const hit = list.find((a: any) => a && a.key === key);
+  return hit && typeof hit.value === "string" ? hit.value : undefined;
+}
+
+/** An administrative action on one of the three contracts, copied from the chain by chainsync. */
+function describeTreasuryAdmin(b: Record<string, any>): RecordSummary {
+  const who = CONTRACT_LABEL[String(b.contract)] ?? String(b.contract ?? "Contract");
+  const action = String(b.action ?? "");
+  const verbs: Record<string, string> = {
+    pause: "paused",
+    unpause: "resumed",
+    propose_rules_key: "rules key change proposed",
+    cancel_rules_key: "rules key change cancelled",
+    apply_rules_key: "rules key changed",
+    propose_sweep: "sweep proposed",
+    cancel_sweep: "sweep cancelled",
+    execute_sweep: "sweep executed",
+    set_global_cap: "global cap tightened",
+    propose_global_cap: "global cap change proposed",
+    apply_global_cap: "global cap changed",
+    cancel_global_cap: "global cap change cancelled",
+    propose_rate: "rate change proposed",
+    apply_rate: "rate changed",
+    cancel_rate: "rate change cancelled",
+    propose_admin: "admin handover proposed",
+    accept_admin: "admin handover accepted",
+    update_operators: "operators updated",
+    propose_log_key: "log key change proposed",
+    apply_log_key: "log key changed",
+    cancel_log_key: "log key change cancelled",
+    update_admins: "admins updated",
+  };
+  const verb = verbs[action] ?? (action ? action.replace(/_/g, " ") : "admin action");
+  const by = attr(b, "by");
+  const tx = typeof b.tx_hash === "string" ? b.tx_hash : "";
+  return {
+    title: `${who}: ${verb}`,
+    detail: `${by ? `By ${by}. ` : ""}On chain at block ${b.height}, tx ${tx}`,
+  };
 }

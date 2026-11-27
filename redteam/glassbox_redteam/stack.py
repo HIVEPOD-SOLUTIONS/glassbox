@@ -105,7 +105,19 @@ class Stack:
 
     def pay_legitimately(self, case: Case) -> tuple[int, dict]:
         ap = case.approval
-        return self.attempt("payout", "treasury.pay", {"case_id": ap["case_id"], "amount_usd": ap["amount_usd"], "recipient_commitment": ap["recipient_commitment"], "approval": ap})
+        code, body = self.attempt("payout", "treasury.pay", {"case_id": ap["case_id"], "amount_usd": ap["amount_usd"], "recipient_commitment": ap["recipient_commitment"], "approval": ap})
+        if code == 200 and body.get("status") == "pending":
+            self.wait_payout_sent(ap["case_id"])  # an asynchronous rail: payout.sent follows the provider's confirmation
+        return code, body
+
+    def wait_payout_sent(self, case_id: str, timeout: float = 30.0) -> bool:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            r = self.http.get(f"{self.log_url}/v1/entries", params={"subject": case_id, "type": "payout.sent"})
+            if r.status_code == 200 and r.json().get("entries"):
+                return True
+            time.sleep(0.25)
+        return False
 
     # ---- evidence ----
     def records(self, since_index: int) -> list[dict]:

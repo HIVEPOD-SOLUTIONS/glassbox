@@ -82,10 +82,12 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
   const allowed = staff.role === "program_lead" || staff.role === "admin";
 
   useEffect(() => {
-    getRules().then((rs) => {
-      const cur = rs?.find((r) => r.status === "published") ?? null;
+    // The next version must clear everything that exists, drafts included: an unpublished draft
+    // already holds its number, and the API refuses a second one with the same version.
+    Promise.all([getRules(), staffCall<{ version: number }[]>("/v1/rules/drafts").catch(() => [])]).then(([rs, drafts]) => {
+      const cur = rs?.find((r) => r.in_effect) ?? rs?.find((r) => r.status === "published" && !r.scheduled) ?? null;
       setCurrent(cur);
-      setNextVersion(Math.max(0, ...(rs ?? []).map((r) => r.version)) + 1);
+      setNextVersion(Math.max(0, ...(rs ?? []).map((r) => r.version), ...drafts.map((d) => d.version)) + 1);
       if (cur) setV((s) => ({ ...s, ...Object.fromEntries(Object.entries(parseSettings(cur.rule)).filter(([, x]) => x !== undefined)) }));
     });
     get<{ root_did: string }>(API_BASE, "/v1/charity").then((c) => setCharity(c?.root_did ?? ""));

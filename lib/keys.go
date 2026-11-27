@@ -1,6 +1,7 @@
 package lib
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -9,6 +10,9 @@ import (
 	"math/big"
 	"os"
 	"strings"
+	"time"
+
+	"glassbox/lib/kms"
 )
 
 // Hash helpers. Hashes are written sha256:<hex>.
@@ -36,11 +40,21 @@ func ParseHash(s string) ([]byte, error) {
 
 func HashString(b []byte) string { return fmt.Sprintf("sha256:%x", b) }
 
-// Signer holds an Ed25519 key and its did:key.
+// Signer holds an Ed25519 identity: a did:key plus either a local private key (Priv) or a KMS key
+// that signs remotely (Priv is then nil and the private key never exists in this process).
 type Signer struct {
 	Priv ed25519.PrivateKey
 	DID  string
+
+	remote remoteSigner // set for KMS-backed signers
 }
+
+type remoteSigner interface {
+	Sign(ctx context.Context, msg []byte) ([]byte, error)
+}
+
+// signTimeout bounds a remote signature that arrives with no deadline.
+const signTimeout = 15 * time.Second
 
 func NewSignerFromSeed(seed []byte) *Signer {
 	priv := ed25519.NewKeyFromSeed(seed)
@@ -55,10 +69,41 @@ func GenerateSigner() (*Signer, error) {
 	return &Signer{Priv: priv, DID: DIDFromPub(priv.Public().(ed25519.PublicKey))}, nil
 }
 
-// Sign returns ed25519:<base64> over msg.
+// Sign returns ed25519:<base64> over msg. It exists for local keys (tests, development); it
+// panics for a KMS-backed signer, which can fail. Production code uses SignE.
 func (s *Signer) Sign(msg []byte) string {
+	if s.remote != nil {
+		panic("lib: Signer.Sign called on a KMS-backed signer; use SignE")
+	}
 	return "ed25519:" + base64.StdEncoding.EncodeToString(ed25519.Sign(s.Priv, msg))
 }
+
+// SignE is Sign with an error: KMS can be unreachable, deny the call or refuse a message
+// (kms.ErrMessageTooLarge above 4096 bytes). Local keys never fail and produce the same bytes
+// as Sign.
+func (s *Signer) SignE(msg []byte) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), signTimeout)
+	defer cancel()
+	return s.SignContext(ctx, msg)
+}
+
+// SignContext is SignE with a caller-supplied context.
+func (s *Signer) SignContext(ctx context.Context, msg []byte) (string, error) {
+	if s.remote == nil {
+		if len(s.Priv) != ed25519.PrivateKeySize {
+			return "", errors.New("signer has no key")
+		}
+		return s.Sign(msg), nil
+	}
+	sig, err := s.remote.Sign(ctx, msg)
+	if err != nil {
+		return "", fmt.Errorf("sign as %s: %w", s.DID, err)
+	}
+	return "ed25519:" + base64.StdEncoding.EncodeToString(sig), nil
+}
+
+// IsRemote reports whether the private key lives in KMS.
+func (s *Signer) IsRemote() bool { return s.remote != nil }
 
 // VerifySig checks an ed25519:<base64> signature by the did:key signer.
 func VerifySig(did, sig string, msg []byte) error {
@@ -80,21 +125,120 @@ func VerifySig(did, sig string, msg []byte) error {
 	return nil
 }
 
-// SignerFromEnv loads GLASSBOX_<ROLE>_KEY (base64 32-byte seed). With GLASSBOX_DEV_KEYS=1 and no
-// key set, a deterministic dev key is derived so a local stack agrees on identities. Never use
-// dev keys outside local development.
+// SignerFromEnv builds the signer for a role.
+//
+// With GLASSBOX_KEY_PROVIDER unset it loads GLASSBOX_<ROLE>_KEY (base64 32-byte seed); with
+// GLASSBOX_DEV_KEYS=1 and no key set, a deterministic dev key is derived so a local stack agrees
+// on identities. Never use dev keys outside local development.
+//
+// With GLASSBOX_KEY_PROVIDER=aws-kms the key is GLASSBOX_<ROLE>_KMS_KEY and every local source is
+// refused; see SignerFromConfig.
 func SignerFromEnv(role string) (*Signer, error) {
-	if v := os.Getenv("GLASSBOX_" + strings.ToUpper(role) + "_KEY"); v != "" {
-		seed, err := base64.StdEncoding.DecodeString(v)
-		if err != nil || len(seed) != ed25519.SeedSize {
-			return nil, fmt.Errorf("GLASSBOX_%s_KEY must be a base64 32-byte seed", strings.ToUpper(role))
+	return SignerFromConfig(context.Background(), role, os.Getenv, nil)
+}
+
+// SignerFromConfig is SignerFromEnv with the environment and the KMS client injected (tests).
+// A nil client means the process-wide AWS client.
+func SignerFromConfig(ctx context.Context, role string, getenv func(string) string, kc kms.Client) (*Signer, error) {
+	up := strings.ToUpper(role)
+	keyVar, kmsVar := "GLASSBOX_"+up+"_KEY", "GLASSBOX_"+up+"_KMS_KEY"
+	useKMS, err := kms.Selected(getenv)
+	if err != nil {
+		return nil, err
+	}
+	if !useKMS {
+		if getenv(kmsVar) != "" {
+			return nil, fmt.Errorf("%s is set but %s is not %q: refusing to ignore it and fall back to a local key", kmsVar, kms.EnvProvider, kms.ProviderAWSKMS)
 		}
-		return NewSignerFromSeed(seed), nil
+		if v := getenv(keyVar); v != "" {
+			seed, err := base64.StdEncoding.DecodeString(v)
+			if err != nil || len(seed) != ed25519.SeedSize {
+				return nil, fmt.Errorf("%s must be a base64 32-byte seed", keyVar)
+			}
+			return NewSignerFromSeed(seed), nil
+		}
+		if getenv("GLASSBOX_DEV_KEYS") == "1" {
+			return DevSigner(role), nil
+		}
+		return nil, fmt.Errorf("no key for %s: set %s or GLASSBOX_DEV_KEYS=1 for local development", role, keyVar)
 	}
-	if os.Getenv("GLASSBOX_DEV_KEYS") == "1" {
-		return DevSigner(role), nil
+
+	// KMS mode: one source of truth, no fallback of any kind.
+	if getenv("GLASSBOX_DEV_KEYS") == "1" {
+		return nil, fmt.Errorf("GLASSBOX_DEV_KEYS=1 is refused when %s=%s: dev keys are public", kms.EnvProvider, kms.ProviderAWSKMS)
 	}
-	return nil, fmt.Errorf("no key for %s: set GLASSBOX_%s_KEY or GLASSBOX_DEV_KEYS=1 for local development", role, strings.ToUpper(role))
+	if getenv(keyVar) != "" {
+		return nil, fmt.Errorf("%s is set but %s=%s: remove it, private keys must not be in the environment", keyVar, kms.EnvProvider, kms.ProviderAWSKMS)
+	}
+	keyID := strings.TrimSpace(getenv(kmsVar))
+	if keyID == "" {
+		return nil, fmt.Errorf("%s=%s but %s is not set for role %s", kms.EnvProvider, kms.ProviderAWSKMS, kmsVar, role)
+	}
+	if kc == nil {
+		if kc, err = kms.Default(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if role == RoleCharity {
+		// The Biscuit library signs only with an in-memory ed25519 key, so this one key is KMS
+		// envelope-encrypted at rest instead (see CharitySignerFromKMS).
+		ct := strings.TrimSpace(getenv(EnvCharitySeedCiphertext))
+		if ct == "" {
+			return nil, fmt.Errorf("%s=%s but %s is not set (generate it with keyctl wrap-charity-seed)", kms.EnvProvider, kms.ProviderAWSKMS, EnvCharitySeedCiphertext)
+		}
+		return CharitySignerFromKMS(ctx, kc, keyID, ct)
+	}
+	return NewKMSSigner(ctx, kc, keyID)
+}
+
+// NewKMSSigner builds an Ed25519 signer whose private key lives in KMS. The did:key comes from
+// the key's public key, fetched once here; it fails if the key is unreadable or not an Ed25519
+// signing key.
+func NewKMSSigner(ctx context.Context, kc kms.Client, keyID string) (*Signer, error) {
+	k, err := kms.NewEd25519Key(ctx, kc, keyID)
+	if err != nil {
+		return nil, err
+	}
+	return &Signer{DID: DIDFromPub(k.Public()), remote: k}, nil
+}
+
+// VaultEncryptionContext is bound to the wrapped vault data key (services/api/vault.go); a blob
+// wrapped for another purpose, or by another application, will not decrypt as the vault key.
+func VaultEncryptionContext() map[string]string {
+	return map[string]string{"app": "glassbox", "purpose": "vault"}
+}
+
+// EnvCharitySeedCiphertext holds the KMS-wrapped charity root seed (base64).
+const EnvCharitySeedCiphertext = "GLASSBOX_CHARITY_SEED_CIPHERTEXT"
+
+// CharityEncryptionContext is bound to the wrapped charity seed; a blob wrapped for any other
+// purpose will not decrypt.
+func CharityEncryptionContext() map[string]string {
+	return map[string]string{"app": "glassbox", "purpose": "charity-root-seed"}
+}
+
+// CharitySignerFromKMS unwraps the charity root seed with kms:Decrypt and returns a local
+// signer. The Biscuit root key must be an in-memory ed25519 key (biscuit-go signs with
+// ed25519.Sign on a concrete key), so for this one key KMS protects the seed at rest but the
+// seed is in process memory while the service runs.
+func CharitySignerFromKMS(ctx context.Context, kc kms.Client, keyID, ciphertextB64 string) (*Signer, error) {
+	ct, err := base64.StdEncoding.DecodeString(ciphertextB64)
+	if err != nil || len(ct) == 0 {
+		return nil, fmt.Errorf("%s is not base64", EnvCharitySeedCiphertext)
+	}
+	seed, err := kc.Decrypt(ctx, keyID, ct, CharityEncryptionContext())
+	if err != nil {
+		return nil, fmt.Errorf("unwrap charity seed: %w", err)
+	}
+	defer func() {
+		for i := range seed {
+			seed[i] = 0
+		}
+	}()
+	if len(seed) != ed25519.SeedSize {
+		return nil, errors.New("unwrapped charity seed is not 32 bytes")
+	}
+	return NewSignerFromSeed(seed), nil
 }
 
 // DevSigner derives an insecure, deterministic key for a role. Local development only.
@@ -115,6 +259,7 @@ const (
 	RoleProgLead  = "proglead"  // demo programme lead (rule approver)
 	RoleInference = "inference" // inference service, signs inference.receipt
 	RolePublisher = "publisher" // model publisher, signs model.manifest
+	RoleChainSync = "chainsync" // services/chainsync, signs treasury.admin
 )
 
 // did:key for Ed25519: multibase base58btc of 0xed01 || pubkey.

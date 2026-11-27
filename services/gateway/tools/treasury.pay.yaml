@@ -2,8 +2,8 @@
 tool: treasury.pay
 image: ghcr.io/glassbox/tools/treasury-pay@sha256:REPLACE_WITH_DIGEST  # pinned digest
 runtime: runsc                                                          # gVisor
-network: ["me-rpc.internal:443"]                                        # explicit egress allowlist
+network: ["me-rest.internal:443", "api.internal:8080"]                   # explicit egress allowlist: chain REST node, case API
 filesystem: read_only
-secrets: ["treasury_operator_key"]                                      # mounted only for this tool
-timeout_s: 30
+secrets: ["treasury_operator_key"]                                      # mounted only for this tool (the ME rail reads ME_AGENT_KEY_HEX from the gateway env)
+timeout_s: 90   # must outlast the chain client waiting for block inclusion (60s)
 memory_mb: 256

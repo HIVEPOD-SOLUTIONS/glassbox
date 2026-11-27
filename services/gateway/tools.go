@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"glassbox/lib"
 )
 
 // Manifest is a tool's sandbox profile (spec section 8). The gateway only runs tools that have one.
@@ -56,6 +58,18 @@ type Call struct {
 	Args     json.RawMessage
 	Manifest Manifest
 	Secrets  map[string]string // only the secrets the manifest declares
+
+	// Verified is set by the gateway, and only by it, after its checks pass; it is never decoded
+	// from the agent's arguments. For treasury.pay it holds the approval the gateway verified
+	// against the rules key and the delegation the call is made under.
+	Verified Verified
+}
+
+// Verified carries values the gateway established itself. A tool must prefer these to anything in
+// Call.Args: the agent controls Args, not this.
+type Verified struct {
+	Approval     *lib.Approval
+	DelegationID string
 }
 
 // Runner executes an authorised call. The production runner starts the manifest's pinned image

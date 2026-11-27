@@ -1,0 +1,240 @@
+package chain
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"glassbox/lib"
+)
+
+// PayoutEvent is the CosmWasm event glassbox-treasury emits for a payout; the runtime prefixes a
+// contract's custom event types with "wasm-". Attribute names: case_id, amount, denom, recipient.
+const PayoutEvent = "wasm-glassbox_payout"
+
+// PayoutSearchEvent and PayoutSearchKey name the plain attribute glassbox-treasury puts on every
+// Pay response (`case_id`), which the node records in its `wasm` event. Unlike the hyphenated
+// glassbox_payout event, the REST tx search can query it: `wasm.case_id=<id>`.
+const (
+	PayoutSearchEvent = "wasm"
+	PayoutSearchKey   = "case_id"
+)
+
+// ChainQuerier is the part of Client PayCase uses besides sending the transaction.
+type ChainQuerier interface {
+	Execute(ctx context.Context, contract string, msg []byte, funds []Coin) (string, error)
+	SmartQuery(ctx context.Context, contract string, query []byte) ([]byte, error)
+	FindContractTxs(ctx context.Context, contract, eventType, key, value string) ([]*TxResult, error)
+	FindTxsByEvent(ctx context.Context, eventType, key, value string, page, limit int) ([]*TxResult, int, error)
+}
+
+var _ ChainQuerier = (*Client)(nil)
+
+// Payout is what glassbox-treasury stores for a paid case (its `payout` query response).
+type Payout struct {
+	AmountCents  uint64 `json:"amount_cents"`
+	Amount       string `json:"amount"`
+	Recipient    string `json:"recipient"`
+	DelegationID string `json:"delegation_id"`
+}
+
+// ErrPayoutMismatch is returned, and nothing is submitted, when the chain already holds a payout
+// for the case whose recipient or amount differ from the one we would send. It needs a human.
+var ErrPayoutMismatch = errors.New("the chain already shows a different payout for this case")
+
+// PayoutMismatchError carries the details; errors.Is(err, ErrPayoutMismatch) is true.
+type PayoutMismatchError struct {
+	CaseID        string
+	OnChain       Payout
+	WantRecipient string
+	WantCents     uint64
+}
+
+func (e *PayoutMismatchError) Error() string {
+	return fmt.Sprintf("%v: case %s is paid on chain as %d cents to %s, but this payout would send %d cents to %s: not submitting",
+		ErrPayoutMismatch, e.CaseID, e.OnChain.AmountCents, e.OnChain.Recipient, e.WantCents, e.WantRecipient)
+}
+
+func (e *PayoutMismatchError) Is(target error) bool { return target == ErrPayoutMismatch }
+
+// ErrPayoutTxNotFound means the chain shows the case paid but the transaction could not be found
+// by event search (an indexer that is off or has pruned it). The payout is real; the reference is not known.
+var ErrPayoutTxNotFound = errors.New("the case is paid on chain but its transaction was not found by event search")
+
+// PayResult is the outcome of PayCase.
+type PayResult struct {
+	TxRef   string // hash of the transaction that paid the case
+	Adopted bool   // true: the payout already existed on chain and was not submitted by this call
+}
+
+// lexemeCents turns the plain decimal amount_usd lexeme ("180", "180.5", "0.05") into cents.
+func lexemeCents(s string) (uint64, error) {
+	whole, frac, _ := strings.Cut(s, ".")
+	if len(frac) > 2 || whole == "" && frac == "" {
+		return 0, fmt.Errorf("amount %q is not a decimal with at most 2 fractional digits", s)
+	}
+	for len(frac) < 2 {
+		frac += "0"
+	}
+	if whole == "" {
+		whole = "0"
+	}
+	w, err := strconv.ParseUint(whole, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("amount %q is not a decimal", s)
+	}
+	f, err := strconv.ParseUint(frac, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("amount %q is not a decimal", s)
+	}
+	return w*100 + f, nil
+}
+
+// FindPayoutTxs finds the successful transaction(s) in which treasury paid caseID.
+//
+// The normal path is one indexed REST search, `wasm.case_id=<id>`, whose cost does not depend on
+// how many payments the treasury has made. Each hit is checked to carry a `wasm` event from this
+// treasury contract with that case_id, because any contract may emit such an attribute.
+//
+// Only if that finds nothing, or the case id is a value the REST search cannot express, does it
+// fall back to scanning the treasury's executions for the glassbox_payout event. That covers an
+// instance deployed before the attribute existed. The scan is linear and gives up with a clear
+// error beyond maxContractTxPages*100 executions.
+func FindPayoutTxs(ctx context.Context, q ChainQuerier, treasury, caseID string) ([]*TxResult, error) {
+	txs, _, err := q.FindTxsByEvent(ctx, PayoutSearchEvent, PayoutSearchKey, caseID, 1, 100)
+	switch {
+	case err == nil:
+		var hits []*TxResult
+		for _, t := range txs {
+			if txPaidCase(t, treasury, caseID) {
+				hits = append(hits, t)
+			}
+		}
+		if len(hits) > 0 {
+			return hits, nil
+		}
+	case errors.Is(err, ErrEventSearchUnsupported), errors.Is(err, ErrEventValueUnsupported):
+		// cannot be searched by attribute: scan
+	default:
+		return nil, fmt.Errorf("searching by %s.%s: %w", PayoutSearchEvent, PayoutSearchKey, err)
+	}
+	txs, err = q.FindContractTxs(ctx, treasury, PayoutEvent, "case_id", caseID)
+	if err != nil {
+		return nil, fmt.Errorf("%w (the %s.%s search found nothing, so the treasury's executions were scanned: this instance may predate the attribute, or the node may have pruned its transaction index)",
+			err, PayoutSearchEvent, PayoutSearchKey)
+	}
+	return txs, nil
+}
+
+func txPaidCase(t *TxResult, treasury, caseID string) bool {
+	for _, ev := range t.Events {
+		if ev.Type != PayoutSearchEvent {
+			continue
+		}
+		var contract, id string
+		for _, a := range ev.Attributes {
+			switch a.Key {
+			case "_contract_address":
+				contract = a.Value
+			case PayoutSearchKey:
+				id = a.Value
+			}
+		}
+		if contract == treasury && id == caseID {
+			return true
+		}
+	}
+	return false
+}
+
+// QueryPayout asks the treasury whether case_id has been paid. A nil result means it has not.
+func QueryPayout(ctx context.Context, q ChainQuerier, treasury, caseID string) (*Payout, error) {
+	query, err := marshalNoEscape(map[string]any{"payout": map[string]string{"case_id": caseID}})
+	if err != nil {
+		return nil, err
+	}
+	raw, err := q.SmartQuery(ctx, treasury, query)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(string(raw)) == "null" {
+		return nil, nil
+	}
+	var p Payout
+	if err := json.Unmarshal(raw, &p); err != nil || p.Recipient == "" {
+		return nil, fmt.Errorf("treasury payout query: unreadable answer %s", trunc(raw))
+	}
+	return &p, nil
+}
+
+// PayCase pays one case through the treasury exactly once, tolerating slow confirmation.
+//
+//  1. Ask the treasury whether the case is already paid. If it is, the chain's record is compared
+//     with what this call would send. A match is adopted: nothing is submitted and the original
+//     transaction is returned (found by event search over the treasury's executions). A mismatch is ErrPayoutMismatch.
+//  2. Otherwise submit the Pay message.
+//  3. If submitting reports any error (not included in time, failed in a block, node trouble),
+//     ask the treasury again before giving up: a transaction that was merely slow may have paid
+//     the case. A matching payout is adopted, a different one is ErrPayoutMismatch, and when the
+//     case is still unpaid the original error is returned, which is safe to retry because the
+//     next call starts again at step 1.
+//
+// Nothing is ever submitted while the chain shows the case paid.
+func PayCase(ctx context.Context, q ChainQuerier, treasury string, ap lib.Approval, recipient string, salt []byte, delegationID string) (PayResult, error) {
+	msg, err := PayMsg(ap, recipient, salt, ap.CaseID, delegationID)
+	if err != nil {
+		return PayResult{}, fmt.Errorf("build treasury message: %w", err)
+	}
+	lex, err := AmountLexeme(ap.AmountUSD)
+	if err != nil {
+		return PayResult{}, err
+	}
+	cents, err := lexemeCents(lex)
+	if err != nil {
+		return PayResult{}, err
+	}
+	adopt := func(p *Payout, ours string) (PayResult, error) {
+		if p.Recipient != recipient || p.AmountCents != cents {
+			return PayResult{}, &PayoutMismatchError{CaseID: ap.CaseID, OnChain: *p, WantRecipient: recipient, WantCents: cents}
+		}
+		txs, err := FindPayoutTxs(ctx, q, treasury, ap.CaseID)
+		if err != nil {
+			return PayResult{}, fmt.Errorf("case %s is paid on chain, but searching for its transaction failed: %w", ap.CaseID, err)
+		}
+		if len(txs) == 0 {
+			return PayResult{}, fmt.Errorf("%w (case %s)", ErrPayoutTxNotFound, ap.CaseID)
+		}
+		ref := txs[0].Hash
+		for _, t := range txs {
+			if ours != "" && strings.EqualFold(t.Hash, ours) {
+				ref = t.Hash
+			}
+		}
+		return PayResult{TxRef: ref, Adopted: true}, nil
+	}
+
+	existing, err := QueryPayout(ctx, q, treasury, ap.CaseID)
+	if err != nil {
+		return PayResult{}, fmt.Errorf("cannot check the chain for an existing payout, not submitting: %w", err)
+	}
+	if existing != nil {
+		return adopt(existing, "")
+	}
+
+	hash, execErr := q.Execute(ctx, treasury, msg, nil)
+	if execErr == nil {
+		return PayResult{TxRef: hash}, nil
+	}
+	// The outcome is uncertain: look again before reporting failure.
+	after, qerr := QueryPayout(ctx, q, treasury, ap.CaseID)
+	switch {
+	case qerr != nil:
+		return PayResult{}, fmt.Errorf("treasury pay: %w (and the chain could not be asked whether it paid: %v)", execErr, qerr)
+	case after != nil:
+		return adopt(after, hash)
+	}
+	return PayResult{}, fmt.Errorf("treasury pay: %w", execErr)
+}

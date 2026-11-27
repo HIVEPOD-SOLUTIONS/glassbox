@@ -22,23 +22,28 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"glassbox/lib"
+	"glassbox/lib/secrets"
 )
 
 // App holds the API service's dependencies. One deployment serves one charity; every statement
 // runs in a transaction that sets app.charity_id so row-level security applies.
 type App struct {
-	db         *pgxpool.Pool
-	charityID  string
-	charityDID string
-	vault      *Vault
-	ledger     *lib.LogClient
-	apiKey     *lib.Signer // donation and appeal records
-	rulesKey   *lib.Signer // decisions and payout approvals
-	charityKey *lib.Signer // delegations; also the Biscuit root key
-	internalTk string
-	staffTk    string
-	approvalTT time.Duration
-	specsDir   string
+	db          *pgxpool.Pool
+	charityID   string
+	charityDID  string
+	vault       *Vault
+	ledger      *lib.LogClient
+	apiKey      *lib.Signer     // donation and appeal records
+	rulesKey    *lib.Signer     // decisions and payout approvals
+	charityKey  *lib.Signer     // delegations; also the Biscuit root key
+	internalSrc *secrets.Source // INTERNAL_TOKEN, rotating when it comes from Secrets Manager
+	staffSrc    *secrets.Source // STAFF_TOKEN
+	meID        *MEIDChecker    // nil unless ME_ID_REQUIRED=1
+	approvalTT  time.Duration
+	specsDir    string
+	authCfg     staffAuthConfig // STAFF_AUTH and session settings (staffauth.go)
+	pk          *passkeys       // nil when STAFF_AUTH=token
+	attest      attestState     // trust root for hardware attestation (attest.go)
 
 	schemaMu sync.Mutex
 	schemas  map[string]map[string]any
@@ -56,12 +61,15 @@ type Staff struct {
 type httpErr struct {
 	code int
 	msg  string
+	// errCode, when set, is sent as "code" beside "error" so a machine caller (the gateway) can tell
+	// this refusal from others.
+	errCode string
 }
 
 func (e httpErr) Error() string { return e.msg }
 
 func fail(code int, format string, args ...any) error {
-	return httpErr{code, fmt.Sprintf(format, args...)}
+	return httpErr{code: code, msg: fmt.Sprintf(format, args...)}
 }
 
 // h adapts an error-returning handler.
@@ -74,6 +82,10 @@ func h(fn func(w http.ResponseWriter, r *http.Request) error) http.HandlerFunc {
 		var he httpErr
 		switch {
 		case errors.As(err, &he):
+			if he.errCode != "" {
+				lib.WriteJSON(w, he.code, map[string]string{"error": he.msg, "code": he.errCode})
+				return
+			}
 			lib.WriteError(w, he.code, he.msg)
 		case errors.Is(err, pgx.ErrNoRows):
 			lib.WriteError(w, http.StatusNotFound, "not found")
@@ -103,25 +115,15 @@ func (a *App) tx(ctx context.Context, fn func(pgx.Tx) error) error {
 
 // internal guards service-to-service endpoints (mTLS in production).
 func (a *App) internal(next http.HandlerFunc) http.HandlerFunc {
-	return lib.BearerAuth(a.internalTk, next)
+	return lib.BearerAuthSource(a.internalSrc, next)
 }
 
-// staff authenticates a charity staff member: bearer STAFF_TOKEN plus X-Staff-Id. This stands in
-// for passkey sessions; the role check is what the endpoints rely on.
+// staff authenticates a charity staff member and checks the role. Depending on STAFF_AUTH that is
+// a passkey session (X-Staff-Session) or the shared token plus X-Staff-Id; see authenticateStaff.
 func (a *App) staff(roles []string, next func(w http.ResponseWriter, r *http.Request, s Staff) error) http.HandlerFunc {
-	return lib.BearerAuth(a.staffTk, h(func(w http.ResponseWriter, r *http.Request) error {
-		id := r.Header.Get("X-Staff-Id")
-		if id == "" {
-			return fail(http.StatusUnauthorized, "X-Staff-Id header is required")
-		}
-		var s Staff
-		err := a.tx(r.Context(), func(tx pgx.Tx) error {
-			return tx.QueryRow(r.Context(), `SELECT id, display_name, role, COALESCE(signing_did,'') FROM staff WHERE id=$1`, id).
-				Scan(&s.ID, &s.Name, &s.Role, &s.SigningDID)
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fail(http.StatusUnauthorized, "unknown staff member")
-		} else if err != nil {
+	return h(func(w http.ResponseWriter, r *http.Request) error {
+		s, err := a.authenticateStaff(r)
+		if err != nil {
 			return err
 		}
 		if len(roles) > 0 {
@@ -134,7 +136,7 @@ func (a *App) staff(roles []string, next func(w http.ResponseWriter, r *http.Req
 			}
 		}
 		return next(w, r, s)
-	}))
+	})
 }
 
 func hashToken(t string) string {

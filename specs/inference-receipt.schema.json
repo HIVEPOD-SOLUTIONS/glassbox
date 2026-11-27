@@ -2,20 +2,170 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://glassbox.example/specs/inference-receipt.schema.json",
   "title": "Inference receipt",
-  "description": "Hackathon receipts are mode=unattested with attestation=null. Say so plainly in the demo and README.",
+  "description": "Receipts are mode=unattested with attestation=null unless a hardware attestation backs them; say so plainly. mode=aws-nitro receipts carry a small fixed-size attestation (the measurements and a hash of the AWS Nitro attestation document) and attestation_ref, the content-addressed location of the document itself (4 to 6 KB, too large to sign inside a record: see docs/attestation.md).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["model_digest", "code_digest", "prompt_template_version", "input_hash", "output_hash", "attestation", "mode", "ts", "signer", "sig"],
+  "required": [
+    "model_digest",
+    "code_digest",
+    "prompt_template_version",
+    "input_hash",
+    "output_hash",
+    "attestation",
+    "mode",
+    "ts",
+    "signer",
+    "sig"
+  ],
   "properties": {
-    "model_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-    "code_digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-    "prompt_template_version": { "type": "string" },
-    "input_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-    "output_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-    "attestation": { "type": ["object", "null"] },
-    "mode": { "enum": ["unattested", "tdx+h100-cc", "sev-snp+h100-cc"] },
-    "ts": { "type": "string", "format": "date-time" },
-    "signer": { "type": "string" },
-    "sig": { "type": "string", "pattern": "^ed25519:[A-Za-z0-9+/=_-]+$" }
-  }
+    "model_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "code_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "prompt_template_version": {
+      "type": "string"
+    },
+    "input_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "output_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "attestation": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "mode": {
+      "enum": [
+        "unattested",
+        "aws-nitro",
+        "tdx+h100-cc",
+        "sev-snp+h100-cc"
+      ]
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "signer": {
+      "type": "string"
+    },
+    "sig": {
+      "type": "string",
+      "pattern": "^ed25519:[A-Za-z0-9+/=_-]+$"
+    },
+    "attestation_ref": {
+      "type": "string",
+      "pattern": "^/v1/attestations/sha256:[0-9a-f]{64}$",
+      "description": "Where to fetch the COSE attestation document (aws-nitro only). Equals /v1/attestations/<attestation.digest>."
+    }
+  },
+  "$defs": {
+    "awsNitroAttestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "digest",
+        "enclave_key",
+        "enclave_sig",
+        "pcr0",
+        "pcr1",
+        "pcr2"
+      ],
+      "properties": {
+        "type": {
+          "const": "aws-nitro"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "SHA-256 of the COSE_Sign1 attestation document bytes."
+        },
+        "enclave_key": {
+          "type": "string",
+          "pattern": "^did:key:z.+$",
+          "description": "The enclave's ephemeral ed25519 public key (did:key). Its raw 32 bytes are the document's public_key."
+        },
+        "enclave_sig": {
+          "type": "string",
+          "pattern": "^ed25519:[A-Za-z0-9+/=_-]+$",
+          "description": "Enclave signature over \"glassbox-nitro-receipt-v1\\n<model_digest>\\n<input_hash>\\n<output_hash>\"."
+        },
+        "pcr0": {
+          "$ref": "#/$defs/pcr"
+        },
+        "pcr1": {
+          "$ref": "#/$defs/pcr"
+        },
+        "pcr2": {
+          "$ref": "#/$defs/pcr"
+        },
+        "pcr8": {
+          "$ref": "#/$defs/pcr"
+        }
+      }
+    },
+    "pcr": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{96}$",
+      "description": "A SHA-384 platform configuration register, lowercase hex."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "aws-nitro"
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "then": {
+        "required": [
+          "attestation_ref"
+        ],
+        "properties": {
+          "attestation": {
+            "$ref": "#/$defs/awsNitroAttestation"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "unattested"
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "then": {
+        "properties": {
+          "attestation": {
+            "type": "null"
+          }
+        },
+        "not": {
+          "required": [
+            "attestation_ref"
+          ]
+        }
+      }
+    }
+  ]
 }

@@ -11,6 +11,8 @@ trap cleanup EXIT
 
 # Something for the browser to verify: a donation, a decided case, a payout, a blocked attack, anchors.
 (cd "$root/agents" && "$py" -m glassbox_agents.demo) | tee "$work/demo.out"
+# Synthetic hardware attestation for the Models page: an attested model, a wrong-image model, an unattested one.
+(cd "$root/lib" && go run ./attest/cmd/attestdemo) | tee -a "$work/demo.out"
 E2E_TRACK_PATH="$(grep -o '/track/[^ ]*' "$work/demo.out" | tail -1)"
 export E2E_TRACK_PATH
 

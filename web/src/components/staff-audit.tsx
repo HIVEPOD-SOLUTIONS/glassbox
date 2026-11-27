@@ -11,7 +11,7 @@ import { verifyWholeLog } from "@/lib/verified-log";
 import { logLines } from "@/components/log-audit";
 import { BlockIcon, CheckIcon, ClockIcon } from "@/components/icons";
 
-type Treasury = { donated: number; paid_out: number; programs: { id: string; donated: number }[] };
+type Treasury = { donated: number; paid_out: number; programs: { id: string; donated: number; paid_out?: number }[] };
 type State = { lines: { ok: boolean | null; text: string }[]; result: Result | null; treasury: string[] | null };
 
 export function StaffAudit({ cases, queue, appeals, treasury }: { cases: CaseRow[]; queue: QueueItem[]; appeals: Appeal[]; treasury: Treasury | null }) {

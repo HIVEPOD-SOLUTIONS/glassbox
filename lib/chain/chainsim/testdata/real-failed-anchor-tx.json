@@ -1,0 +1,225 @@
+{
+ "tx": {
+  "body": {
+   "messages": [
+    {
+     "@type": "/cosmwasm.wasm.v1.MsgExecuteContract",
+     "sender": "me1zkdh5dfqlncwyct0ygv8ugwxavvscv5dla2fyq",
+     "contract": "me14hj2tavq8fpesdwxxcu44rty3hh90vhujrvcmstl4zr3txmfvw9sc0nehr",
+     "msg": {
+      "anchor": {
+       "log_id": "glassbox",
+       "size": 13,
+       "root": "sha256:3119085cef6560fe96b95c9c72ae36004d9567c3ab509b444e8bf160ef3c7c24",
+       "signed_note": "glassbox-log/glassbox\n13\nsha256:3119085cef6560fe96b95c9c72ae36004d9567c3ab509b444e8bf160ef3c7c24\n2026-11-27T09:18:29Z\n",
+       "sig": "1bd2dczuIUFP8cM8kyRn80gscROMe1HdgmSkFyssKWWq1bM3HYomGVhAsF6zRESGulNmDI97YqyJn0gFsVefCQ=="
+      }
+     },
+     "funds": []
+    }
+   ],
+   "memo": "",
+   "timeout_height": "0",
+   "extension_options": [],
+   "non_critical_extension_options": []
+  },
+  "auth_info": {
+   "signer_infos": [
+    {
+     "public_key": {
+      "@type": "/cosmos.crypto.secp256k1.PubKey",
+      "key": "AjJUdgSlbRTtYsl9UTnKTZQePsTM9uTkYq/5g/NO4hSV"
+     },
+     "mode_info": {
+      "single": {
+       "mode": "SIGN_MODE_DIRECT"
+      }
+     },
+     "sequence": "0"
+    }
+   ],
+   "fee": {
+    "amount": [
+     {
+      "denom": "umec",
+      "amount": "8000"
+     }
+    ],
+    "gas_limit": "400000",
+    "payer": "",
+    "granter": ""
+   },
+   "tip": null
+  },
+  "signatures": [
+   "STrQ5ufvb9RAV3/uJN0m98tTnapO/gzJvrB7ARC0w8hzejJMHPdHS0MVpzZJtbQzYHXasYlxIwolHvJmF8n01g=="
+  ]
+ },
+ "tx_response": {
+  "height": "11",
+  "txhash": "5E9A4BFBA8F3B9103ADE5401F5FF6E9AA0CCB52AF5D9A2BC348ED8E565C1DCC1",
+  "codespace": "wasm",
+  "code": 5,
+  "data": "",
+  "raw_log": "failed to execute message; message index: 0: unauthorized: sender is not an operator: execute wasm contract failed",
+  "logs": [],
+  "info": "",
+  "gas_wanted": "400000",
+  "gas_used": "124693",
+  "tx": {
+   "@type": "/cosmos.tx.v1beta1.Tx",
+   "body": {
+    "messages": [
+     {
+      "@type": "/cosmwasm.wasm.v1.MsgExecuteContract",
+      "sender": "me1zkdh5dfqlncwyct0ygv8ugwxavvscv5dla2fyq",
+      "contract": "me14hj2tavq8fpesdwxxcu44rty3hh90vhujrvcmstl4zr3txmfvw9sc0nehr",
+      "msg": {
+       "anchor": {
+        "log_id": "glassbox",
+        "size": 13,
+        "root": "sha256:3119085cef6560fe96b95c9c72ae36004d9567c3ab509b444e8bf160ef3c7c24",
+        "signed_note": "glassbox-log/glassbox\n13\nsha256:3119085cef6560fe96b95c9c72ae36004d9567c3ab509b444e8bf160ef3c7c24\n2026-11-27T09:18:29Z\n",
+        "sig": "1bd2dczuIUFP8cM8kyRn80gscROMe1HdgmSkFyssKWWq1bM3HYomGVhAsF6zRESGulNmDI97YqyJn0gFsVefCQ=="
+       }
+      },
+      "funds": []
+     }
+    ],
+    "memo": "",
+    "timeout_height": "0",
+    "extension_options": [],
+    "non_critical_extension_options": []
+   },
+   "auth_info": {
+    "signer_infos": [
+     {
+      "public_key": {
+       "@type": "/cosmos.crypto.secp256k1.PubKey",
+       "key": "AjJUdgSlbRTtYsl9UTnKTZQePsTM9uTkYq/5g/NO4hSV"
+      },
+      "mode_info": {
+       "single": {
+        "mode": "SIGN_MODE_DIRECT"
+       }
+      },
+      "sequence": "0"
+     }
+    ],
+    "fee": {
+     "amount": [
+      {
+       "denom": "umec",
+       "amount": "8000"
+      }
+     ],
+     "gas_limit": "400000",
+     "payer": "",
+     "granter": ""
+    },
+    "tip": null
+   },
+   "signatures": [
+    "STrQ5ufvb9RAV3/uJN0m98tTnapO/gzJvrB7ARC0w8hzejJMHPdHS0MVpzZJtbQzYHXasYlxIwolHvJmF8n01g=="
+   ]
+  },
+  "timestamp": "2026-11-27T09:18:39Z",
+  "events": [
+   {
+    "type": "coin_spent",
+    "attributes": [
+     {
+      "key": "spender",
+      "value": "me1zkdh5dfqlncwyct0ygv8ugwxavvscv5dla2fyq",
+      "index": true
+     },
+     {
+      "key": "amount",
+      "value": "8000umec",
+      "index": true
+     }
+    ]
+   },
+   {
+    "type": "coin_received",
+    "attributes": [
+     {
+      "key": "receiver",
+      "value": "me17xpfvakm2amg962yls6f84z3kell8c5lr2wff2",
+      "index": true
+     },
+     {
+      "key": "amount",
+      "value": "8000umec",
+      "index": true
+     }
+    ]
+   },
+   {
+    "type": "transfer",
+    "attributes": [
+     {
+      "key": "recipient",
+      "value": "me17xpfvakm2amg962yls6f84z3kell8c5lr2wff2",
+      "index": true
+     },
+     {
+      "key": "sender",
+      "value": "me1zkdh5dfqlncwyct0ygv8ugwxavvscv5dla2fyq",
+      "index": true
+     },
+     {
+      "key": "amount",
+      "value": "8000umec",
+      "index": true
+     }
+    ]
+   },
+   {
+    "type": "message",
+    "attributes": [
+     {
+      "key": "sender",
+      "value": "me1zkdh5dfqlncwyct0ygv8ugwxavvscv5dla2fyq",
+      "index": true
+     }
+    ]
+   },
+   {
+    "type": "tx",
+    "attributes": [
+     {
+      "key": "fee",
+      "value": "8000umec",
+      "index": true
+     },
+     {
+      "key": "fee_payer",
+      "value": "me1zkdh5dfqlncwyct0ygv8ugwxavvscv5dla2fyq",
+      "index": true
+     }
+    ]
+   },
+   {
+    "type": "tx",
+    "attributes": [
+     {
+      "key": "acc_seq",
+      "value": "me1zkdh5dfqlncwyct0ygv8ugwxavvscv5dla2fyq/0",
+      "index": true
+     }
+    ]
+   },
+   {
+    "type": "tx",
+    "attributes": [
+     {
+      "key": "signature",
+      "value": "STrQ5ufvb9RAV3/uJN0m98tTnapO/gzJvrB7ARC0w8hzejJMHPdHS0MVpzZJtbQzYHXasYlxIwolHvJmF8n01g==",
+      "index": true
+     }
+    ]
+   }
+  ]
+ }
+}

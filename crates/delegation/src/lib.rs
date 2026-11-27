@@ -316,8 +316,23 @@ pub fn authorize(root_pub: &PublicKey, token: &[u8], req: &Request) -> Verdict {
         Ok(p) => p,
         Err(e) => return Verdict::deny(FailedCheck::ToolName, e),
     };
-    run(&tok, server, op, req).unwrap_or_else(|e| Verdict::deny(FailedCheck::NoMatchingRight, e))
+    // The engine's time budget can run out on a starved machine (a slow phone, a busy CI runner)
+    // without anything being wrong with the token. Like the Go gateway, try again before refusing.
+    let mut result = run(&tok, server, op, req);
+    for _ in 1..ATTEMPTS {
+        if !matches!(
+            &result,
+            Err(error::Token::RunLimit(error::RunLimit::Timeout))
+        ) {
+            break;
+        }
+        result = run(&tok, server, op, req);
+    }
+    result.unwrap_or_else(|e| Verdict::deny(FailedCheck::NoMatchingRight, e))
 }
+
+/// Tries per authorization when the engine's time budget runs out.
+const ATTEMPTS: usize = 3;
 
 fn run(tok: &Biscuit, server: &str, op: &str, req: &Request) -> Result<Verdict, error::Token> {
     let now = req.now;

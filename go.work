@@ -6,4 +6,5 @@ use (
 	./services/api
 	./services/gateway
 	./services/anchor
+	./services/chainsync
 )

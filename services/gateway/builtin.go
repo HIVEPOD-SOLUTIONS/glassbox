@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,13 +18,22 @@ import (
 // first, so a retry or a second agent can never pay twice, then move money, then record it.
 func (g *Gateway) treasuryPay(conn PayoutConnector, payer *lib.Signer) ToolFunc {
 	return func(ctx context.Context, c Call) (any, error) {
-		var a struct {
-			CaseID              string  `json:"case_id"`
-			AmountUSD           float64 `json:"amount_usd"`
-			RecipientCommitment string  `json:"recipient_commitment"`
+		// The gateway verified an approval before running this tool. Money, case and commitment
+		// come from it; the agent's arguments were only checked against it and decide nothing.
+		ap := c.Verified.Approval
+		if ap == nil || c.Verified.DelegationID == "" {
+			return nil, toolError{"treasury.pay was not authorised by the gateway", http.StatusInternalServerError}
 		}
-		if err := json.Unmarshal(c.Args, &a); err != nil {
-			return nil, toolError{"bad arguments", http.StatusBadRequest}
+		a := struct {
+			CaseID              string
+			AmountUSD           float64
+			RecipientCommitment string
+		}{ap.CaseID, ap.AmountUSD, ap.RecipientCommitment}
+		if mr, ok := conn.(*MobileRail); ok {
+			return mr.pay(ctx, *ap, c.Verified.DelegationID)
+		}
+		if g.isPaused() {
+			return nil, toolError{"payouts are paused", http.StatusServiceUnavailable}
 		}
 		key := "pay:" + a.CaseID
 		var res struct {
@@ -31,7 +42,11 @@ func (g *Gateway) treasuryPay(conn PayoutConnector, payer *lib.Signer) ToolFunc 
 			Existing bool    `json:"existing"`
 			TxRef    *string `json:"tx_ref"`
 		}
-		if err := g.post(ctx, "/internal/payouts/reserve", map[string]string{"case_id": a.CaseID, "idempotency_key": key, "rail": conn.Rail()}, &res); err != nil {
+		if err := g.post(ctx, "/internal/payouts/reserve", map[string]any{"case_id": a.CaseID, "idempotency_key": key, "rail": conn.Rail(), "daily_cap_cents": g.dailyCapCents}, &res); err != nil {
+			var te toolError
+			if errors.As(err, &te) && te.status == http.StatusConflict && strings.Contains(te.msg, "daily payout cap") {
+				return nil, toolError{"payout refused: the daily payout cap would be exceeded", http.StatusConflict}
+			}
 			return nil, err
 		}
 		if res.Status == "sent" && res.TxRef != nil {
@@ -40,25 +55,48 @@ func (g *Gateway) treasuryPay(conn PayoutConnector, payer *lib.Signer) ToolFunc 
 		if res.Status == "pending" && res.Existing {
 			return nil, toolError{"a payout for this case is already in flight", http.StatusConflict}
 		}
-		txRef, err := conn.Pay(ctx, PayRequest{CaseID: a.CaseID, AmountUSD: a.AmountUSD, RecipientCommitment: a.RecipientCommitment, IdempotencyKey: key})
+		txRef, err := conn.Pay(ctx, PayRequest{CaseID: a.CaseID, AmountUSD: a.AmountUSD, RecipientCommitment: a.RecipientCommitment, IdempotencyKey: key,
+			Approval: *ap, DelegationID: c.Verified.DelegationID})
 		if err != nil {
-			_ = g.post(ctx, "/internal/payouts/"+res.PayoutID+"/complete", map[string]any{"status": "failed"}, nil)
-			return nil, toolError{"payout failed: " + err.Error(), http.StatusBadGateway}
-		}
-		rec := lib.NewRecord("payout.sent", g.charityDID(), a.CaseID, map[string]any{
-			"case_id": a.CaseID, "amount": a.AmountUSD, "rail": conn.Rail(), "tx_ref": txRef, "recipient_commitment": a.RecipientCommitment})
-		var logIndex *int64
-		if err := rec.Sign(payer); err == nil {
-			if ar, err := g.ledger.Append(ctx, rec); err == nil {
-				i := int64(ar.Index)
-				logIndex = &i
+			// Record the failure even if the call's own deadline is what failed, or the row stays
+			// "pending" and the case can never be retried.
+			reason := failureReason(err)
+			_ = g.post(context.WithoutCancel(ctx), "/internal/payouts/"+res.PayoutID+"/complete", map[string]any{"status": "failed", "reason": reason}, nil)
+			code := http.StatusBadGateway
+			if errors.Is(err, ErrIdentityRefused) {
+				code = http.StatusUnprocessableEntity
+			} else if errors.Is(err, ErrIdentityUnavailable) {
+				code = http.StatusServiceUnavailable
 			}
+			return nil, toolError{"payout failed: " + err.Error(), code}
+		}
+		rec := lib.NewRecord("payout.sent", g.charityDID(), a.CaseID, payoutSentBody(a.CaseID, a.AmountUSD, conn.Rail(), txRef, a.RecipientCommitment))
+		var logIndex *int64
+		// The payout has happened; if the record cannot be signed (KMS unavailable, say) or appended
+		// the payout is still completed, but say so loudly: the log is missing a payout.sent.
+		if err := rec.Sign(payer); err != nil {
+			log.Printf("gateway: payout %s sent (%s) but payout.sent could not be signed: %v", res.PayoutID, txRef, err)
+		} else if ar, err := g.ledger.Append(ctx, rec); err != nil {
+			log.Printf("gateway: payout %s sent (%s) but payout.sent could not be appended: %v", res.PayoutID, txRef, err)
+		} else {
+			i := int64(ar.Index)
+			logIndex = &i
 		}
 		if err := g.post(ctx, "/internal/payouts/"+res.PayoutID+"/complete", map[string]any{"status": "sent", "tx_ref": txRef, "log_index": logIndex}, nil); err != nil {
 			return nil, err
 		}
 		return map[string]any{"status": "sent", "tx_ref": txRef, "case_id": a.CaseID, "payout_log_index": logIndex}, nil
 	}
+}
+
+// failureReason is the text stored with a failed payout: the error, shortened. Errors on this path
+// carry no secrets (connector errors name causes, never keys or tokens).
+func failureReason(err error) string {
+	r := err.Error()
+	if len(r) > 300 {
+		r = strings.ToValidUTF8(r[:300], "")
+	}
+	return r
 }
 
 func (g *Gateway) charityDID() string {

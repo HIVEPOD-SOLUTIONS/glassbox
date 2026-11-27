@@ -70,6 +70,18 @@ func (f *fakeLog) types(subject string) []string {
 	return out
 }
 
+// body returns the body of the first record of a type about a subject.
+func (f *fakeLog) body(subject, typ string) map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, e := range f.entries {
+		if e.Record.Subject == subject && e.Record.Type == typ {
+			return e.Record.Body
+		}
+	}
+	return nil
+}
+
 type env struct {
 	t    *testing.T
 	srv  *httptest.Server
@@ -188,13 +200,16 @@ func (e *env) expect(want int, got int, body map[string]any, what string) {
 	}
 }
 
-func (e *env) publishRent() {
+func (e *env) publishRent() { e.publishRentVersion(1, "2026-01-01T00:00:00Z") }
+
+// publishRentVersion drafts, signs and publishes one version of the emergency-rent rule.
+func (e *env) publishRentVersion(version int, effective string) {
 	e.t.Helper()
 	raw, _ := os.ReadFile("../../specs/rules/emergency-rent-v3.json")
 	var rule map[string]any
 	json.Unmarshal(raw, &rule)
-	rule["version"] = 1
-	rule["effective_from"] = "2026-01-01T00:00:00Z" // the spec example takes effect in the future
+	rule["version"] = version
+	rule["effective_from"] = effective
 	rule["approved_by"] = e.lead.DID
 	rule["reason_texts"] = map[string]any{"income_too_high": "Monthly income is $300 or more."}
 	code, out := e.call("POST", "/v1/rules", staffH("stf_lead"), rule)
@@ -202,7 +217,7 @@ func (e *env) publishRent() {
 	id := out["id"].(string)
 
 	rec := lib.NewRecord("rule.publish", e.app.charityDID, "rule_emergency-rent", map[string]any{
-		"rule_id": "emergency-rent", "version": 1, "source_hash": out["source_hash"], "amount_expr": rule["amount"], "effective_from": rule["effective_from"]})
+		"rule_id": "emergency-rent", "version": version, "source_hash": out["source_hash"], "amount_expr": rule["amount"], "effective_from": rule["effective_from"]})
 	// Signed by someone other than the approving staff member: refused.
 	other := rec
 	other.Sign(lib.DevSigner("stranger"))
@@ -210,7 +225,7 @@ func (e *env) publishRent() {
 	e.expect(403, code, out, "publish signed by stranger")
 	// Tampered body: refused.
 	bad := rec
-	bad.Body = map[string]any{"rule_id": "emergency-rent", "version": 1, "source_hash": "sha256:" + string(bytes.Repeat([]byte("0"), 64)), "amount_expr": rule["amount"], "effective_from": rule["effective_from"]}
+	bad.Body = map[string]any{"rule_id": "emergency-rent", "version": version, "source_hash": "sha256:" + string(bytes.Repeat([]byte("0"), 64)), "amount_expr": rule["amount"], "effective_from": rule["effective_from"]}
 	bad.Sign(e.lead)
 	code, out = e.call("POST", "/v1/rules/"+id+"/publish", staffH("stf_lead"), bad)
 	e.expect(400, code, out, "publish with wrong source hash")
@@ -271,6 +286,10 @@ func TestEndToEndCaseFlow(t *testing.T) {
 	}
 	if got := e.log.types(caseID); len(got) != 1 || got[0] != "case.decision" {
 		t.Fatalf("log records for case: %v", got)
+	}
+	// The decision record names the programme, so a later payout can be tied to its pool from the log alone.
+	if b := e.log.body(caseID, "case.decision"); b["program"] != "emergency-rent" {
+		t.Fatalf("decision record has no programme: %v", b)
 	}
 
 	// Payout: needs a delegation and a verified recipient.

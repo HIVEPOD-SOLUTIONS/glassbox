@@ -7,6 +7,7 @@ import Link from "next/link";
 import { HeroAmount } from "@/components/amount";
 import { RecordRow } from "@/components/record-row";
 import { StaffGate } from "@/components/staff-gate";
+import { PasskeysPanel } from "@/components/passkeys-panel";
 import { BlockIcon, CheckIcon } from "@/components/icons";
 import type { LogEntry } from "@/lib/demo-data";
 import { getRules, getTreasury, recentEntries, type PublishedRule, type Treasury } from "@/lib/api";
@@ -53,7 +54,7 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
       reviewer ? staffCall<Appeal[]>("/v1/appeals").catch(() => []) : [],
     ]);
     setTreasury(t);
-    setRule(rs?.find((r) => r.status === "published") ?? null);
+    setRule(rs?.find((r) => r.in_effect) ?? rs?.find((r) => r.status === "published" && !r.scheduled) ?? null);
     setCases(c);
     setDelegations(d);
     setBlocks(b?.entries ?? []);
@@ -303,6 +304,8 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
           </ul>
         )}
       </section>
+
+      <PasskeysPanel staff={staff} />
 
       <section className="panel" aria-labelledby="blocks">
         <div className="panel-head">

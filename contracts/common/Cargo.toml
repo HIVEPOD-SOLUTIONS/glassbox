@@ -1,0 +1,12 @@
+[package]
+name = "glassbox-common"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared contract upgrade helper: the cw2 version check every Glassbox migrate entry point runs"
+
+[dependencies]
+cosmwasm-std.workspace = true
+cw2.workspace = true
+thiserror.workspace = true

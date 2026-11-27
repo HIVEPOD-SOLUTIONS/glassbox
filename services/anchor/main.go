@@ -14,9 +14,18 @@ import (
 	"time"
 
 	"glassbox/lib"
+	"glassbox/lib/secrets"
 )
 
 func main() {
+	res, err := secrets.NewResolver(context.Background(), os.Getenv, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	internal, err := res.Secret(context.Background(), "INTERNAL_TOKEN")
+	if err != nil {
+		log.Fatal(err)
+	}
 	signer, err := lib.SignerFromEnv(lib.RoleAnchor)
 	if err != nil {
 		log.Fatal(err)
@@ -41,10 +50,17 @@ func main() {
 	_ = os.MkdirAll(dataDir, 0o750)
 	var anchorer Anchorer = MockAnchorer{Path: filepath.Join(dataDir, "mockchain.jsonl")}
 	if os.Getenv("ANCHOR_CHAIN") == "me" {
-		anchorer = MEAnchorer{RPCURL: os.Getenv("ME_RPC_URL"), Contract: os.Getenv("ME_ANCHOR_CONTRACT")}
+		me, err := meAnchorerFromEnv(os.Getenv)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("anchor: ME chain %s, signing as %s, contract %s", os.Getenv("ME_CHAIN_ID"), me.Client.Address(), me.Contract)
+		anchorer = me
 	}
+	logClient := lib.NewLogClient(logURL, internal.Value())
+	logClient.TokenSource = internal
 	w := &Worker{
-		log: lib.NewLogClient(logURL, os.Getenv("INTERNAL_TOKEN")), logURL: logURL, logSigner: logSigner, signer: signer, charity: charity,
+		log: logClient, logURL: logURL, logSigner: logSigner, signer: signer, charity: charity,
 		anchorer: anchorer, every: time.Duration(lib.EnvInt("ANCHOR_EVERY_SECONDS", 300)) * time.Second,
 		minNew: uint64(lib.EnvInt("ANCHOR_EVERY_RECORDS", 100)), statePath: filepath.Join(dataDir, "state.json"), httpc: &http.Client{Timeout: 15 * time.Second},
 	}
@@ -54,6 +70,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	res.Start(ctx)
 	go func() {
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /healthz", func(rw http.ResponseWriter, _ *http.Request) { rw.Write([]byte("ok")) })

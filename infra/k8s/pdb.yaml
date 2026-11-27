@@ -1,0 +1,17 @@
+# PodDisruptionBudgets for the stateless services (two replicas each): a node drain may take one pod
+# at a time, never both. The single-replica workloads (log, anchor, gateway, chainsync) have none on
+# purpose: with one pod, minAvailable 1 would make the node undrainable, and gateway and chainsync must
+# not run two copies. They tolerate a short restart; plan node drains for them.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: api}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: api}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: web}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app: web}}

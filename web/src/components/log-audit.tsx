@@ -11,7 +11,7 @@ import { forgetPinnedHead } from "@/lib/verify";
 import { checkShown, forgetFrontier, resetVerifiedLog, verifyWholeLog, type Verified, type VerifiedLog } from "@/lib/verified-log";
 import { BlockIcon, CheckIcon, ClockIcon } from "@/components/icons";
 
-type Treasury = { donated: number; paid_out: number; programs: { id: string; donated: number }[] };
+type Treasury = { donated: number; paid_out: number; programs: { id: string; donated: number; paid_out?: number }[] };
 export type Figures = { kind: "fairness" | "models"; value: unknown } | { kind: "treasury"; value: Treasury };
 
 type Props = {

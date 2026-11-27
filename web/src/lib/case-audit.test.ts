@@ -77,18 +77,39 @@ describe("auditStaff", () => {
 
 describe("treasury recomputed from the log", () => {
   const don = (program: string, amount: number) => e("donation.received", "d", { program, amount, currency: "USD" });
-  const logT = [don("rent", 500), don("rent", 100), don("food", 50), e("payout.sent", "case_a", { amount: 150 })];
+  const dec = (caseId: string, program?: string) => e("case.decision", caseId, { outcome: "approved", amount: 100, ...(program ? { program } : {}) });
+  const pay = (caseId: string, amount: number) => e("payout.sent", caseId, { amount });
+  const logT = [don("rent", 500), don("rent", 100), don("food", 50), dec("case_a", "rent"), dec("case_b", "food"), pay("case_a", 150), pay("case_b", 20)];
 
-  it("sums donations in and payouts out", () => {
-    expect(treasuryFromLog(logT)).toEqual({ donated: 650, paid_out: 150, programs: [{ id: "food", donated: 50 }, { id: "rent", donated: 600 }] });
+  it("sums donations in and payouts out, per programme", () => {
+    expect(treasuryFromLog(logT)).toEqual({
+      donated: 650,
+      paid_out: 170,
+      programs: [{ id: "food", donated: 50, paid_out: 20 }, { id: "rent", donated: 600, paid_out: 150 }],
+    });
+  });
+
+  it("claims no per-programme payout when a payout cannot be tied to a programme", () => {
+    const old = [...logT, dec("case_old"), pay("case_old", 30)];
+    const t = treasuryFromLog(old);
+    expect(t.paid_out).toBe(200);
+    expect(t.programs.every((p) => p.paid_out === null)).toBe(true);
   });
 
   it("agrees with a matching API and names every difference otherwise", () => {
     const mine = treasuryFromLog(logT);
-    expect(treasuryDifferences({ donated: 650, paid_out: 150, programs: [{ id: "food", donated: 50 }, { id: "rent", donated: 600 }] }, mine)).toEqual([]);
-    const d = treasuryDifferences({ donated: 9000, paid_out: 150, programs: [{ id: "rent", donated: 600 }] }, mine);
+    const same = { donated: 650, paid_out: 170, programs: [{ id: "food", donated: 50, paid_out: 20 }, { id: "rent", donated: 600, paid_out: 150 }] };
+    expect(treasuryDifferences(same, mine)).toEqual([]);
+    const d = treasuryDifferences({ donated: 9000, paid_out: 170, programs: [{ id: "rent", donated: 600, paid_out: 999 }] }, mine);
     expect(d.join(" ")).toMatch(/donated 9000 vs 650/);
-    expect(d.join(" ")).toMatch(/food has logged donations the API does not list/);
-    expect(treasuryDifferences({ donated: 650, paid_out: 0, programs: [] }, mine).join(" ")).toMatch(/paid out 0 vs 150/);
+    expect(d.join(" ")).toMatch(/rent paid out 999 vs 150/);
+    expect(d.join(" ")).toMatch(/food has logged money the API does not list/);
+    expect(treasuryDifferences({ ...same, paid_out: 0 }, mine).join(" ")).toMatch(/paid out 0 vs 170/);
+  });
+
+  it("does not compare per-programme payouts it cannot tie to a programme", () => {
+    const t = treasuryFromLog([...logT, dec("case_old"), pay("case_old", 30)]);
+    const server = { donated: 650, paid_out: 200, programs: [{ id: "food", donated: 50, paid_out: 7 }, { id: "rent", donated: 600, paid_out: 7 }] };
+    expect(treasuryDifferences(server, t)).toEqual([]);
   });
 });

@@ -1,0 +1,241 @@
+package chain_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"glassbox/lib/chain"
+	"glassbox/lib/chain/chaintest"
+)
+
+const (
+	tTreasury = "tst1treasury"
+	tRcpt     = "cosmwasm1rcpt"
+)
+
+var salt16 = []byte("0123456789abcdef")
+
+func payoutJSON(cents uint64, recipient string) []byte {
+	return []byte(fmt.Sprintf(`{"amount_cents":%d,"amount":"%d0000","recipient":%q,"delegation_id":"del_1","time":"1796000000000000000"}`, cents, cents, recipient))
+}
+
+// setupPay returns a node whose treasury answers `payout` from the variable *answer ("null" until set).
+func setupPay(t *testing.T) (*chaintest.Node, *chain.Client, *[]byte) {
+	n, c := setup(t)
+	n.AddAccount(c.Address(), 1, 0)
+	answer := []byte("null")
+	n.SetSmart(tTreasury, func(q []byte) ([]byte, error) {
+		if !strings.Contains(string(q), `"payout":{"case_id":"case_42"}`) {
+			return nil, errors.New("unexpected query " + string(q))
+		}
+		return answer, nil
+	})
+	return n, c, &answer
+}
+
+func TestPayCaseSubmitsOnceWhenUnpaid(t *testing.T) {
+	n, c, _ := setupPay(t)
+	ap := approval(t, 180.5)
+	res, err := chain.PayCase(context.Background(), c, tTreasury, ap, tRcpt, salt16, "del_1")
+	if err != nil || res.Adopted || len(res.TxRef) != 64 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if txs := n.Submitted(); len(txs) != 1 || txs[0].Hash != res.TxRef {
+		t.Fatalf("txs %d", len(txs))
+	}
+	if q := n.SmartQueries(); len(q) != 1 {
+		t.Fatalf("queries: %v", q)
+	}
+}
+
+func TestPayCaseAdoptsExistingMatchingPayout(t *testing.T) {
+	n, c, answer := setupPay(t)
+	ap := approval(t, 180.5)
+	// The first attempt "times out": the node holds the transaction but does not report it.
+	n.SetNeverInclude(true)
+	_, err := chain.PayCase(context.Background(), c, tTreasury, ap, tRcpt, salt16, "del_1")
+	var ni *chain.NotIncludedError
+	if !errors.As(err, &ni) {
+		t.Fatalf("first attempt: %v", err)
+	}
+	if len(n.Submitted()) != 1 {
+		t.Fatal("first attempt did not submit")
+	}
+	first := n.Submitted()[0].Hash
+	// The transaction lands late: the chain now shows the payout.
+	n.SetNeverInclude(false)
+	*answer = payoutJSON(18050, tRcpt)
+	res, err := chain.PayCase(context.Background(), c, tTreasury, ap, tRcpt, salt16, "del_1")
+	if err != nil || !res.Adopted || res.TxRef != first {
+		t.Fatalf("retry: %+v %v (want ref %s)", res, err, first)
+	}
+	if len(n.Submitted()) != 1 {
+		t.Fatalf("the retry submitted again: %d txs", len(n.Submitted()))
+	}
+}
+
+// The transaction lands while PayCase is still waiting: the second look after the timeout finds it.
+func TestPayCaseAdoptsAfterInclusionFailure(t *testing.T) {
+	n, c, answer := setupPay(t)
+	ap := approval(t, 180.5)
+	n.SetNeverInclude(true)
+	calls := 0
+	n.SetSmart(tTreasury, func(q []byte) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return []byte("null"), nil
+		}
+		// by the second look the tx was included (called under the node's lock: set the field directly)
+		n.NeverInclude = false
+		*answer = payoutJSON(18050, tRcpt)
+		return *answer, nil
+	})
+	res, err := chain.PayCase(context.Background(), c, tTreasury, ap, tRcpt, salt16, "del_1")
+	if err != nil || !res.Adopted || res.TxRef != n.Submitted()[0].Hash || len(n.Submitted()) != 1 {
+		t.Fatalf("%+v %v txs=%d", res, err, len(n.Submitted()))
+	}
+}
+
+func TestPayCaseMismatchNeverSubmits(t *testing.T) {
+	for name, existing := range map[string][]byte{
+		"other recipient": payoutJSON(18050, "cosmwasm1someoneelse"),
+		"other amount":    payoutJSON(18000, tRcpt),
+	} {
+		t.Run(name, func(t *testing.T) {
+			n, c, answer := setupPay(t)
+			*answer = existing
+			_, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+			var me *chain.PayoutMismatchError
+			if !errors.Is(err, chain.ErrPayoutMismatch) || !errors.As(err, &me) || me.WantCents != 18050 {
+				t.Fatalf("err = %v", err)
+			}
+			if len(n.Submitted()) != 0 {
+				t.Fatal("submitted despite a different payout on chain")
+			}
+		})
+	}
+}
+
+func TestPayCaseMismatchAfterFailureAndQueryErrors(t *testing.T) {
+	// A payout for another recipient shows up after our attempt failed: distinct error.
+	n, c, answer := setupPay(t)
+	calls := 0
+	n.SetSmart(tTreasury, func(q []byte) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return []byte("null"), nil
+		}
+		*answer = payoutJSON(18050, "cosmwasm1someoneelse")
+		return *answer, nil
+	})
+	n.DeliverCode, n.DeliverLog = 5, "case case_42 has already been paid"
+	_, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	if !errors.Is(err, chain.ErrPayoutMismatch) || len(n.Submitted()) != 1 {
+		t.Fatalf("%v txs=%d", err, len(n.Submitted()))
+	}
+
+	// The chain cannot be asked: do not submit.
+	n2, c2, _ := setupPay(t)
+	n2.SetSmart(tTreasury, func([]byte) ([]byte, error) { return nil, errors.New("node is down") })
+	if _, err := chain.PayCase(context.Background(), c2, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1"); err == nil || len(n2.Submitted()) != 0 {
+		t.Fatalf("%v txs=%d", err, len(n2.Submitted()))
+	}
+}
+
+func TestPayCaseFailedInBlockUnpaidIsRetryable(t *testing.T) {
+	n, c, _ := setupPay(t)
+	n.DeliverCode, n.DeliverLog = 5, "approval has expired"
+	_, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	if err == nil || !strings.Contains(err.Error(), "approval has expired") || errors.Is(err, chain.ErrPayoutMismatch) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestPayCasePaidButTxNotFound(t *testing.T) {
+	n, c, answer := setupPay(t)
+	*answer = payoutJSON(18050, tRcpt) // paid, but this node has no transaction with the event
+	_, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	if !errors.Is(err, chain.ErrPayoutTxNotFound) || len(n.Submitted()) != 0 {
+		t.Fatalf("%v", err)
+	}
+}
+
+// paidOnChain makes the node hold a successful Pay transaction for case_42 and answer the payout
+// query with it, as the chain would after the transaction was included.
+func paidOnChain(t *testing.T, n *chaintest.Node, c *chain.Client, answer *[]byte) string {
+	t.Helper()
+	hash, err := c.Execute(context.Background(), tTreasury, []byte(`{"pay":{"case_id":"case_42","recipient":"`+tRcpt+`"}}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	*answer = payoutJSON(18050, tRcpt)
+	return hash
+}
+
+func TestPayCaseFindsThePayoutByTheCaseIDAttribute(t *testing.T) {
+	n, c, answer := setupPay(t)
+	first := paidOnChain(t, n, c, answer)
+	// many unrelated executions of the treasury must not matter to the lookup
+	for i := 0; i < 7; i++ {
+		if _, err := c.Execute(context.Background(), tTreasury, []byte(fmt.Sprintf(`{"pay":{"case_id":"other_%d","recipient":"r"}}`, i)), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := len(n.Submitted())
+	res, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	if err != nil || !res.Adopted || res.TxRef != first || len(n.Submitted()) != before {
+		t.Fatalf("%+v %v", res, err)
+	}
+	// exactly one indexed search, in the form the SDK 0.47 gateway accepts, and no scan
+	if got := n.SearchLog(); len(got) != 1 || got[0] != "wasm.case_id=case_42" {
+		t.Fatalf("searches: %v", got)
+	}
+}
+
+func TestPayCaseFallsBackToScanningForAnOldInstance(t *testing.T) {
+	n, c, answer := setupPay(t)
+	n.OldTreasury = true // no case_id attribute on the wasm event
+	first := paidOnChain(t, n, c, answer)
+	res, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	if err != nil || !res.Adopted || res.TxRef != first {
+		t.Fatalf("%+v %v", res, err)
+	}
+	got := n.SearchLog()
+	if len(got) != 2 || got[0] != "wasm.case_id=case_42" || got[1] != "execute._contract_address="+tTreasury {
+		t.Fatalf("searches: %v", got)
+	}
+}
+
+// Any contract may emit a `wasm` event with a case_id attribute: only the treasury's counts.
+func TestPayoutLookupIgnoresOtherContractsAttributes(t *testing.T) {
+	n, c, answer := setupPay(t)
+	if _, err := c.Execute(context.Background(), "tst1other", []byte(`{"pay":{"case_id":"case_42","recipient":"x"}}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	*answer = payoutJSON(18050, tRcpt) // paid on chain, but only the other contract's tx carries the attribute
+	_, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	if !errors.Is(err, chain.ErrPayoutTxNotFound) || len(n.Submitted()) != 1 {
+		t.Fatalf("%v txs=%d", err, len(n.Submitted()))
+	}
+}
+
+func TestFindPayoutTxsWithACaseIDTheSearchCannotExpress(t *testing.T) {
+	n, c := setup(t)
+	n.AddAccount(c.Address(), 1, 0)
+	n.OldTreasury = true
+	hash, err := c.Execute(context.Background(), tTreasury, []byte(`{"pay":{"case_id":"case 1","recipient":"r"}}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txs, err := chain.FindPayoutTxs(context.Background(), c, tTreasury, "case 1")
+	if err != nil || len(txs) != 1 || txs[0].Hash != hash {
+		t.Fatalf("%v %v", txs, err)
+	}
+	// the value never reached the REST search; only the scan ran
+	if got := n.SearchLog(); len(got) != 1 || got[0] != "execute._contract_address="+tTreasury {
+		t.Fatalf("searches: %v", got)
+	}
+}

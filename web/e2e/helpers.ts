@@ -12,3 +12,17 @@ export async function tamperWithEntries(page: Page, index = 3) {
     await route.fulfill({ response: res, json: body });
   });
 }
+
+import { expect } from "@playwright/test";
+
+export const staffId = process.env.E2E_STAFF_ID ?? "stf_lead";
+export const staffToken = process.env.E2E_STAFF_TOKEN ?? "dev-staff-token";
+
+/** Open a staff page and sign in through the form, as a person would. */
+export async function staffSignIn(page: Page, path = "/charity") {
+  await page.goto(path);
+  await page.getByLabel("Staff ID").fill(staffId);
+  await page.getByLabel("Access token").fill(staffToken);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByLabel("Staff ID")).toHaveCount(0);
+}

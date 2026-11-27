@@ -34,7 +34,7 @@ var RecordTypes = map[string]bool{
 	"delegation.grant": true, "delegation.revoke": true, "agent.action": true,
 	"gateway.block": true, "payout.sent": true, "appeal.opened": true,
 	"appeal.resolved": true, "model.manifest": true, "inference.receipt": true,
-	"checkpoint.anchor": true,
+	"checkpoint.anchor": true, "treasury.admin": true,
 }
 
 var (
@@ -62,6 +62,14 @@ func (r Record) signingBytes() ([]byte, error) {
 	return JCS(m)
 }
 
+// SigningSize is the length in bytes of the message that Sign signs (the JCS form of the envelope
+// without sig, with Signer as currently set). AWS KMS Ed25519 keys sign at most 4096 bytes, so
+// callers and tests use it to check a record fits (see docs/kms.md).
+func (r Record) SigningSize() (int, error) {
+	b, err := r.signingBytes()
+	return len(b), err
+}
+
 // Sign sets Signer and Sig.
 func (r *Record) Sign(s *Signer) error {
 	r.Signer = s.DID
@@ -69,7 +77,11 @@ func (r *Record) Sign(s *Signer) error {
 	if err != nil {
 		return err
 	}
-	r.Sig = s.Sign(msg)
+	sig, err := s.SignE(msg)
+	if err != nil {
+		return fmt.Errorf("sign %s record: %w", r.Type, err)
+	}
+	r.Sig = sig
 	return nil
 }
 

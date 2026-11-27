@@ -1,0 +1,80 @@
+output "key_arns" {
+  description = "ARN of every KMS key, by name."
+  value       = local.key_arns
+}
+
+output "key_aliases" {
+  description = "Alias of every KMS key, by name. Use these as the GLASSBOX_<ROLE>_KMS_KEY / ME_*_KMS_KEY values."
+  value = merge(
+    { for k, v in aws_kms_alias.signing : k => v.name },
+    { for k, v in aws_kms_alias.wrap : k => v.name },
+  )
+}
+
+output "service_env" {
+  description = "Environment variable to alias, for infra/k8s/config.yaml (key ids are not secret)."
+  value = {
+    GLASSBOX_KEY_PROVIDER      = "aws-kms"
+    GLASSBOX_LOG_KMS_KEY       = aws_kms_alias.signing["log"].name
+    GLASSBOX_API_KMS_KEY       = aws_kms_alias.signing["api"].name
+    GLASSBOX_RULES_KMS_KEY     = aws_kms_alias.signing["rules"].name
+    GLASSBOX_GATEWAY_KMS_KEY   = aws_kms_alias.signing["gateway"].name
+    GLASSBOX_PAYOUT_KMS_KEY    = aws_kms_alias.signing["payout"].name
+    GLASSBOX_ANCHOR_KMS_KEY    = aws_kms_alias.signing["anchor"].name
+    GLASSBOX_VAULT_KMS_KEY     = aws_kms_alias.wrap["vault"].name
+    GLASSBOX_CHARITY_KMS_KEY   = aws_kms_alias.wrap["charity-wrap"].name
+    ME_OPERATOR_KMS_KEY        = aws_kms_alias.signing["me-operator"].name
+    ME_AGENT_KMS_KEY           = aws_kms_alias.signing["me-agent"].name
+    ME_ADMIN_KMS_KEY           = aws_kms_alias.signing["me-admin"].name
+    ME_FUNDER_KMS_KEY          = aws_kms_alias.signing["me-funder"].name
+    GLASSBOX_CHAINSYNC_KMS_KEY = aws_kms_alias.signing["chainsync"].name
+    GLASSBOX_SECRETS_PROVIDER  = "aws-secretsmanager"
+    INTERNAL_TOKEN_SECRET_ID   = aws_secretsmanager_secret.this["internal-token"].arn
+    STAFF_TOKEN_SECRET_ID      = aws_secretsmanager_secret.this["staff-token"].arn
+    DATABASE_URL_SECRET_ID     = aws_secretsmanager_secret.this["database-url"].arn
+  }
+}
+
+output "secret_arns" {
+  description = "ARN of every Secrets Manager secret shell, by name. Set their values out of band (aws secretsmanager put-secret-value)."
+  value       = { for k, v in aws_secretsmanager_secret.this : k => v.arn }
+}
+
+output "service_role_arns" {
+  description = "IRSA role ARN per service (annotate the Kubernetes service account with eks.amazonaws.com/role-arn). Empty when oidc_provider_arn is null."
+  value       = { for k, v in aws_iam_role.service : k => v.arn }
+}
+
+output "service_policy_arns" {
+  description = "Least-privilege IAM policy ARN per service, whether or not a role was created for it."
+  value       = { for k, v in aws_iam_policy.service : k => v.arn }
+}
+
+output "wrap_once_policy_arn" {
+  description = "Policy for the one-time keyctl wrap commands; attach it to the operator's role, wrap, then detach."
+  value       = aws_iam_policy.wrap_once.arn
+}
+
+output "keyctl_did_commands" {
+  description = "Run these once (AWS_REGION set, an identity allowed kms:GetPublicKey) to get each Ed25519 key's did:key: the log's LOG_ALLOWED_SIGNERS and the anchor's LOG_SIGNER_DID come from them. The charity key is left out: CHARITY_DID is printed by keyctl wrap-charity-seed."
+  value = [
+    for k in sort(keys(local.ed25519_keys)) :
+    "go run glassbox/lib/kms/cmd/keyctl did --key ${aws_kms_alias.signing[k].name}" if k != "charity"
+  ]
+}
+
+output "keyctl_address_commands" {
+  description = "Run these once to get each chain account's address; replace <bech32 prefix> with the ME chain's prefix (ME_BECH32_PREFIX)."
+  value = [
+    for k in sort(keys(local.secp256k1_keys)) :
+    "go run glassbox/lib/kms/cmd/keyctl address --key ${aws_kms_alias.signing[k].name} --prefix <bech32 prefix>"
+  ]
+}
+
+output "keyctl_wrap_commands" {
+  description = "Run each ONCE per environment and store the printed ciphertext (GLASSBOX_VAULT_KEY_CIPHERTEXT, GLASSBOX_CHARITY_SEED_CIPHERTEXT). Running again creates a different key."
+  value = [
+    "go run glassbox/lib/kms/cmd/keyctl wrap-vault-key --key ${aws_kms_alias.wrap["vault"].name}",
+    "go run glassbox/lib/kms/cmd/keyctl wrap-charity-seed --key ${aws_kms_alias.wrap["charity-wrap"].name}",
+  ]
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -43,6 +44,17 @@ func (a *App) activeRule(ctx context.Context, tx pgx.Tx, ruleID string) (rowID s
 		}
 	}
 	return "", nil, fail(http.StatusUnprocessableEntity, "no published rule for programme %q", ruleID)
+}
+
+// retireSuperseded retires the published versions that the newest in-effect version replaces.
+func (a *App) retireSuperseded(ctx context.Context, tx pgx.Tx, ruleID string) error {
+	_, inEffect, err := a.activeRule(ctx, tx, ruleID)
+	if err != nil {
+		return nil // nothing is in effect yet, so nothing is superseded
+	}
+	_, err = tx.Exec(ctx, `UPDATE rules SET status='retired' WHERE charity_id=$1 AND rule_id=$2 AND status='published' AND version < $3`,
+		a.charityID, ruleID, inEffect.def.Version)
+	return err
 }
 
 // ---- rules ----
@@ -126,10 +138,12 @@ func (a *App) publishRule(w http.ResponseWriter, r *http.Request, s Staff) error
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(r.Context(), `UPDATE rules SET status='retired' WHERE charity_id=$1 AND rule_id=$2 AND status='published'`, a.charityID, c.def.RuleID); err != nil {
+		if _, err := tx.Exec(r.Context(), `UPDATE rules SET status='published', approved_by=$2, sig=$3, log_index=$4 WHERE id=$1`, id, s.ID, rec.Sig, int64(res.Index)); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(r.Context(), `UPDATE rules SET status='published', approved_by=$2, sig=$3, log_index=$4 WHERE id=$1`, id, s.ID, rec.Sig, int64(res.Index)); err != nil {
+		// A version is retired only when a newer one is already in effect. A rule published for a
+		// future date leaves the current one in force until then, so nothing stops in between.
+		if err := a.retireSuperseded(r.Context(), tx, c.def.RuleID); err != nil {
 			return err
 		}
 		out = map[string]any{"id": id, "status": "published", "log_index": res.Index, "leaf_hash": res.LeafHash}
@@ -152,6 +166,10 @@ func (a *App) listRules(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		defer rows.Close()
+		// The newest published version that has taken effect is the one deciding today; a published
+		// version dated later is scheduled and changes nothing yet.
+		effective := map[string]int{}
+		var starts []time.Time
 		for rows.Next() {
 			var id, ruleID, status, approver, sig string
 			var version int
@@ -160,8 +178,21 @@ func (a *App) listRules(w http.ResponseWriter, r *http.Request) error {
 			if err := rows.Scan(&id, &ruleID, &version, &body, &status, &approver, &sig, &idx); err != nil {
 				return err
 			}
+			start := time.Time{}
+			if pc, err := ParseRule(body); err == nil {
+				start, _ = time.Parse(time.RFC3339, pc.def.EffectiveFrom)
+			}
+			if status == "published" && !start.After(time.Now()) && version > effective[ruleID] {
+				effective[ruleID] = version
+			}
+			starts = append(starts, start)
 			out = append(out, map[string]any{"id": id, "rule_id": ruleID, "version": version, "status": status, "approved_by": approver,
 				"sig": sig, "log_index": idx, "rule": json.RawMessage(body), "source_hash": lib.SHA256Hex(mustJCS(body))})
+		}
+		for i, o := range out {
+			published := o["status"] == "published"
+			o["in_effect"] = published && o["version"] == effective[o["rule_id"].(string)]
+			o["scheduled"] = published && starts[i].After(time.Now())
 		}
 		return rows.Err()
 	})
@@ -206,9 +237,22 @@ func (a *App) createApplication(w http.ResponseWriter, r *http.Request) error {
 		Phone   string         `json:"phone"`
 		Name    string         `json:"name"`
 		Facts   map[string]any `json:"facts"`
+		// PayoutAddress is an optional chain address. When present it is what the treasury
+		// contract pays, and what the approval's recipient commitment binds.
+		PayoutAddress *string `json:"payout_address"`
 	}
 	if !lib.ReadJSON(w, r, &in) {
 		return nil
+	}
+	var payoutAddr *string
+	if in.PayoutAddress != nil {
+		if err := validatePayoutAddress(*in.PayoutAddress); err != nil {
+			return err
+		}
+		if err := a.checkPayoutIdentity(r.Context(), *in.PayoutAddress); err != nil {
+			return err
+		}
+		payoutAddr = in.PayoutAddress
 	}
 	if in.Channel == "" {
 		in.Channel = "web"
@@ -237,8 +281,8 @@ func (a *App) createApplication(w http.ResponseWriter, r *http.Request) error {
 			facts, _ = json.Marshal(in.Facts)
 			status = "facts_pending"
 		}
-		if _, err := tx.Exec(r.Context(), `INSERT INTO recipients (id, charity_id, phone_enc, name_enc, salt_enc) VALUES ($1,$2,$3,$4,$5)`,
-			rcpID, a.charityID, a.vault.Seal([]byte(in.Phone), rcpID), a.vault.Seal([]byte(in.Name), rcpID), a.vault.Seal(salt, rcpID)); err != nil {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO recipients (id, charity_id, phone_enc, name_enc, salt_enc, payout_address) VALUES ($1,$2,$3,$4,$5,$6)`,
+			rcpID, a.charityID, a.vault.Seal([]byte(in.Phone), rcpID), a.vault.Seal([]byte(in.Name), rcpID), a.vault.Seal(salt, rcpID), payoutAddr); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO applications (id, charity_id, recipient_id, channel, status, program, access_token_hash) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
@@ -467,7 +511,7 @@ func (a *App) isInternalOrStaff(r *http.Request) bool {
 	if tok == "" {
 		return false
 	}
-	return (a.internalTk != "" && tok == a.internalTk)
+	return a.internalSrc.Match(tok)
 }
 
 func cutBearer(h string) (string, bool) {
@@ -492,6 +536,12 @@ func (a *App) completeDecision(ctx context.Context, tx pgx.Tx, d *decisionRow, t
 			merged["rule"] = c.def.RuleID + "@" + itoa(c.def.Version)
 			merged["rule_id"], merged["rule_version"] = c.def.RuleID, c.def.Version
 		}
+		// The programme goes on the record so anyone can tell which pool a later payout drew on.
+		var program string
+		if err := tx.QueryRow(ctx, `SELECT program FROM applications WHERE id=$1`, d.AppID).Scan(&program); err != nil {
+			return err
+		}
+		merged["program"] = program
 		var fh *string
 		_ = tx.QueryRow(ctx, `SELECT facts_hash FROM facts WHERE application_id=$1`, d.AppID).Scan(&fh)
 		if fh != nil {
@@ -501,13 +551,7 @@ func (a *App) completeDecision(ctx context.Context, tx pgx.Tx, d *decisionRow, t
 			merged[k] = v
 		}
 		extra = merged
-		body := map[string]any{"case_id": d.AppID, "outcome": d.Outcome, "reason_code": d.ReasonCode, "needs_human": d.NeedsHuman && d.ReviewedBy == ""}
-		if d.Amount > 0 {
-			body["amount"] = d.Amount
-		}
-		for k, v := range extra {
-			body[k] = v
-		}
+		body := decisionRecordBody(*d, extra)
 		prev := ""
 		if d.LeafHash != "" {
 			prev = d.LeafHash
@@ -536,18 +580,99 @@ func (a *App) completeDecision(ctx context.Context, tx pgx.Tx, d *decisionRow, t
 
 func itoa(i int) string { return strconv.Itoa(i) }
 
-// commitment is SHA-256(salt || recipient_internal_id || case_id) (spec 5.2).
+// commitment is SHA-256(salt || recipient || case_id) (spec 5.2). The middle input is the
+// recipient's chain payout address when one is set, because the treasury contract recomputes the
+// commitment from the revealed address; otherwise it is the internal recipient row id.
+//
+// The recipient row is locked FOR SHARE so a concurrent payout-address change (which takes the
+// row FOR UPDATE and then checks for approvals) either finishes first, and this sees the new
+// address, or waits and then finds this approval and is refused.
 func (a *App) commitment(ctx context.Context, tx pgx.Tx, appID string) (string, error) {
-	var rcpID string
-	var saltEnc []byte
-	if err := tx.QueryRow(ctx, `SELECT r.id, r.salt_enc FROM applications ap JOIN recipients r ON r.id=ap.recipient_id WHERE ap.id=$1`, appID).Scan(&rcpID, &saltEnc); err != nil {
-		return "", err
-	}
-	salt, err := a.vault.Open(saltEnc, rcpID)
+	salt, middle, err := a.recipientCommitmentInputs(ctx, tx, appID, true)
 	if err != nil {
 		return "", err
 	}
-	return lib.SHA256Hex(append(append(append([]byte{}, salt...), rcpID...), appID...)), nil
+	return lib.SHA256Hex(append(append(append([]byte{}, salt...), middle...), appID...)), nil
+}
+
+// recipientCommitmentInputs returns the salt and the commitment's middle input for a case.
+func (a *App) recipientCommitmentInputs(ctx context.Context, tx pgx.Tx, appID string, lock bool) (salt, middle []byte, err error) {
+	q := `SELECT r.id, r.salt_enc, r.payout_address FROM applications ap JOIN recipients r ON r.id=ap.recipient_id WHERE ap.id=$1`
+	if lock {
+		q += ` FOR SHARE OF r`
+	}
+	var rcpID string
+	var saltEnc []byte
+	var addr *string
+	if err := tx.QueryRow(ctx, q, appID).Scan(&rcpID, &saltEnc, &addr); err != nil {
+		return nil, nil, err
+	}
+	salt, err = a.vault.Open(saltEnc, rcpID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if addr != nil {
+		return salt, []byte(*addr), nil
+	}
+	return salt, []byte(rcpID), nil
+}
+
+var payoutAddressRE = regexp.MustCompile(`^[a-z0-9]{1,83}1[a-z0-9]{6,}$`)
+
+// validatePayoutAddress checks the shape of a bech32-style chain address. It cannot know which
+// chain's prefix is right (that is deployment configuration); the contract and the connector
+// reject an address the chain does not accept.
+func validatePayoutAddress(s string) error {
+	const msg = "payout_address must be a chain address: lowercase letters and digits only, no spaces, at most 128 characters"
+	if s == "" || len(s) > 128 || !payoutAddressRE.MatchString(s) {
+		return fail(http.StatusBadRequest, "%s", msg)
+	}
+	return nil
+}
+
+// setPayoutAddress lets the applicant add or correct their payout address, until an approval
+// exists. After that the commitment in the signed approval is fixed, so a change is refused.
+func (a *App) setPayoutAddress(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		PayoutAddress string `json:"payout_address"`
+	}
+	if !lib.ReadJSON(w, r, &in) {
+		return nil
+	}
+	if err := validatePayoutAddress(in.PayoutAddress); err != nil {
+		return err
+	}
+	if err := a.checkPayoutIdentity(r.Context(), in.PayoutAddress); err != nil {
+		return err
+	}
+	appID := r.PathValue("id")
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		if err := a.applicantOwns(r, tx, appID); err != nil {
+			return err
+		}
+		var rcpID string
+		var cur *string
+		if err := tx.QueryRow(r.Context(), `SELECT r.id, r.payout_address FROM applications ap JOIN recipients r ON r.id=ap.recipient_id WHERE ap.id=$1 FOR UPDATE OF r`, appID).Scan(&rcpID, &cur); err != nil {
+			return err
+		}
+		if cur != nil && *cur == in.PayoutAddress {
+			return nil
+		}
+		var n int
+		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM approvals a JOIN decisions d ON d.id=a.decision_id WHERE d.application_id=$1`, appID).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return fail(http.StatusConflict, "a payout approval has already been issued for this case, so the payout address can no longer change")
+		}
+		_, err := tx.Exec(r.Context(), `UPDATE recipients SET payout_address=$2 WHERE id=$1`, rcpID, in.PayoutAddress)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	lib.WriteJSON(w, http.StatusOK, map[string]string{"payout_address": in.PayoutAddress})
+	return nil
 }
 
 type Approval = lib.Approval
@@ -726,7 +851,7 @@ func (a *App) openAppeal(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.Exec(r.Context(), `UPDATE applications SET status='appeal' WHERE id=$1`, appID); err != nil {
 			return err
 		}
-		idx, _, err = a.record(r.Context(), a.apiKey, "appeal.opened", appID, map[string]any{"case_id": appID, "appeal_id": id, "reason_code": d.ReasonCode}, "")
+		idx, _, err = a.record(r.Context(), a.apiKey, "appeal.opened", appID, appealOpenedBody(appID, id, d.ReasonCode), "")
 		if err != nil {
 			return err
 		}
@@ -793,10 +918,7 @@ func (a *App) resolveAppeal(w http.ResponseWriter, r *http.Request, s Staff) err
 		if err != nil {
 			return err
 		}
-		body := map[string]any{"case_id": appID, "appeal_id": r.PathValue("id"), "reviewer_role": s.Role, "reviewer": s.ID, "outcome": in.Outcome, "reason_code": d.ReasonCode}
-		if in.Outcome == "overturned" {
-			body["amount"] = in.AmountUSD
-		}
+		body := appealResolvedBody(appID, r.PathValue("id"), s, in.Outcome, d.ReasonCode, in.AmountUSD)
 		var leaf string
 		idx, leaf, err = a.record(r.Context(), a.apiKey, "appeal.resolved", appID, body, d.LeafHash)
 		if err != nil {

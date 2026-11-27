@@ -1,9 +1,12 @@
-# Sandbox profile for the sms.send tool. SMS_PROVIDER=simulator keeps messages in memory.
+# Sandbox profile for the sms.send tool. SMS_PROVIDER=simulator (the default) keeps messages in memory
+# and makes no network calls. SMS_PROVIDER=aws-sns publishes through Amazon SNS using the gateway's
+# own AWS credentials (IRSA role: sns:Publish only), so no provider secret is declared.
+# Replace REGION with the deployment's AWS region (the host the SDK resolves is sns.<region>.amazonaws.com).
 tool: sms.send
 image: ghcr.io/glassbox/tools/sms-send@sha256:REPLACE_WITH_DIGEST
 runtime: runsc
-network: ["api.africastalking.com:443"]
+network: ["sns.REGION.amazonaws.com:443"]
 filesystem: read_only
-secrets: ["sms_api_key"]
+secrets: []
 timeout_s: 10
 memory_mb: 128

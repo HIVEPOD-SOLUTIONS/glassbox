@@ -15,15 +15,27 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
 	"time"
 
 	"glassbox/lib"
+	"glassbox/lib/secrets"
 )
 
 func main() {
+	ctx := context.Background()
+	res, err := secrets.NewResolver(ctx, os.Getenv, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	internalSrc, err := res.Secret(ctx, "INTERNAL_TOKEN")
+	if err != nil {
+		log.Fatal(err)
+	}
+	res.Start(ctx)
 	signer, err := lib.SignerFromEnv(lib.RoleGateway)
 	if err != nil {
 		log.Fatal(err)
@@ -36,33 +48,73 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	internal := os.Getenv("INTERNAL_TOKEN")
+	internal := internalSrc.Value()
 	if internal == "" && os.Getenv("GLASSBOX_DEV_KEYS") != "1" {
 		log.Fatal("INTERNAL_TOKEN must be set")
 	}
+	ledger := lib.NewLogClient(lib.EnvOr("LOG_URL", "http://localhost:8081"), internal)
+	ledger.TokenSource = internalSrc
 	g := &Gateway{
-		manifests: manifests, signer: signer, internal: internal, now: time.Now,
-		ledger: lib.NewLogClient(lib.EnvOr("LOG_URL", "http://localhost:8081"), internal),
+		manifests: manifests, signer: signer, internal: internal, internalSrc: internalSrc, now: time.Now,
+		ledger: ledger,
 		apiURL: lib.EnvOr("API_URL", "http://localhost:8080"), httpc: &http.Client{Timeout: 20 * time.Second},
 		revoked: map[string]time.Time{}, revokeTTL: 5 * time.Second,
 	}
-	var conn PayoutConnector = SimulatedConnector{}
-	if os.Getenv("PAYOUT_RAIL") == "me" {
-		conn = MEConnector{RPCURL: os.Getenv("ME_RPC_URL"), Contract: os.Getenv("ME_TREASURY_CONTRACT")}
+	g.payer = payer
+	g.pausedFile = os.Getenv("PAYOUT_PAUSED_FILE")
+	if g.dailyCapCents, err = parseDailyCap(os.Getenv("PAYOUT_DAILY_CAP_USD")); err != nil {
+		log.Fatal(err)
 	}
-	outbox := &SMSOutbox{}
+	var conn PayoutConnector = SimulatedConnector{}
+	var mobile *MobileRail
+	switch rail := os.Getenv("PAYOUT_RAIL"); {
+	case rail == "" || rail == "simulated" || rail == "me":
+	case isMobileSelection(rail):
+		// Asynchronous rails settle later: a worker polls the providers and webhooks prompt it.
+		mobile, err = mobileRailFromEnv(ctx, os.Getenv, res, g, internalSrc)
+		if err != nil {
+			log.Fatal(err)
+		}
+		conn = mobile
+		tick := 5 * time.Second
+		go mobile.Run(ctx, tick)
+	default:
+		log.Fatalf("PAYOUT_RAIL=%q is not a rail (simulated, me, simulated-async, mpesa, mtn-momo, flutterwave, paystack)", rail)
+	}
+	if os.Getenv("PAYOUT_RAIL") == "me" {
+		// Misconfiguration must stop the gateway now, not at the first payout.
+		me, err := meConnectorFromEnv(os.Getenv, g.apiURL, internal)
+		if err != nil {
+			log.Fatal(err)
+		}
+		me.TokenSource = internalSrc
+		log.Printf("gateway: ME payouts sign as %s", me.Chain.Address())
+		conn = me
+	}
+	sms, err := SMSSenderFromEnv(ctx, os.Getenv)
+	if err != nil {
+		log.Fatal(err) // a bad SMS config must stop the gateway now, not at the first text
+	}
+	// Every provider sits behind the resolver: the agent names a case, never a number.
+	resolving := &ResolvingSMS{Inner: sms, Resolve: g.resolveSMSRecipient}
 	g.runner = NewBuiltinRunner(map[string]ToolFunc{
 		"treasury.pay":     g.treasuryPay(conn, payer),
-		"sms.send":         outbox.send,
+		"sms.send":         resolving.Send,
 		"facts.save_draft": g.saveDraftFacts,
 		"approval.pending": g.pendingApprovals,
 		"case.status":      g.caseStatus,
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/", g.Routes())
-	if os.Getenv("SMS_PROVIDER") == "" || os.Getenv("SMS_PROVIDER") == "simulator" {
-		mux.HandleFunc("GET /sms/outbox", lib.BearerAuth(internal, outbox.handle))
+	if mobile != nil {
+		mobile.Mount(mux) // provider webhooks: authenticated by each provider's own scheme, not the internal token
 	}
-	log.Printf("gateway: %d tool(s), signer %s, payout rail %s", len(manifests), signer.DID, conn.Rail())
+	if sim, ok := sms.(*SimulatorSMS); ok {
+		mux.HandleFunc("GET /sms/outbox", lib.BearerAuthSource(internalSrc, sim.Outbox.handle))
+	}
+	log.Printf("gateway: %d tool(s), signer %s, payout rail %s, sms provider %s", len(manifests), signer.DID, conn.Rail(), sms.Provider())
+	if g.pausedFile != "" || g.dailyCapCents > 0 {
+		log.Printf("gateway: payout kill switch file %q, daily cap %d cents (0 = none)", g.pausedFile, g.dailyCapCents)
+	}
 	lib.Serve("gateway", lib.EnvOr("GATEWAY_ADDR", ":8082"), mux)
 }

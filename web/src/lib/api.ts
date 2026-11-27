@@ -62,6 +62,10 @@ export type PublishedRule = {
   rule_id: string;
   version: number;
   status: "published" | "retired";
+  /** The version deciding today: the newest published one that has taken effect. */
+  in_effect?: boolean;
+  /** Published for a later date; changes nothing yet. */
+  scheduled?: boolean;
   approved_by: string;
   sig: string;
   log_index: number | null;
@@ -115,7 +119,7 @@ export type Tracking = {
   anchor: LogEntry | null;
   approvals?: SignedApproval[];
 };
-export type Charity = { id: string; name: string; root_did: string; rules_did: string; api_did: string };
+export type Charity = { id: string; name: string; root_did: string; rules_did: string; api_did: string; chain_payouts?: boolean };
 export type ConsistencyProof = { from: number; to: number; from_root: string; to_root: string; proof: string[] };
 
 export const getTreasury = () => get<Treasury>(API_BASE, "/v1/treasury");

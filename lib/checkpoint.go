@@ -20,10 +20,25 @@ func checkpointNote(logID string, size uint64, root, ts string) string {
 	return fmt.Sprintf("glassbox-log/%s\n%d\n%s\n%s\n", logID, size, root, ts)
 }
 
+// SignCheckpoint is for local keys (tests, development) and panics if signing fails, which only
+// a KMS-backed signer can do. The log service uses SignCheckpointE.
 func SignCheckpoint(s *Signer, logID string, size uint64, root []byte, ts string) Checkpoint {
+	cp, err := SignCheckpointE(s, logID, size, root, ts)
+	if err != nil {
+		panic(err)
+	}
+	return cp
+}
+
+// SignCheckpointE signs a checkpoint note and returns any signing error.
+func SignCheckpointE(s *Signer, logID string, size uint64, root []byte, ts string) (Checkpoint, error) {
 	rootStr := HashString(root)
 	note := checkpointNote(logID, size, rootStr, ts)
-	return Checkpoint{LogID: logID, Size: size, Root: rootStr, TS: ts, Signer: s.DID, Sig: s.Sign([]byte(note)), Note: note}
+	sig, err := s.SignE([]byte(note))
+	if err != nil {
+		return Checkpoint{}, fmt.Errorf("sign checkpoint: %w", err)
+	}
+	return Checkpoint{LogID: logID, Size: size, Root: rootStr, TS: ts, Signer: s.DID, Sig: sig, Note: note}, nil
 }
 
 // Verify checks the signature, and that the note matches the fields.

@@ -19,6 +19,8 @@ import httpx
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from . import secretstore
+
 # ---- RFC 8785 JCS ----
 
 
@@ -128,6 +130,8 @@ class Signer:
         raw = self._key.public_key().public_bytes_raw()
         self.did = did_from_pub(raw)
 
+    is_remote = False
+
     def sign(self, message: bytes) -> str:
         return "ed25519:" + base64.b64encode(self._key.sign(message)).decode()
 
@@ -138,6 +142,13 @@ class Signer:
 
     @classmethod
     def from_env(cls, role: str) -> "Signer":
+        """The signer for a role: a local seed or dev key, or with GLASSBOX_KEY_PROVIDER=aws-kms a KMS
+        key (GLASSBOX_<ROLE>_KMS_KEY; see kms.py). The two never mix."""
+        from . import kms
+
+        remote = kms.signer_from_env(role)
+        if remote is not None:
+            return remote  # type: ignore[return-value]  (duck-compatible: .did and .sign())
         v = os.environ.get(f"GLASSBOX_{role.upper()}_KEY")
         if v:
             seed = base64.b64decode(v)
@@ -176,7 +187,14 @@ def new_record(typ: str, charity: str, subject: str, body: dict, prev: str | Non
 def sign_record(rec: dict, signer: Signer) -> dict:
     out = {k: v for k, v in rec.items() if k != "sig"}
     out["signer"] = signer.did
-    out["sig"] = signer.sign(jcs(out).encode())
+    msg = jcs(out).encode()
+    limit = getattr(signer, "max_message", None)
+    if getattr(signer, "is_remote", False) and limit is not None and len(msg) > limit:
+        raise ValueError(
+            f"{out.get('type', 'record')} record signs {len(msg)} bytes; AWS KMS signs at most {limit}: "
+            "shorten the body (keep large payloads out of signed records and sign only their hash)"
+        )
+    out["sig"] = signer.sign(msg)
     return out
 
 
@@ -195,12 +213,27 @@ class LogClient:
 
     def __init__(self, base_url: str | None = None, token: str | None = None, timeout: float = 15):
         self.base = (base_url or os.environ.get("LOG_URL", "http://localhost:8081")).rstrip("/")
-        self.token = token if token is not None else os.environ.get("INTERNAL_TOKEN", "")
+        # INTERNAL_TOKEN comes from the environment, or with GLASSBOX_SECRETS_PROVIDER=aws-secretsmanager
+        # from Secrets Manager (INTERNAL_TOKEN_SECRET_ID), where it can rotate under a running process.
+        self._secret = secretstore.Secret("INTERNAL_TOKEN", token) if token is not None else secretstore.resolve("INTERNAL_TOKEN", required=False)
         self.http = httpx.Client(timeout=timeout)
 
-    def append(self, rec: dict) -> dict:
+    @property
+    def token(self) -> str:
+        return self._secret.value()
+
+    @token.setter
+    def token(self, v: str) -> None:
+        self._secret = secretstore.Secret("INTERNAL_TOKEN", v)
+
+    def _post(self, rec: dict) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-        r = self.http.post(f"{self.base}/v1/entries", json=rec, headers=headers)
+        return self.http.post(f"{self.base}/v1/entries", json=rec, headers=headers)
+
+    def append(self, rec: dict) -> dict:
+        r = self._post(rec)
+        if r.status_code == 401 and self._secret.refresh_on_failure():
+            r = self._post(rec)  # the internal token was rotated: retry once with the new value
         if r.status_code // 100 != 2:
             raise RuntimeError(f"log append failed: {r.status_code} {r.text}")
         return r.json()

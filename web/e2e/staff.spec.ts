@@ -2,18 +2,15 @@
 // decision is a signed record. The browser checks the API's answers against those records.
 import { expect, test } from "@playwright/test";
 
-const staffId = process.env.E2E_STAFF_ID ?? "stf_lead";
-const staffToken = process.env.E2E_STAFF_TOKEN ?? "dev-staff-token";
+import type { Page } from "@playwright/test";
+import { staffSignIn } from "./helpers";
 
-async function signIn(page: import("@playwright/test").Page) {
-  await page.goto("/charity");
-  await page.getByLabel("Staff ID").fill(staffId);
-  await page.getByLabel("Access token").fill(staffToken);
-  await page.getByRole("button", { name: "Sign in" }).click();
+async function signIn(page: Page) {
+  await staffSignIn(page);
   await expect(page.getByRole("heading", { name: "Checked against the signed log" })).toBeVisible();
 }
 
-const staffAudit = (page: import("@playwright/test").Page) => page.locator("section", { has: page.locator("#audit") });
+const staffAudit = (page: Page) => page.locator("section", { has: page.locator("#audit") });
 
 test("the case list, review queue, appeals and treasury agree with the signed log", async ({ page }) => {
   await signIn(page);
