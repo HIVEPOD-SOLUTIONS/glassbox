@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"errors"
 	"net/http"
 	"strconv"
@@ -20,28 +21,36 @@ func smsMaxPerCasePerDay() int {
 }
 
 // smsRecipient tells the gateway which number to text for a case. The agent that calls sms.send names
-// only the case and the words; the number never passes through the agent, so a hijacked agent cannot
-// aim a message at a number of its choosing. It can still pick which applicant to text, so each case
-// is capped per day, and every lookup is counted.
+// the case, the case's access token and the words; the number never passes through the agent, so a
+// hijacked agent cannot aim a message at a number of its choosing. The access token is the applicant's
+// own capability for that one case (the same one that opens case.status), which an agent holds only for
+// the case it is working on: without it, naming a case gets the same "no such case" as a case that does
+// not exist. Each case is also capped per day, and every lookup is counted.
 func (a *App) smsRecipient(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		CaseID string `json:"case_id"`
+		CaseID      string `json:"case_id"`
+		AccessToken string `json:"access_token"`
 	}
 	if !lib.ReadJSON(w, r, &in) {
 		return nil
 	}
-	if in.CaseID == "" {
-		return fail(http.StatusBadRequest, "case_id is required")
+	if in.CaseID == "" || in.AccessToken == "" {
+		return fail(http.StatusBadRequest, "case_id and access_token are required")
 	}
 	var phone string
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		var rcpID string
 		var enc []byte
-		if err := tx.QueryRow(r.Context(), `SELECT r.id, r.phone_enc FROM applications ap JOIN recipients r ON r.id=ap.recipient_id WHERE ap.id=$1`, in.CaseID).Scan(&rcpID, &enc); err != nil {
+		var want *string
+		if err := tx.QueryRow(r.Context(), `SELECT r.id, r.phone_enc, ap.access_token_hash FROM applications ap JOIN recipients r ON r.id=ap.recipient_id WHERE ap.id=$1`, in.CaseID).Scan(&rcpID, &enc, &want); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fail(http.StatusNotFound, "no such case")
 			}
 			return err
+		}
+		// A wrong token is indistinguishable from a missing case, so this endpoint cannot be used to find cases.
+		if want == nil || subtle.ConstantTimeCompare([]byte(hashToken(in.AccessToken)), []byte(*want)) != 1 {
+			return fail(http.StatusNotFound, "no such case")
 		}
 		raw, err := a.vault.Open(enc, rcpID)
 		if err != nil {

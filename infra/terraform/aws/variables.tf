@@ -35,7 +35,7 @@ variable "extra_signer_arns" {
   description = <<-EOT
     Principals allowed to call kms:Sign on a key in addition to the service roles this module creates,
     keyed by key name (log, api, rules, gateway, payout, anchor, inference, publisher, chainsync, charity,
-    me-operator, me-agent, me-admin, me-funder, me-deployer). Key policies deny kms:Sign to every other
+    me-operator, me-agent, me-admin, me-funder, me-deployer, me-treasury-admin). Key policies deny kms:Sign to every other
     principal, so a key with no entry is usable only by its own service role (or by nobody, for the
     charity and me-deployer keys that no service uses). Example: the human who runs
     chainctl needs { "me-admin" = ["arn:aws:iam::<account>:role/<chain-admin>"] }.

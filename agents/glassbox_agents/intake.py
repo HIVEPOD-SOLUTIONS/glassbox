@@ -77,10 +77,11 @@ def run_intake(gw: GatewayClient, case_id: str, application_text: str, model: Mo
     return ex
 
 
-def send_sms(gw: GatewayClient, case_id: str, text: str) -> dict:
-    """Text the applicant of a case. The gateway looks up the number itself: an agent names the case
-    and the words, never a phone number, so a hijacked agent cannot send to a number it chooses."""
-    return gw.call("sms", "sms.send", {"case_id": case_id, "text": text})
+def send_sms(gw: GatewayClient, case_id: str, access_token: str, text: str) -> dict:
+    """Text the applicant of a case. The gateway looks up the number itself: an agent names the case,
+    that case's access token and the words, never a phone number. The token is the case scope: an agent
+    holds it only for the case it is working on, so it cannot text anyone else's."""
+    return gw.call("sms", "sms.send", {"case_id": case_id, "access_token": access_token, "text": text})
 
 
 def confirmation_message(ex: Extraction) -> str:

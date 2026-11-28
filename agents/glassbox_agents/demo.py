@@ -29,7 +29,10 @@ API = os.environ.get("API_URL", "http://localhost:8080")
 LOG = os.environ.get("LOG_URL", "http://localhost:8081")
 GW = os.environ.get("GATEWAY_URL", "http://localhost:8082")
 STAFF_TOKEN = secretstore.resolve("STAFF_TOKEN", default="dev-staff-token")  # Secrets Manager with the provider set
-MESSAGE = "I am two months behind on rent after losing shifts. My income is $120 a month. I owe $150. There are 4 people in my household."
+# The amount owed, and (for a chain-paying run) where the payout goes. Defaults are the plain local demo.
+OWED = int(os.environ.get("DEMO_OWED", "150"))
+PAYOUT_ADDRESS = os.environ.get("DEMO_PAYOUT_ADDRESS", "")
+MESSAGE = f"I am two months behind on rent after losing shifts. My income is $120 a month. I owe ${OWED}. There are 4 people in my household."
 
 http = httpx.Client(timeout=30)
 
@@ -66,7 +69,8 @@ def main() -> None:
     check(bool(token), f"donation recorded as log record #{d['log_index']}")
 
     step(2, n, "a recipient applies (SMS simulator)")
-    app = http.post(f"{API}/v1/applications", json={"program": "emergency-rent", "channel": "sms", "phone": "+254700000099", "name": "Demo Recipient"}).json()
+    app = http.post(f"{API}/v1/applications", json={"program": "emergency-rent", "channel": "sms", "phone": "+254700000099", "name": "Demo Recipient",
+                                                                 **({"payout_address": PAYOUT_ADDRESS} if PAYOUT_ADDRESS else {})}).json()
     case, acc = app["id"], {"X-Access-Token": app["access_token"]}
     check(app["status"] == "open", f"case {case} opened")
 
@@ -83,7 +87,7 @@ def main() -> None:
 
     step(4, n, "the signed rule decides")
     dec = http.post(f"{API}/v1/evaluate/{case}", json={}, headers=acc).json()
-    check(dec["outcome"] == "approved" and dec["amount"] == 150, f"{dec['outcome']} ${dec['amount']:.2f}: {dec['reason_text']}")
+    check(dec["outcome"] == "approved" and dec["amount"] == OWED, f"{dec['outcome']} ${dec['amount']:.2f}: {dec['reason_text']}")
     http.post(f"{API}/v1/applications/{case}/verify-identity", headers={"Authorization": f"Bearer {STAFF_TOKEN.value()}", "X-Staff-Id": "stf_reviewer"})
     print("      " + support.answer(support_gw, case, app["access_token"]))
 
@@ -133,7 +137,8 @@ def main() -> None:
         ok_inc = verify_inclusion(e["leaf_hash"], e["index"], cp["size"], p["proof"], cp["root"])
         bad += not (ok_sig and ok_leaf and ok_inc)
     check(bad == 0, f"{len(tr['entries'])} records: hash, signature and inclusion proof all verify against checkpoint size {cp['size']}")
-    print(f"\nTracking page: /track/{token}\nDone. Payments and anchoring are simulated; model receipts are unattested.")
+    note = "The payout went through the chain treasury;" if PAYOUT_ADDRESS and os.environ.get("PAYOUT_RAIL") == "me" else "Payments and anchoring are simulated;"
+    print(f"\nTracking page: /track/{token}\nDone. {note} model receipts are unattested.")
 
 
 if __name__ == "__main__":

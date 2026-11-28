@@ -30,11 +30,12 @@ locals {
 
   # secp256k1 chain-account keys.
   secp256k1_keys = {
-    me-operator = "anchor operator account on the ME chain"
-    me-agent    = "gateway payout agent account on the ME chain"
-    me-admin    = "delegations contract admin account (chainsync signs delegation sync with it; chainctl uses it from an administrator's machine)"
-    me-funder   = "chainsync funding account: tops up the gas balance of the addresses in FUND_ADDRESSES, within a daily budget"
-    me-deployer = "contract deployer account (used from an administrator's machine, never deployed)"
+    me-operator       = "anchor operator account on the ME chain"
+    me-agent          = "gateway payout agent account on the ME chain"
+    me-admin          = "delegations contract admin account (chainsync signs delegation sync with it; chainctl uses it from an administrator's machine)"
+    me-funder         = "chainsync funding account: tops up the gas balance of the addresses in FUND_ADDRESSES, within a daily budget"
+    me-deployer       = "contract deployer account (used from an administrator's machine, never deployed)"
+    me-treasury-admin = "treasury contract admin account: the API signs the treasury controls with it (docs/treasury-controls.md), after a second administrator approves"
   }
 
   # Symmetric wrapping keys: the vault data key and the charity root seed are stored only as
@@ -47,21 +48,22 @@ locals {
   # Which service role may call kms:Sign on each asymmetric key (see docs/kms.md, Key inventory).
   # A key mapped to [] is usable by nobody until extra_signer_arns names someone.
   key_signers = {
-    log         = ["log"]
-    api         = ["api"]
-    rules       = ["api"]
-    gateway     = ["gateway"]
-    payout      = ["gateway"]
-    anchor      = ["anchor"]
-    inference   = ["inference"]
-    publisher   = ["publisher"]
-    chainsync   = ["chainsync"]
-    charity     = []
-    me-operator = ["anchor"]
-    me-agent    = ["gateway"]
-    me-admin    = ["chainsync"]
-    me-funder   = ["chainsync"]
-    me-deployer = []
+    log               = ["log"]
+    api               = ["api"]
+    rules             = ["api"]
+    gateway           = ["gateway"]
+    payout            = ["gateway"]
+    anchor            = ["anchor"]
+    inference         = ["inference"]
+    publisher         = ["publisher"]
+    chainsync         = ["chainsync"]
+    charity           = []
+    me-operator       = ["anchor"]
+    me-treasury-admin = ["api"]
+    me-agent          = ["gateway"]
+    me-admin          = ["chainsync"]
+    me-funder         = ["chainsync"]
+    me-deployer       = []
   }
 
   # The role a service runs as, by name. Built from names, not from the role resources, so the key

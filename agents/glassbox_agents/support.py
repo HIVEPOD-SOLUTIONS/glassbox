@@ -36,5 +36,5 @@ def answer(gw: GatewayClient, case_id: str, access_token: str) -> str:
 def reply(gw: GatewayClient, case_id: str, access_token: str) -> str:
     """Answer a status question by text. The number comes from the case, resolved by the gateway."""
     text = answer(gw, case_id, access_token)
-    gw.call("sms", "sms.send", {"case_id": case_id, "text": text})
+    gw.call("sms", "sms.send", {"case_id": case_id, "access_token": access_token, "text": text})
     return text

@@ -399,6 +399,22 @@ func preflight(ctx context.Context, cl *chain.Client, expectChainID, cfgChainID 
 				s.limit.Fee, p.denom, s.kind, s.name, s.limit.GasLimit, price.FloatString(6), p.denom, ceil(minFee), p.denom)
 		}
 	}
+	// The chain charges gas per byte of transaction, so an upload needs at least size x cost before it
+	// runs anything. A limit below that is rejected at broadcast ("out of gas in location: txSize");
+	// say so here, with the number, instead of after the first failed upload.
+	perByte, err := cl.TxSizeCostPerByte(ctx)
+	if err != nil {
+		return fmt.Errorf("preflight: tx size gas cost: %w", err)
+	}
+	for _, s := range p.steps {
+		if s.kind != "store_code" {
+			continue
+		}
+		if floor := uint64(len(p.wasm[s.name])) * perByte; s.limit.GasLimit <= floor {
+			return fmt.Errorf("preflight: gas limit %d for %s %s is below what the chain charges for the transaction's size alone (%d bytes x %d gas per byte = %d, plus the upload itself): raise the limit (run --simulate for the node's own figure) and the fee with it",
+				s.limit.GasLimit, s.kind, s.name, len(p.wasm[s.name]), perByte, floor)
+		}
+	}
 	ok, perm, err := cl.CodeUploadAllowed(ctx, p.deployer)
 	if err != nil {
 		return fmt.Errorf("preflight: code upload permission: %w", err)

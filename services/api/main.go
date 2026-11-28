@@ -126,6 +126,9 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if err := a.initAttest(os.Getenv); err != nil {
 		return nil, err
 	}
+	if a.tadmin, err = initTreasuryAdmin(os.Getenv); err != nil {
+		return nil, err
+	}
 	if a.vault, err = NewVault(); err != nil {
 		return nil, err
 	}
@@ -211,6 +214,9 @@ func (a *App) Routes() http.Handler {
 
 	// Hardware attestation of inference (attest.go).
 	a.attestRoutes(mux)
+
+	// Treasury admin controls from the dashboard (treasury_admin.go).
+	a.treasuryRoutes(mux)
 
 	// Internal (intake agent, gateway).
 	mux.HandleFunc("POST /internal/applications/{id}/facts", a.internal(h(a.saveDraftFacts)))

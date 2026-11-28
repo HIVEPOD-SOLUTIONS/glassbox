@@ -81,6 +81,25 @@ func (c *Client) MinGasPrice(ctx context.Context, denom string) (*big.Rat, error
 	return new(big.Rat), nil
 }
 
+// TxSizeCostPerByte is the gas the chain charges for every byte of a transaction
+// (/cosmos/auth/v1beta1/params). The SDK default is 10; ME's testnet uses 100, so a 226 KB code
+// upload costs 22.6 million gas before anything executes.
+func (c *Client) TxSizeCostPerByte(ctx context.Context) (uint64, error) {
+	var r struct {
+		Params struct {
+			Cost string `json:"tx_size_cost_per_byte"`
+		} `json:"params"`
+	}
+	if err := c.getJSON(ctx, "/cosmos/auth/v1beta1/params", &r); err != nil {
+		return 0, err
+	}
+	n, err := strconv.ParseUint(r.Params.Cost, 10, 64)
+	if err != nil || n == 0 {
+		return 0, fmt.Errorf("unreadable tx_size_cost_per_byte %q", r.Params.Cost)
+	}
+	return n, nil
+}
+
 // Balance returns the integer balance of addr in denom.
 func (c *Client) Balance(ctx context.Context, addr, denom string) (*big.Int, error) {
 	var r struct {

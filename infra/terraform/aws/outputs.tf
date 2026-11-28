@@ -27,6 +27,7 @@ output "service_env" {
     ME_AGENT_KMS_KEY           = aws_kms_alias.signing["me-agent"].name
     ME_ADMIN_KMS_KEY           = aws_kms_alias.signing["me-admin"].name
     ME_FUNDER_KMS_KEY          = aws_kms_alias.signing["me-funder"].name
+    ME_TREASURY_ADMIN_KMS_KEY  = aws_kms_alias.signing["me-treasury-admin"].name
     GLASSBOX_CHAINSYNC_KMS_KEY = aws_kms_alias.signing["chainsync"].name
     GLASSBOX_SECRETS_PROVIDER  = "aws-secretsmanager"
     INTERNAL_TOKEN_SECRET_ID   = aws_secretsmanager_secret.this["internal-token"].arn

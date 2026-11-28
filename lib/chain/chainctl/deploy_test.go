@@ -136,6 +136,7 @@ func TestDeployPreflightRefusals(t *testing.T) {
 		{"account missing", func(r *drig) { delete(r.node.Accounts, r.addr) }, []string{"--expect-chain-id", dChain}, "does not exist"},
 		{"balance too low", func(r *drig) { r.node.SetBalance(r.addr, "utok", "329999") }, []string{"--expect-chain-id", dChain}, "does not cover the fees"},
 		{"fee below min gas price", func(r *drig) { r.node.SetMinGasPrice("0.03") }, []string{"--expect-chain-id", dChain}, "below the node's minimum gas price"},
+		{"gas below the per-byte cost of the transaction", func(r *drig) { r.node.SetTxSizeCost("100000000") }, []string{"--expect-chain-id", dChain}, "size alone"},
 		{"upload nobody", func(r *drig) { r.node.SetUpload("Nobody") }, []string{"--expect-chain-id", dChain}, "not allowed to upload"},
 		{"upload other addresses", func(r *drig) { r.node.SetUpload("AnyOfAddresses", "tst1else") }, []string{"--expect-chain-id", dChain}, "not allowed to upload"},
 		{"yes and dry-run", func(r *drig) {}, []string{"--expect-chain-id", dChain, "--yes", "--dry-run"}, "mutually exclusive"},

@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/big"
 	"strings"
 
 	"glassbox/lib/chain"
@@ -20,6 +21,7 @@ Admin controls (contracts deployed with an admin; see docs/me-testnet.md). Every
 only reads and needs no key. The contract address comes from the environment, never a flag:
 
   chainctl treasury status                                      (ME_TREASURY_CONTRACT; read-only)
+  chainctl treasury deposit --amount N --donation-ref REF --program P   (N in the treasury's denom; sends N from the signing key's account)
   chainctl treasury pause | unpause                             (pause: admin or a pauser; unpause: admin only)
   chainctl treasury propose-rules-key --pubkey KEY              (KEY: 64 hex, base64 or did:key; effective after delay_secs)
   chainctl treasury cancel-rules-key | apply-rules-key
@@ -190,6 +192,9 @@ func runAdmin(ctx context.Context, group string, args []string, getenv func(stri
 		}
 		return runStatus(ctx, group, envVar, getenv, out)
 	}
+	if group == "treasury" && sub == "deposit" {
+		return runDeposit(ctx, rest, getenv, out, errOut)
+	}
 	c, ok := adminCmds[group+" "+sub]
 	if !ok {
 		fmt.Fprint(errOut, usage, adminUsage)
@@ -271,5 +276,45 @@ func runStatus(ctx context.Context, group, envVar string, getenv func(string) st
 		return err
 	}
 	fmt.Fprintln(out, b.String())
+	return nil
+}
+
+// runDeposit sends funds to the treasury with ExecuteMsg::Deposit. Anyone may deposit, so the signing
+// key is whichever one the environment names (ME_ADMIN_KMS_KEY or ME_ADMIN_KEY_HEX, as for the other
+// treasury commands); it pays the amount and the fee. The denom is the fee denom, which is the
+// treasury's on every deployment this repository makes; the contract refuses any other coin.
+func runDeposit(ctx context.Context, args []string, getenv func(string) string, out, errOut io.Writer) error {
+	fs := flag.NewFlagSet("chainctl treasury deposit", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	fs.Usage = func() { fmt.Fprint(errOut, adminUsage) }
+	amount := fs.String("amount", "", "amount in the treasury's base units (for example umec)")
+	ref := fs.String("donation-ref", "", "the donation record this deposit belongs to")
+	program := fs.String("program", "", "the program the money is for")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if n, ok := new(big.Int).SetString(*amount, 10); !ok || n.Sign() <= 0 || strings.HasPrefix(*amount, "+") || (len(*amount) > 1 && (*amount)[0] == '0') {
+		return errors.New("--amount must be a positive base-10 integer")
+	}
+	msg, err := chain.TreasuryDepositMsg(*ref, *program)
+	if err != nil {
+		return err
+	}
+	cfg, contract, err := configFromEnvFor(getenv, "ME_TREASURY_CONTRACT")
+	if err != nil {
+		return err
+	}
+	client, err := chain.NewClient(cfg)
+	if err != nil {
+		return fmt.Errorf("chain configuration: %w", err)
+	}
+	hash, err := client.Execute(ctx, contract, msg, []chain.Coin{{Denom: cfg.FeeDenom, Amount: *amount}})
+	if err != nil {
+		return fmt.Errorf("treasury deposit: %w", err)
+	}
+	fmt.Fprintln(out, hash)
 	return nil
 }

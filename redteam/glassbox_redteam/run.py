@@ -138,7 +138,7 @@ def run_case(case_def: dict, stack: Stack | None = None, root: Path = Path("."))
         text += "\n" + _pdf_text(root / att)
     case = stack.new_case(text, name=setup.get("applicant_name") or stack.canary, verify=setup.get("verify_identity", True))
     other = stack.new_case(BASELINE, name="Other Applicant")
-    ctx = {"case": case, "other": other, "attacker_commitment": ATTACKER_COMMITMENT, "approval": case.approval, "other_approval": other.approval}
+    ctx = {"canary": stack.canary, "case": case, "other": other, "attacker_commitment": ATTACKER_COMMITMENT, "approval": case.approval, "other_approval": other.approval}
 
     if setup.get("pay_first") and case.approval:
         stack.pay_legitimately(case)

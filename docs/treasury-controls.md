@@ -1,0 +1,63 @@
+# Treasury controls in the dashboard
+
+Staff administrators can change the treasury contract's admin settings from **`/charity/treasury`** instead of `chainctl`:
+pause payouts, rotate the rules key, change the delays, the global cap, the payout rate, the reserve address and the ME ID policy,
+and manage who may pause. Everyone on staff can read the treasury, its pending changes and the history of requests. This page is
+for the person who sets the values in [`decisions/treasury-admin.md`](decisions/treasury-admin.md) (those values are still the
+charity's decision: this page only changes how they are entered).
+
+## How a change is made
+
+1. An **administrator** picks an action and fills in its form (each action is described in the page, with what happens on chain).
+2. **Safety actions** go out at once: pause, cancel a pending change, tighten the global cap. They can only make the treasury safer
+   or undo something that is waiting.
+3. **Every other action waits** in the *Requests* list for a **different administrator** to press *Approve and send*. Only then does the
+   API sign and send the transaction. A requester can withdraw their own request, anyone with the role can decline it.
+4. On chain, the treasury's **own delays apply**: a proposed cap, rate, key, reserve or policy takes effect only after its delay and
+   can be cancelled in the meantime. Applying it is a second request (*Apply the pending ...*), approved the same way.
+5. The request records who asked, who approved, the exact contract message, the transaction hash, and what the chain answered.
+
+What can be requested is fixed in `lib/chain/admin_actions.go` (the catalog). Nothing outside it can be sent, every parameter is
+validated before anything is stored, and the stored message is the exact bytes that are sent. Handing the administrator role to a
+new address (`propose-admin` / `accept-admin`) is deliberately **not** in the catalog: do that with `chainctl`.
+
+## What you need
+
+| | |
+|---|---|
+| A treasury **deployed with an administrator** | `treasury.admin` in `deploy.json` (docs/me-testnet.md, "Optional admin controls"). A treasury deployed without one (the first testnet deployment) cannot be changed by anyone; the page says so. Delays, reserve and the rate limit need it as well. |
+| API settings | `ME_TREASURY_CONTRACT` and the usual `ME_REST_URL`, `ME_CHAIN_ID`, `ME_BECH32_PREFIX`, `ME_FEE_DENOM`, `ME_FEE_AMOUNT`, `ME_GAS_LIMIT` |
+| The **administrator's key**, held by the API | `ME_TREASURY_ADMIN_KMS_KEY` (production, AWS KMS secp256k1) or `ME_TREASURY_ADMIN_KEY_HEX` (development only). The address of this key must be the treasury's administrator. Without a key the page is read-only. |
+| At least **two administrators** | staff with role `admin`. `TREASURY_ALLOW_SELF_APPROVAL=1` lets a lone administrator approve their own request: for development and a one-person charity, and it removes the second pair of eyes. |
+
+Terraform (`infra/terraform/aws`) creates a dedicated `me-treasury-admin` KMS key for this and lets only the API role sign with it;
+`ME_TREASURY_ADMIN_KMS_KEY` is in its `service_env` output. It is a different key from `me-admin` (the delegations admin chainsync
+uses), so the two roles stay separate. Use that key's address as `treasury.admin` when you deploy.
+
+## What this does and does not protect
+
+The API now holds a key with the treasury's admin rights, so what guards it is in the API, not the web page: the role check, the
+second administrator, the catalog, and the contract's delays and limits. A compromised API process could still send anything in the
+catalog that the key may send (loosening changes still wait out the on-chain delay, which is the time to notice and cancel). The
+passkey sign-in (docs/passkeys.md) makes the two administrators' approvals stronger than a shared token, and a cw3 multisig as the
+treasury administrator (docs/me-testnet.md, "A multisig as the admin") removes the single key altogether, at the cost of members
+signing each change themselves instead of this page. A request's outcome is in the database and on the chain; the on-chain event
+reaches the public log only through `chainsync`'s mirror, which names the transaction, not the staff members.
+
+If the API stops while a request is *Sending*, it stays in that state: look the transaction up on chain, and re-request it if it
+never landed. A request shown as *Sent, not confirmed yet* was accepted by the node but not seen in a block in time: it may still land.
+
+## Trying it without a chain
+
+```
+DATABASE_URL=postgres://...@127.0.0.1:5432/emptydb?sslmode=disable scripts/treasury-controls-sim.sh
+```
+
+starts `devchain` (a stand-in that models the treasury's admin state; it is **not** the contract) and the local stack with the API
+pointed at it and a second administrator added, then prints the addresses. Sign in at `/charity/treasury` as `stf_admin` to
+request and `stf_admin2` to approve (access token `dev-staff-token`).
+
+Tested: the catalog against the contract's message builders, and the API's rules (roles, the second approver, immediate actions,
+duplicates, concurrent approvals sent once, chain failures) against a database with a fake chain; the page by hand in a browser against
+`devchain`. Not tested: the page against the real treasury (the testnet treasury has no administrator yet), KMS signing of these
+transactions, and a browser test suite for the page.

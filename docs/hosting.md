@@ -159,6 +159,8 @@ only copy of the public record. Losing it loses the log; truncating it silently 
   volumes) and of `chainsync` (exactly one, always).
 - SMS beyond the AWS SNS provider: sender-ID registration and country rules, origination numbers, opt-out handling, delivery
   receipts, a per-destination rate limit (only a country-prefix allowlist and a per-message segment cap exist).
+  Who can be texted is scoped, though: `sms.send` takes a case id plus that case's access token (never a number), the API
+  checks the pair, and a wrong pair looks like an unknown case, so an agent can text only cases it holds the token for.
 - The agents' own hosting, model inference hosting, and the ME contracts' upgrade and migration procedure.
 - Remote Terraform state (backend, encryption, locking) and the CI pipeline that would run `plan` for review.
 

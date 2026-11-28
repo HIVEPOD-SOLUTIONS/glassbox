@@ -44,6 +44,7 @@ type App struct {
 	authCfg     staffAuthConfig // STAFF_AUTH and session settings (staffauth.go)
 	pk          *passkeys       // nil when STAFF_AUTH=token
 	attest      attestState     // trust root for hardware attestation (attest.go)
+	tadmin      *treasuryAdmin  // nil unless ME_TREASURY_CONTRACT is set (treasury_admin.go)
 
 	schemaMu sync.Mutex
 	schemas  map[string]map[string]any

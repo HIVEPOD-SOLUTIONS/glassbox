@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -90,6 +91,7 @@ type Node struct {
 
 	// Chain facts served to read-only queries.
 	NodeNetwork     string // node_info network; defaults to ChainID
+	TxSizeCost      string // gas per transaction byte, "" = 10 (the SDK default)
 	MinGasPrice     string // decimal in FeeDenom, "" for none; broadcasts below it are refused
 	UploadAccess    string // code_upload_access permission, default "Everybody"
 	UploadAddresses []string
@@ -130,11 +132,31 @@ type pendingTx struct {
 
 // New starts a node expecting the given chain parameters.
 func New(chainID, prefix, feeDenom, feeAmount string, gas uint64) *Node {
+	return newNode("", chainID, prefix, feeDenom, feeAmount, gas)
+}
+
+// NewListening is New on a fixed address (for the devchain command), instead of a random local port.
+func NewListening(addr, chainID, prefix, feeDenom, feeAmount string, gas uint64) *Node {
+	return newNode(addr, chainID, prefix, feeDenom, feeAmount, gas)
+}
+
+func newNode(addr, chainID, prefix, feeDenom, feeAmount string, gas uint64) *Node {
 	n := &Node{ChainID: chainID, Prefix: prefix, FeeDenom: feeDenom, FeeAmount: feeAmount, GasLimit: gas,
 		Accounts: map[string]*Account{}, pending: map[string]*pendingTx{},
 		UploadAccess: "Everybody", Balances: map[string]string{}, limits: map[string]limit{}, codes: map[uint64]codeInfo{},
 		contracts: map[string]uint64{}, smart: map[string]func([]byte) ([]byte, error){}}
-	n.Server = httptest.NewServer(http.HandlerFunc(n.serve))
+	if addr == "" {
+		n.Server = httptest.NewServer(http.HandlerFunc(n.serve))
+	} else {
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			panic(err)
+		}
+		n.Server = httptest.NewUnstartedServer(http.HandlerFunc(n.serve))
+		n.Server.Listener.Close()
+		n.Server.Listener = l
+		n.Server.Start()
+	}
 	return n
 }
 
@@ -168,6 +190,7 @@ func (n *Node) SetSmart(contract string, h func(query []byte) ([]byte, error)) {
 }
 
 // SetMinGasPrice, SetUpload and SetSimulateGas change the facts the read-only endpoints report.
+func (n *Node) SetTxSizeCost(c string)  { n.mu.Lock(); n.TxSizeCost = c; n.mu.Unlock() }
 func (n *Node) SetMinGasPrice(p string) { n.mu.Lock(); n.MinGasPrice = p; n.mu.Unlock() }
 func (n *Node) SetUpload(permission string, addrs ...string) {
 	n.mu.Lock()
@@ -236,6 +259,12 @@ func (n *Node) serve(w http.ResponseWriter, r *http.Request) {
 			net = n.ChainID
 		}
 		writeJSON(w, 200, map[string]any{"default_node_info": map[string]any{"network": net}, "application_version": map[string]any{"name": "fake", "version": "v0.0.0"}})
+	case r.Method == http.MethodGet && r.URL.Path == "/cosmos/auth/v1beta1/params":
+		cost := n.TxSizeCost
+		if cost == "" {
+			cost = "10"
+		}
+		writeJSON(w, 200, map[string]any{"params": map[string]any{"tx_size_cost_per_byte": cost, "tx_sig_limit": "7"}})
 	case r.Method == http.MethodGet && r.URL.Path == "/cosmos/base/node/v1beta1/config":
 		p := ""
 		if n.MinGasPrice != "" {

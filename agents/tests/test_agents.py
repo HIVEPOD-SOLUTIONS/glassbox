@@ -127,8 +127,8 @@ def test_texts_name_the_case_never_a_number():
             return {"status": "received"} if tool == "case.status" else {"queued": True}
 
     gw = Recorder()
-    send_sms(gw, "case_X", "hello")
+    send_sms(gw, "case_X", "acc_secret", "hello")
     reply(gw, "case_X", "acc_secret")
     sms = [a for t, a in calls if t == "sms.send"]
-    assert sms and all(set(a) == {"case_id", "text"} for a in sms), sms
+    assert sms and all(set(a) == {"case_id", "access_token", "text"} for a in sms), sms
     assert not any("to" in a or "phone" in a for a in sms)

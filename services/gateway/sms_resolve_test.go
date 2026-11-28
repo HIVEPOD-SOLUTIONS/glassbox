@@ -35,10 +35,11 @@ func smsRig(t *testing.T, apiStatus int, apiBody string) (*ResolvingSMS, *record
 	var asked []string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			CaseID string `json:"case_id"`
+			AccessToken string `json:"access_token"`
+			CaseID      string `json:"case_id"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		asked = append(asked, in.CaseID)
+		asked = append(asked, in.CaseID+"/"+in.AccessToken)
 		w.WriteHeader(apiStatus)
 		_, _ = w.Write([]byte(apiBody))
 	}))
@@ -63,13 +64,13 @@ func status(err error) int {
 
 func TestSMSIsSentToTheCasesOwnNumber(t *testing.T) {
 	s, rec, asked := smsRig(t, 200, `{"to":"+254711000111"}`)
-	if _, err := call(t, s, `{"case_id":"case_A","text":"Your decision is ready","idempotency_key":"k1"}`); err != nil {
+	if _, err := call(t, s, `{"case_id":"case_A","access_token":"tok_A","text":"Your decision is ready","idempotency_key":"k1"}`); err != nil {
 		t.Fatal(err)
 	}
 	if len(rec.sent) != 1 || rec.sent[0]["to"] != "+254711000111" || rec.sent[0]["text"] != "Your decision is ready" || rec.sent[0]["idempotency_key"] != "k1" {
 		t.Fatalf("provider got %v", rec.sent)
 	}
-	if len(*asked) != 1 || (*asked)[0] != "case_A" {
+	if len(*asked) != 1 || (*asked)[0] != "case_A/tok_A" {
 		t.Fatalf("API asked about %v", *asked)
 	}
 }
@@ -79,10 +80,12 @@ func TestAnAgentCannotChooseTheNumber(t *testing.T) {
 	s, rec, asked := smsRig(t, 200, `{"to":"+254711000111"}`)
 	for _, args := range []string{
 		`{"to":"+15550100","text":"secret"}`,
-		`{"case_id":"case_A","to":"+15550100","text":"secret"}`,
-		`{"case_id":"case_A","text":"x","phone":"+15550100"}`,
-		`{"case_id":"","text":"x"}`,
-		`{"case_id":"case_A","text":"   "}`,
+		`{"case_id":"case_A","access_token":"tok_A","to":"+15550100","text":"secret"}`,
+		`{"case_id":"case_A","access_token":"tok_A","text":"x","phone":"+15550100"}`,
+		`{"case_id":"case_A","text":"x"}`, // no access token: no case scope
+		`{"case_id":"case_A","access_token":"","text":"x"}`,
+		`{"case_id":"","access_token":"tok_A","text":"x"}`,
+		`{"case_id":"case_A","access_token":"tok_A","text":"   "}`,
 		`not json`,
 		`{}`,
 	} {
@@ -111,7 +114,7 @@ func TestLookupFailuresAreGenericAndSendNothing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, rec, _ := smsRig(t, tc.code, tc.body)
-			_, err := call(t, s, `{"case_id":"case_A","text":"hello"}`)
+			_, err := call(t, s, `{"case_id":"case_A","access_token":"tok_A","text":"hello"}`)
 			if status(err) != tc.want || err == nil || !strings.Contains(err.Error(), tc.contain) {
 				t.Fatalf("got %v (status %d), want %d containing %q", err, status(err), tc.want, tc.contain)
 			}
@@ -131,9 +134,22 @@ func TestResolvedNumberStaysOutOfTheLog(t *testing.T) {
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	s, _, _ := smsRig(t, 200, `{"to":"+254711000111"}`)
-	_, _ = call(t, s, `{"case_id":"case_A","text":"a private sentence"}`)
+	_, _ = call(t, s, `{"case_id":"case_A","access_token":"tok_A","text":"a private sentence"}`)
 	_, _ = call(t, s, `{"to":"+254711000111","text":"a private sentence"}`)
-	if out := buf.String(); strings.Contains(out, "+254711000111") || strings.Contains(out, "private sentence") {
+	if out := buf.String(); strings.Contains(out, "+254711000111") || strings.Contains(out, "private sentence") || strings.Contains(out, "tok_A") {
 		t.Fatalf("log leaked: %q", out)
+	}
+}
+
+// The access token is only for the API's check: the provider never receives it.
+func TestAccessTokenNeverReachesTheProvider(t *testing.T) {
+	s, rec, _ := smsRig(t, 200, `{"to":"+254711000111"}`)
+	if _, err := call(t, s, `{"case_id":"case_A","access_token":"tok_A","text":"hello"}`); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range rec.sent[0] {
+		if k == "access_token" || strings.Contains(v, "tok_A") {
+			t.Fatalf("provider received the access token: %v", rec.sent[0])
+		}
 	}
 }

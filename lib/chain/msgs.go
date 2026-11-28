@@ -199,6 +199,19 @@ func checkUint128(what, s string) error {
 	return nil
 }
 
+// TreasuryDepositMsg is ExecuteMsg::Deposit. The funds travel with the transaction, not in the message:
+// exactly one coin, in the treasury's denom, above zero. donationRef and program are recorded in the
+// glassbox_deposit event so a deposit can be tied to the donation record that caused it.
+func TreasuryDepositMsg(donationRef, program string) ([]byte, error) {
+	if donationRef == "" || program == "" {
+		return nil, errors.New("a deposit needs a donation reference and a program")
+	}
+	return variant("deposit", struct {
+		DonationRef string `json:"donation_ref"`
+		Program     string `json:"program"`
+	}{donationRef, program})
+}
+
 // TreasuryPauseMsg is ExecuteMsg::Pause (admin or a pauser). Deposits keep working; Pay stops.
 func TreasuryPauseMsg() ([]byte, error) { return unit("pause") }
 

@@ -316,3 +316,51 @@ func TestDeployConfigValidatesAdminControls(t *testing.T) {
 		t.Errorf("fixed cap without admin refused: %v", err)
 	}
 }
+
+// A deposit carries its money as funds on the transaction; the message names the donation and program.
+func TestTreasuryDepositSendsFundsWithTheMessage(t *testing.T) {
+	r := adminRig(t)
+	want, err := chain.TreasuryDepositMsg("don_42", "emergency-rent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, err := r.run("treasury", "deposit", "--amount", "5000000", "--donation-ref", "don_42", "--program", "emergency-rent")
+	if err != nil {
+		t.Fatalf("%v %s", err, errOut)
+	}
+	txs := r.node.Submitted()
+	if len(txs) != 1 {
+		t.Fatalf("%d transactions sent", len(txs))
+	}
+	tx := txs[0]
+	if string(tx.Msg) != string(want) || tx.Contract != treasuryAddr || strings.TrimSpace(out) != tx.Hash {
+		t.Fatalf("sent %s to %s (out %q), want %s to %s", tx.Msg, tx.Contract, out, want, treasuryAddr)
+	}
+	if len(tx.Funds) != 1 || tx.Funds[0].Amount != "5000000" || tx.Funds[0].Denom != r.env["ME_FEE_DENOM"] {
+		t.Fatalf("funds = %+v, want 5000000 %s", tx.Funds, r.env["ME_FEE_DENOM"])
+	}
+	if len(r.node.Problems()) != 0 {
+		t.Fatal(r.node.Problems())
+	}
+}
+
+func TestTreasuryDepositRefusesBadInputWithoutSending(t *testing.T) {
+	r := adminRig(t)
+	for name, args := range map[string][]string{
+		"no amount":  {"treasury", "deposit", "--donation-ref", "d", "--program", "p"},
+		"zero":       {"treasury", "deposit", "--amount", "0", "--donation-ref", "d", "--program", "p"},
+		"negative":   {"treasury", "deposit", "--amount", "-5", "--donation-ref", "d", "--program", "p"},
+		"decimal":    {"treasury", "deposit", "--amount", "1.5", "--donation-ref", "d", "--program", "p"},
+		"leading 0":  {"treasury", "deposit", "--amount", "05", "--donation-ref", "d", "--program", "p"},
+		"no ref":     {"treasury", "deposit", "--amount", "5", "--program", "p"},
+		"no program": {"treasury", "deposit", "--amount", "5", "--donation-ref", "d"},
+		"extra arg":  {"treasury", "deposit", "--amount", "5", "--donation-ref", "d", "--program", "p", "now"},
+	} {
+		if _, _, err := r.run(args...); err == nil {
+			t.Errorf("%s: accepted %v", name, args)
+		}
+	}
+	if n := len(r.node.Submitted()); n != 0 {
+		t.Fatalf("%d transactions were sent", n)
+	}
+}

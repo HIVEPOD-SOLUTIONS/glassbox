@@ -77,9 +77,9 @@ cd lib && go run ./chain/cmd/chainctl address
 ```json
 {
   "contracts": {
-    "anchor":      { "wasm": "fixed-artifacts/glassbox_anchor.wasm",      "sha256": "<from fixed-artifacts/checksums.txt>" },
-    "delegations": { "wasm": "fixed-artifacts/glassbox_delegations.wasm", "sha256": "<from fixed-artifacts/checksums.txt>" },
-    "treasury":    { "wasm": "fixed-artifacts/glassbox_treasury.wasm",    "sha256": "<from fixed-artifacts/checksums.txt>" }
+    "anchor":      { "wasm": "contracts/artifacts/glassbox_anchor.wasm",      "sha256": "<from contracts/artifacts/checksums.txt>" },
+    "delegations": { "wasm": "contracts/artifacts/glassbox_delegations.wasm", "sha256": "<from contracts/artifacts/checksums.txt>" },
+    "treasury":    { "wasm": "contracts/artifacts/glassbox_treasury.wasm",    "sha256": "<from contracts/artifacts/checksums.txt>" }
   },
   "anchor":      { "operators": ["me1<operator address>"], "log_pubkey": "<LOG_SIGNER_DID of the log service, e.g. did:key:z6Mk...>" },
   "delegations": { "admins": ["me1<delegation admin address>"] },
@@ -87,7 +87,7 @@ cd lib && go run ./chain/cmd/chainctl address
   "label_prefix": "glassbox-testnet-1",
   "admin": "me1<address allowed to migrate the contracts, or leave out for immutable contracts>",
   "gas": {
-    "store_code":  { "gas_limit": 8000000, "fee": "160000" },
+    "store_code":  { "gas_limit": 50000000, "fee": "1000000" },
     "instantiate": { "gas_limit": 800000,  "fee": "16000" }
   }
 }
@@ -99,9 +99,15 @@ cd lib && go run ./chain/cmd/chainctl address
   the 32 bytes. They must be the real keys of the log service (`LOG_SIGNER_DID`) and the rules service.
 - `units_per_cent` is how many `umec` one US cent pays out. It depends on what you decide MEC is worth;
   testnet tokens have no value, 10000 umec (0.0001 MEC) per cent is only an example.
-- Fees: `fee` is in the fee denom and must be at least `ceil(gas_limit * 0.02)`: 8,000,000 gas needs 160,000
-  umec, 800,000 gas needs 16,000 umec. The preflight refuses anything lower. The treasury upload used 5.05 million gas
-  on the in-process chain (see section 6), so 8,000,000 leaves room; the same `store_code` limit applies to every upload.
+- Fees: `fee` is in the fee denom and must be at least `ceil(gas_limit * 0.02)`: 50,000,000 gas needs 1,000,000
+  umec, 800,000 gas needs 16,000 umec. The preflight refuses anything lower. **The upload limit is set by the chain's
+  per-byte transaction cost, not by the wasm's execution.** The ME testnet charges 100 gas per byte
+  (`/cosmos/auth/v1beta1/params`, `tx_size_cost_per_byte`; the SDK default is 10), so a 226 KB upload spends 22.6 million
+  gas on size alone. The node's own estimates (`--simulate`, 23.4M anchor, 21.4M delegations, 39.8M treasury) fit under
+  50,000,000 with room, and the block has no gas cap (`max_gas` is -1). The first real attempt with 8,000,000 was rejected at
+  broadcast, before inclusion, with `out of gas in location: txSize` and cost nothing; the preflight now reads the per-byte cost and
+  refuses a limit below it. The same `store_code` limit applies to every upload, and a fee is charged in full, not refunded
+  down to the gas used.
 - Unknown fields are an error. `admin` and the three `label`s end up in the contracts' on-chain metadata.
   (That top-level `admin` is the wasm-level admin that may migrate a contract. Anchor, delegations and treasury each have
   a `migrate` entry point, so it can now upgrade them: see "Upgrading a contract" below. It is not the same as the admin
@@ -153,7 +159,7 @@ No multisig contract is known to exist on the ME Hub, so one is provided (`contr
 cw-plus `cw3-fixed-multisig` 1.1.2). Add it to `deploy.json`:
 
 ```json
-"contracts": { "...": "...", "multisig": { "wasm": "fixed-artifacts/glassbox_multisig.wasm", "sha256": "<from checksums.txt>" } },
+"contracts": { "...": "...", "multisig": { "wasm": "contracts/artifacts/glassbox_multisig.wasm", "sha256": "<from checksums.txt>" } },
 "multisig": {
   "members": [
     { "address": "me1<programme lead>", "weight": 1 },
@@ -247,7 +253,7 @@ From `deployment.json`'s `env` block, plus the chain settings (same on every ser
 | chainctl (admin's machine only) | the chain settings, `ME_DELEGATIONS_CONTRACT` (register/revoke, `delegations ...`), `ME_TREASURY_CONTRACT` (`treasury ...`), `ME_ANCHOR_CONTRACT` (`anchor ...`), `ME_ADMIN_KMS_KEY` (dev only: `ME_ADMIN_KEY_HEX`) |
 
 `ME_FEE_AMOUNT` and `ME_GAS_LIMIT` apply to each anchor, payout and delegation transaction: 400,000 gas with a
-fee of 8,000 umec covers them with room (see the table below). The operator and agent accounts must be funded,
+fee of **10,000 umec** covers them with room (see the table below). The testnet refuses 8,000 (`fee must greater than or equal 10000umec`), so the node enforces a minimum fee per transaction that its `minimum_gas_price` (0.02, which would make 400,000 gas cost 8,000) does not show: use at least 10,000 for every ordinary transaction (the 16,000 for instantiates and the 1,000,000 for uploads were accepted). The operator and agent accounts must be funded,
 and the agent's address is what you register in the delegation:
 
 ```
@@ -360,6 +366,53 @@ remove an anchor operator: propose `chain.UpdateOperatorsMsg` (immediate once ex
 
 Fund the treasury with the contract's `Deposit` message (funds in `umec`): the treasury pays only from its own balance.
 
+## 4b. The whole demo on the testnet (payout and anchor on chain)
+
+`scripts/me-live-demo.sh` runs the local stack (log, API, gateway, anchor, Postgres, dev keys) with the gateway and the anchor
+pointed at your deployment, so one case is decided by the signed rule, **paid through the treasury contract**, and the log is
+**anchored on chain**. It then reads the chain back and compares: the treasury's payout record for the case, the treasury and
+recipient balances, and the anchor contract's latest checkpoint.
+
+```
+export ME_REST_URL=... ME_CHAIN_ID=mechain_400-1 ME_EXPECT_CHAIN_ID=mechain_400-1
+scripts/me-live-demo.sh check                       # read-only: deployment, code hashes, keys, balances, treasury funds
+DATABASE_URL=postgres://...@127.0.0.1:5432/emptydb?sslmode=disable scripts/me-live-demo.sh run --yes   # spends testnet funds
+```
+
+It needs the three throwaway keys `admin.hex`, `agent.hex`, `operator.hex` in `ME_KEYS_DIR` (default `~/.glassbox-testnet`) and a
+deployment made with the **dev** log and rules keys, because the local stack signs with those: the contracts accept only the keys
+they were deployed with. `DEMO_OWED` (default 40 US dollars) must fit the treasury: at `units_per_cent` 10000, 40 dollars is
+40,000,000 umec. `check` refuses when it does not. `run` registers the seed's payout delegation on chain with the admin key, then
+runs `agents/glassbox_agents.demo` with `DEMO_PAYOUT_ADDRESS` set (default: the admin address, so you can watch the balance rise).
+It is about three to five transactions at 12,000 umec each. It has not been run by its author; `check` has, read-only, against the
+deployment in this document.
+
+## 4c. Click through it in the browser
+
+`scripts/me-live-web.sh` brings up the same stack **plus the website and a payout agent that keeps running**, so you can drive the
+flow by hand: donate, apply with a wallet address, approve and verify identity as staff, and watch the payout happen.
+
+```
+scripts/me-live-web.sh sim                 # rehearsal: simulated rail, nothing on chain, no funds spent
+scripts/me-live-web.sh check               # read-only, as in 4b
+DATABASE_URL=postgres://...@127.0.0.1:5432/emptydb?sslmode=disable scripts/me-live-web.sh run --yes   # the chain rail: spends testnet funds
+```
+
+It needs Node 18+ on PATH (the web app), Go, curl, jq, and an **empty** Postgres database. Add `--reset-db` to `sim` or `run` to empty
+it first: it prints the database and host and makes you type the database name, then drops and recreates the `public` and `drizzle`
+schemas. That is irreversible and removes everything in that database, so never point it at one you want to keep. When the stack is
+ready it prints the addresses: the site at `http://localhost:3000`, staff at `/charity` (staff id `stf_reviewer`, access token
+`dev-staff-token`). It keeps running until Ctrl-C. In `run` mode it first registers the demo's payout delegation on chain, and every
+payout is a treasury transaction.
+
+- Apply with income under 300 dollars and at least one month behind, and paste a testnet address in the wallet field. The rule pays
+  what you owe up to 250 dollars; with `units_per_cent` 10000 the treasury's 50,000,000 umec covers only **50 dollars**, so ask for at
+  most that, or deposit more (`chainctl treasury deposit`). Amounts over 200 dollars also need a staff Approve.
+- The payout agent waits (`WAITING`) until staff press "Verify identity", then pays (`PAID ... reference <tx hash>`). A refusal
+  (`REFUSED`) is final and is logged by the gateway; failures are retried three times.
+- Tested in `sim` mode only: a real browser session (apply, staff approve and verify, payout), an API-driven approve-then-verify run
+  against a managed Postgres, and the reset option on a throwaway database. The chain rail has not been run by its author.
+
 ## 5. Verify afterwards (read-only)
 
 ```
@@ -386,7 +439,7 @@ curl -s $R/cosmwasm/wasm/v1/contract/<treasury address>/smart/$q          # null
 The minimum gas price is 0.02 umec per gas; the fee must be at least `ceil(gas_limit * 0.02)` or the node
 refuses the broadcast with `insufficient fees; got: ... required: ...`. A transaction that runs out of gas is
 still included (and fails, with the fee spent), so be generous with limits: unused gas is not refunded but is
-cheap (400,000 gas costs 8,000 umec = 0.00008 MEC).
+cheap (400,000 gas at 0.02 would be 8,000 umec, but the testnet's floor is 10,000 umec = 0.0001 MEC).
 
 Gas measured on the in-process chain with wasmd's default gas settings (the Hub's may differ: confirm with
 `--simulate` and `SimulateExecute` before trusting these):

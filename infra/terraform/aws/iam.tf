@@ -16,7 +16,7 @@ locals {
       secrets     = ["internal-token"]
     }
     api = {
-      sign_keys   = ["api", "rules"]
+      sign_keys   = ["api", "rules", "me-treasury-admin"]
       unwrap      = ["vault", "charity-wrap"]
       pubkey_keys = []
       secrets     = ["internal-token", "staff-token", "database-url"]

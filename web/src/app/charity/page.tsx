@@ -103,6 +103,10 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
         </p>
       )}
 
+      <p className="small" style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+        <Link href="/charity/treasury" className="text-action">Treasury controls</Link>
+      </p>
+
       <div className="grid-2">
         <section className="panel" aria-labelledby="review">
           <div className="panel-head">
