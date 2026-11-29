@@ -5,39 +5,38 @@
 // Details go to the API, the applicant confirms them, and the published rule decides.
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import type { RentFacts } from "@/lib/rules";
 import { getCharity, getPrograms, getRules, send, type Decision, type Program, type PublishedRule } from "@/lib/api";
 import { formatUsd, splitUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon, ClockIcon, InfoIcon } from "@/components/icons";
 import { DecisionAudit } from "@/components/decision-audit";
 import { RuleAudit } from "@/components/rule-audit";
+import { clearPrefill, loadPrefill, programFields, readAnswer, ruleFor, type FactField } from "@/lib/fact-fields";
 
 type Step = "describe" | "confirm" | "result";
 
-const FIELDS: { key: keyof RentFacts; label: string; hint: string; integer?: boolean; min: number }[] = [
-  { key: "monthly_income_usd", label: "Monthly household income (USD)", hint: "All income, before rent", min: 0 },
-  { key: "arrears_months", label: "Months behind on rent", hint: "Whole months", integer: true, min: 0 },
-  { key: "arrears_usd", label: "Rent owed (USD)", hint: "Total you are behind", min: 0 },
-  { key: "household_size", label: "People in your household", hint: "Including you", integer: true, min: 1 },
+// Used only when the API is older and sends no fact schema with the programme.
+const RENT_FIELDS: FactField[] = [
+  { key: "monthly_income_usd", label: "Monthly household income (USD)", hint: "All income, before rent", integer: false, min: 0, required: true },
+  { key: "arrears_months", label: "Months behind on rent", hint: "Whole months", integer: true, min: 0, required: true },
+  { key: "arrears_usd", label: "Rent owed (USD)", hint: "Total you are behind", integer: false, min: 0, required: true },
+  { key: "household_size", label: "People in your household", hint: "Including you", integer: true, min: 1, required: true },
 ];
 
 export default function ApplyPage() {
   const [step, setStep] = useState<Step>("describe");
   const [story, setStory] = useState("");
-  const [values, setValues] = useState<Record<keyof RentFacts, string>>({
-    monthly_income_usd: "",
-    arrears_months: "",
-    arrears_usd: "",
-    household_size: "",
-  });
-  const [errors, setErrors] = useState<Partial<Record<keyof RentFacts, string>>>({});
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [programs, setPrograms] = useState<Program[] | null | undefined>(undefined);
+  const [rules, setRules] = useState<PublishedRule[] | null>(null);
+  const [prefilled, setPrefilled] = useState(false);
   const [outcome, setOutcome] = useState<Decision | null>(null);
   const [program, setProgram] = useState<Program | null>(null);
   const [rule, setRule] = useState<PublishedRule | null>(null);
   const [busy, setBusy] = useState(false);
   const [apiError, setApiError] = useState("");
   const [session, setSession] = useState<{ id: string; token: string } | null>(null);
-  const [confirmed, setConfirmed] = useState<RentFacts | null>(null);
+  const [confirmed, setConfirmed] = useState<Record<string, number> | null>(null);
   // Only asked for when this deployment pays on chain; an address is optional even then.
   const [chainPayouts, setChainPayouts] = useState(false);
   const [wallet, setWallet] = useState("");
@@ -45,10 +44,24 @@ export default function ApplyPage() {
   const [appealed, setAppealed] = useState(false);
 
   useEffect(() => {
-    getPrograms().then((p) => setProgram(p?.[0] ?? null));
-    getRules().then((rs) => setRule(rs?.find((x) => x.in_effect) ?? rs?.find((x) => x.status === "published" && !x.scheduled) ?? null));
+    // ?program=<id> opens that programme (Find help links here); with one programme open, it is that one.
+    const wanted = new URLSearchParams(window.location.search).get("program");
+    getPrograms().then((ps) => {
+      setPrograms(ps);
+      const pick = ps?.find((p) => p.id === wanted) ?? (ps?.length === 1 ? ps[0] : null);
+      setProgram(pick ?? null);
+    });
+    getRules().then(setRules);
     getCharity().then((c) => setChainPayouts(c?.chain_payouts === true));
+    const carried = loadPrefill();
+    if (Object.keys(carried).length) {
+      setValues(carried);
+      setPrefilled(true);
+    }
   }, []);
+
+  useEffect(() => setRule(program ? ruleFor(program, rules) : null), [program, rules]);
+  const fields: FactField[] = program ? (programFields(program, rule).length ? programFields(program, rule) : RENT_FIELDS) : [];
 
   async function appeal() {
     if (!session) return;
@@ -63,15 +76,14 @@ export default function ApplyPage() {
   }
 
   async function confirm() {
-    const next: Partial<Record<keyof RentFacts, string>> = {};
-    const facts = {} as RentFacts;
-    for (const f of FIELDS) {
-      const raw = values[f.key].trim();
-      const n = Number(raw);
-      if (raw === "" || !Number.isFinite(n)) next[f.key] = "Enter a number";
-      else if (n < f.min) next[f.key] = `Must be ${f.min} or more`;
-      else if (f.integer && !Number.isInteger(n)) next[f.key] = "Enter a whole number";
-      else facts[f.key] = n;
+    const next: Record<string, string> = {};
+    const facts: Record<string, number> = {};
+    for (const f of fields) {
+      const a = readAnswer(f, values[f.key] ?? "");
+      if (a.error) next[f.key] = a.error;
+      else if (a.value === undefined) {
+        if (f.required) next[f.key] = "Enter a number";
+      } else facts[f.key] = a.value;
     }
     setErrors(next);
     const address = wallet.trim();
@@ -88,6 +100,7 @@ export default function ApplyPage() {
       setOutcome(await send<Decision>(`/v1/evaluate/${app.id}`, {}, auth));
       setSession({ id: app.id, token: app.access_token });
       setConfirmed(facts);
+      clearPrefill();
       setStep("result");
     } catch (e) {
       setApiError((e as Error).message);
@@ -100,9 +113,34 @@ export default function ApplyPage() {
       {step === "describe" && (
         <section className="stack-16 fade-in">
           <div className="stack-8">
-            <h1 className="page-heading">Emergency rent support</h1>
+            <h1 className="page-heading">{program?.description || "Apply for support"}</h1>
             <p className="support">Tell us what is happening. You will check every detail before anything is decided.</p>
           </div>
+          {programs && programs.length > 1 && (
+            <div className="panel stack-12">
+              <p className="label">Programme</p>
+              <div className="segments" role="group" aria-label="Choose a programme">
+                {programs.map((p) => (
+                  <button key={p.id} type="button" className="segment" aria-pressed={program?.id === p.id} onClick={() => setProgram(p)}>
+                    {p.description || p.id}
+                  </button>
+                ))}
+              </div>
+              <Link href="/find-help" className="text-action">Not sure which one fits? Find help</Link>
+            </div>
+          )}
+          {programs?.length === 0 && (
+            <p className="status status-quiet">
+              <InfoIcon size={14} />
+              No programme is accepting applications right now.
+            </p>
+          )}
+          {programs === null && (
+            <p className="status status-error" role="alert">
+              <BlockIcon size={14} />
+              Could not reach the Glassbox service. Please try again in a moment.
+            </p>
+          )}
           <label className="field">
             <span className="label">Your situation</span>
             <textarea
@@ -112,7 +150,7 @@ export default function ApplyPage() {
               placeholder="For example: I am two months behind on rent after losing shifts at work."
             />
           </label>
-          <button className="btn btn-primary btn-block" onClick={() => setStep("confirm")}>
+          <button className="btn btn-primary btn-block" onClick={() => setStep("confirm")} disabled={!program}>
             Continue
           </button>
           <p className="caption">
@@ -129,16 +167,20 @@ export default function ApplyPage() {
           </div>
           <p className="notice">
             <InfoIcon />
-            <span>The intake assistant is not connected yet, so please fill these in yourself.</span>
+            <span>
+              {prefilled
+                ? "We filled in the answers you gave on Find help. Check each one before you confirm."
+                : "The intake assistant is not connected yet, so please fill these in yourself."}
+            </span>
           </p>
           <div className="panel stack-16">
-            {FIELDS.map((f) => (
+            {fields.map((f) => (
               <label key={f.key} className="field">
                 <span className="label">{f.label}</span>
                 <input
                   className="input"
                   inputMode={f.integer ? "numeric" : "decimal"}
-                  value={values[f.key]}
+                  value={values[f.key] ?? ""}
                   onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
                   aria-invalid={!!errors[f.key]}
                   aria-describedby={`${f.key}-hint`}
@@ -248,7 +290,7 @@ export default function ApplyPage() {
               <p className="label">Checked in this browser</p>
               <DecisionAudit
                 caseId={session.id}
-                facts={confirmed as unknown as Record<string, number>}
+                facts={confirmed}
                 decision={outcome}
                 ruleRef={rule ? `${rule.rule_id}@${rule.version}` : undefined}
               />

@@ -19,6 +19,12 @@ func TestFutureDatedRuleDoesNotDisplaceTheCurrentOne(t *testing.T) {
 	if len(progs) != 1 || progs[0]["rule"] != "emergency-rent@1" {
 		t.Fatalf("programmes should still be offered under version 1: %v", progs)
 	}
+	// Each programme carries the questions it asks, for the Find help page.
+	fs, _ := progs[0]["facts_schema"].(map[string]any)
+	props, _ := fs["properties"].(map[string]any)
+	if _, ok := props["arrears_usd"]; !ok {
+		t.Fatalf("programme should carry its fact schema: %v", progs[0])
+	}
 
 	// Giving still works.
 	code, out := e.call("POST", "/v1/donations", nil, map[string]any{"program": "emergency-rent", "amount": 25})

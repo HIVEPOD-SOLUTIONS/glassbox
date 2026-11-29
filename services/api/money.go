@@ -242,7 +242,12 @@ func (a *App) programs(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				continue
 			}
-			out = append(out, map[string]any{"id": id, "description": c.def.Description, "rule": id + "@" + itoa(c.def.Version), "human_review_above_usd": c.def.HumanReviewAbove})
+			p := map[string]any{"id": id, "description": c.def.Description, "rule": id + "@" + itoa(c.def.Version), "human_review_above_usd": c.def.HumanReviewAbove}
+			// The questions a person must answer, so the web can ask them and check eligibility in the browser.
+			if s, err := a.factsSchema(c.def.FactsSchema); err == nil {
+				p["facts_schema"] = s
+			}
+			out = append(out, p)
 		}
 		return nil
 	})

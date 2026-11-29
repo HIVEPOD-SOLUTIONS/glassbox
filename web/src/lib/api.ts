@@ -56,7 +56,19 @@ export type Treasury = {
   balance: number;
   programs: { id: string; donated: number; paid_out: number; balance: number }[];
 };
-export type Program = { id: string; description: string; rule: string; human_review_above_usd: number };
+/** The JSON Schema subset fact schemas use (specs/facts/*.json). */
+export type FactSchema = {
+  required?: string[];
+  properties?: Record<string, { type?: string; minimum?: number; maximum?: number; title?: string; description?: string; enum?: string[] }>;
+};
+export type Program = {
+  id: string;
+  description: string;
+  rule: string;
+  human_review_above_usd: number;
+  /** The questions this programme asks. Older API versions leave it out. */
+  facts_schema?: FactSchema;
+};
 export type PublishedRule = {
   id: string;
   rule_id: string;
@@ -77,6 +89,8 @@ export type PublishedRule = {
     eligible: string;
     amount: string;
     reasons: Record<string, string>;
+    reason_texts?: Record<string, string>;
+    facts_schema?: string;
     human_review_above_usd: number;
     approved_by?: string;
     effective_from: string;

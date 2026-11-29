@@ -36,11 +36,14 @@ export default async function Home() {
           <Link href="/donate" className="btn btn-primary btn-compact">
             Donate
           </Link>
-          <Link href="/apply" className="btn btn-secondary btn-compact">
-            Apply
+          <Link href="/find-help" className="btn btn-secondary btn-compact">
+            Find help
           </Link>
         </div>
-        <p style={{ marginTop: 8 }}>
+        <p style={{ marginTop: 8, display: "flex", gap: 20, flexWrap: "wrap" }}>
+          <Link href="/apply" className="text-action">
+            Apply for support
+          </Link>
           <Link href="/explorer" className="text-action">
             Browse the public ledger
           </Link>

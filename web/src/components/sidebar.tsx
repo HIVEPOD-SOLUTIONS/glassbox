@@ -21,6 +21,7 @@ const MAIN: Entry[] = [
     label: "Aid",
     icon: NavIcon.aid,
     items: [
+      { href: "/find-help", label: "Find help", icon: NavIcon.find },
       { href: "/donate", label: "Donate", icon: NavIcon.donate },
       { href: "/apply", label: "Apply", icon: NavIcon.apply },
       { href: "/track", label: "Track a donation", icon: NavIcon.track, match: "/track" },
