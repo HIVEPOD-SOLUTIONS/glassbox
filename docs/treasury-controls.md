@@ -59,5 +59,7 @@ request and `stf_admin2` to approve (access token `dev-staff-token`).
 
 Tested: the catalog against the contract's message builders, and the API's rules (roles, the second approver, immediate actions,
 duplicates, concurrent approvals sent once, chain failures) against a database with a fake chain; the page by hand in a browser against
-`devchain`. Not tested: the page against the real treasury (the testnet treasury has no administrator yet), KMS signing of these
-transactions, and a browser test suite for the page.
+`devchain`; and **against the real testnet treasury** (a deployment with an administrator): a pause from the page, a payout refused
+while paused, a resume approved by a second administrator, and the full delay path (propose a higher global cap, an early apply refused
+by the contract with `not effective until <time>`, an apply after the delay, then a tightening back). Each request's transaction hash and
+the contract's own answer are in the Requests list. Not tested: KMS signing of these transactions, and a browser test suite for the page.

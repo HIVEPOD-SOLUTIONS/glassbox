@@ -16,7 +16,8 @@ if [ "${ME_LIVE_SIM:-}" != 1 ]; then
   if smart "$ME_DELEGATIONS_CONTRACT" "{\"get\":{\"id\":\"$id\"}}" >/dev/null 2>&1; then
     echo "  $id is already registered"
   else
-    exp="$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%SZ)"
+    # The signed grant's own expiry: chainsync compares the chain with the log record and alerts on any difference (expires included).
+  exp="$(jq -r .payout.expires_at "$SEED_FILE")"
     ME_ADMIN_KEY_HEX="$(cat "$ME_LIVE_ADMIN_KEY_FILE")" "$CHAINCTL" register-delegation --id "$id" --agent-address "$ME_LIVE_AGENT_ADDR" \
       --token-hash "$th" --per-tx-cents 25000 --per-period-cents 500000 --period-secs 604800 --expires "$exp"
   fi

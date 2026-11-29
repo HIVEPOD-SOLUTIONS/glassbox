@@ -205,3 +205,45 @@ func TestFindTxsAndNotIncluded(t *testing.T) {
 }
 
 var _ = chaintest.New
+
+// The ME Hub's node parses the search as written and refuses the bare value with a parse error, where vanilla SDK 0.47 refuses the
+// quoted one. The client finds out which by trying, and remembers.
+func TestSearchAdaptsToTheNodesQuoting(t *testing.T) {
+	n, c := setup(t)
+	n.AddAccount(c.Address(), 1, 0)
+	ctx := context.Background()
+	if _, err := c.Execute(ctx, "tst1treasury", []byte(`{"pause":{}}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	n.SetQuotedSearch(true)
+	before := len(n.Searches)
+	got, _, err := c.FindTxsByEvent(ctx, "execute", "_contract_address", "tst1treasury", 1, 100)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("against a node that wants quotes: %d txs, %v", len(got), err)
+	}
+	if n.Searches[before] != "execute._contract_address=tst1treasury" || n.Searches[before+1] != "execute._contract_address='tst1treasury'" {
+		t.Fatalf("expected the bare form then the quoted one, saw %v", n.Searches[before:])
+	}
+	// Remembered: the next search goes straight to the quoted form.
+	before = len(n.Searches)
+	if _, _, err := c.FindTxsByEvent(ctx, "execute", "_contract_address", "tst1treasury", 1, 100); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.Searches)-before != 1 || !strings.Contains(n.Searches[before], "'") {
+		t.Fatalf("second search: %v", n.Searches[before:])
+	}
+	// A node that is happy with the bare form is never sent a quoted one.
+	n2, c2 := setup(t)
+	n2.AddAccount(c2.Address(), 1, 0)
+	if _, err := c2.Execute(ctx, "tst1treasury", []byte(`{"pause":{}}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c2.FindTxsByEvent(ctx, "execute", "_contract_address", "tst1treasury", 1, 100); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range n2.Searches {
+		if strings.Contains(s, "'") {
+			t.Fatalf("vanilla node was sent a quoted value: %v", n2.Searches)
+		}
+	}
+}

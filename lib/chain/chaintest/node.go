@@ -106,6 +106,9 @@ type Node struct {
 	// OldTreasury emulates a treasury instance deployed before Pay put case_id in the `wasm` event:
 	// only the hyphenated glassbox_payout event is emitted.
 	OldTreasury bool
+	// QuotedSearch makes the node behave like the ME Hub's: a tx-search value must be single-quoted, and the bare form is refused with
+	// a parse error (vanilla SDK 0.47, the default here, wants the bare form and refuses the quoted one).
+	QuotedSearch bool
 	// Searches records the `events` parameter of every tx search received.
 	Searches []string
 	// ExtraEvents, when set, adds events to every accepted execute transaction (for example a
@@ -197,6 +200,7 @@ func (n *Node) SetUpload(permission string, addrs ...string) {
 	n.UploadAccess, n.UploadAddresses = permission, addrs
 	n.mu.Unlock()
 }
+func (n *Node) SetQuotedSearch(b bool)  { n.mu.Lock(); n.QuotedSearch = b; n.mu.Unlock() }
 func (n *Node) SetSimulateGas(g uint64) { n.mu.Lock(); n.SimulateGas = g; n.mu.Unlock() }
 
 // SmartQueries returns the smart queries received so far.
@@ -403,6 +407,14 @@ func (n *Node) search(w http.ResponseWriter, r *http.Request) {
 	type cond struct{ typ, key, val string }
 	var conds []cond
 	for _, e := range evs {
+		if n.QuotedSearch {
+			lhs, rhs, _ := strings.Cut(e, "=")
+			if len(rhs) < 2 || rhs[0] != '\'' || rhs[len(rhs)-1] != '\'' {
+				writeJSON(w, 500, map[string]any{"code": 2, "message": "\nparse error near equal (line 1 symbol 27 - line 1 symbol 28):\n\"=\"\n", "details": []any{}})
+				return
+			}
+			e = lhs + "=" + rhs[1:len(rhs)-1]
+		}
 		// the real SDK 0.47 gateway applies exactly this regexp: no hyphen in the type, so the
 		// "wasm-<name>" events of a contract cannot be searched
 		if !eventRegex.MatchString(e) {

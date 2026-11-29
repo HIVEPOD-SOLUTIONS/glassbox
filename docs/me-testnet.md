@@ -549,3 +549,19 @@ These contradicted earlier assumptions and are fixed in the tooling (details in 
    feature would have made every contract in one build declare `requires_stargate` (cargo unifies features across one build), so the
    query is written out as JSON instead and no contract requires it; (f) CosmWasm refuses an event attribute with an empty value, so the
    `update_pausers` event writes `none` for an empty list.
+
+## What the first live `chainsync` run found
+
+`services/chainsync` was run against the testnet (live, with the admin key, a funder key and a funding minimum just above the gateway's
+balance), alongside the web stack. It topped the gateway account up once, registered a newly issued money delegation on chain within
+about 15 seconds (agent mapped to the gateway's account, dollar caps converted to cents), revoked it within about 10 seconds when
+the API revoked it, and mirrored the treasury's real admin events (pause, resume, cap proposal, apply, tightening) into the log as
+signed `treasury.admin` records. Two things only the real chain showed:
+
+- **The ME Hub's node wants a tx-search value in single quotes** (`events=execute._contract_address='me1...'`) and answers the bare
+  form with `parse error near equal`; vanilla SDK 0.47 wants it bare and refuses the quoted one. `Client.FindTxsByEvent` now tries the
+  bare form, falls back to the quoted one on a parse error, and remembers. Before this, the admin-event mirror could not read this chain.
+- **A delegation registered with a different expiry than the signed grant is reported, not changed**: `ALERT diverged ... differs from
+  the log record in: expires. Nothing was changed.` My live scripts had registered it with a 30-day expiry against the grant's 24 hours;
+  they now use the grant's own expiry (`payout.expires_at` in the seed file). Register delegations with exactly what the grant says, or
+  let `chainsync` do it.

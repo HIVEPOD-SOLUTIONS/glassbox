@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/btcsuite/btcd/btcutil/bech32"
@@ -63,6 +64,8 @@ type Client struct {
 	addr string
 	hc   *http.Client
 	mu   *sync.Mutex
+	// searchQuoted is set once a node has refused the bare form of a tx-search value (see FindTxsByEvent) and accepted the quoted one.
+	searchQuoted *atomic.Bool
 }
 
 func isDigits(s string) bool {
@@ -114,7 +117,7 @@ func NewClient(cfg Config) (*Client, error) {
 	}
 	cfg.PrivateKey = append([]byte(nil), cfg.PrivateKey...)
 	cfg.RESTURL = strings.TrimRight(cfg.RESTURL, "/")
-	return &Client{cfg: cfg, sgn: sgn, pub: pub, addr: addr, hc: hc, mu: &sync.Mutex{}}, nil
+	return &Client{cfg: cfg, sgn: sgn, pub: pub, addr: addr, hc: hc, mu: &sync.Mutex{}, searchQuoted: &atomic.Bool{}}, nil
 }
 
 // AddressFromPubKey is bech32(prefix, ripemd160(sha256(compressed pubkey))).

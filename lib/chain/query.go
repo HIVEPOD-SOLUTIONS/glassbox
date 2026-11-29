@@ -173,18 +173,39 @@ func (c *Client) FindTxsByEvent(ctx context.Context, eventType, key, value strin
 	if page < 1 || limit < 1 || limit > 100 {
 		return nil, 0, errors.New("page must be at least 1 and limit between 1 and 100")
 	}
-	q := url.Values{}
-	// SDK 0.47 wants the bare form {eventType}.{attribute}={value} and adds the quotes itself;
-	// a quoted value is refused with "should be of the format". order_by is left out: the gateway
-	// cannot parse the enum name ("ORDER_BY_ASC" fails with strconv.ParseInt) and ascending is the default.
-	q.Set("events", fmt.Sprintf("%s.%s=%s", eventType, key, value))
-	q.Set("page", strconv.Itoa(page))
-	q.Set("limit", strconv.Itoa(limit))
 	var r struct {
 		TxResponses []rawTxResponse `json:"tx_responses"`
 	}
-	if err := c.getJSON(ctx, "/cosmos/tx/v1beta1/txs?"+q.Encode(), &r); err != nil {
-		return nil, 0, err
+	// Nodes disagree on the value's quoting. Vanilla SDK 0.47 wants the bare form {eventType}.{attribute}={value} and adds the quotes
+	// itself (a quoted value is refused with "should be of the format"); the ME Hub's node parses the query as written and answers
+	// the bare form with "parse error near equal", wanting {eventType}.{attribute}='{value}'. So: bare first, and when the node
+	// reports a parse error, the quoted form, which is then remembered for the life of the client. order_by is left out: the gateway
+	// cannot parse the enum name ("ORDER_BY_ASC" fails with strconv.ParseInt) and ascending is the default.
+	search := func(quoted bool) error {
+		v := value
+		if quoted {
+			v = "'" + value + "'"
+		}
+		q := url.Values{}
+		q.Set("events", fmt.Sprintf("%s.%s=%s", eventType, key, v))
+		q.Set("page", strconv.Itoa(page))
+		q.Set("limit", strconv.Itoa(limit))
+		return c.getJSON(ctx, "/cosmos/tx/v1beta1/txs?"+q.Encode(), &r)
+	}
+	if c.searchQuoted != nil && c.searchQuoted.Load() {
+		if err := search(true); err != nil {
+			return nil, 0, err
+		}
+	} else if err := search(false); err != nil {
+		if !strings.Contains(err.Error(), "parse error") {
+			return nil, 0, err
+		}
+		if err := search(true); err != nil {
+			return nil, 0, err
+		}
+		if c.searchQuoted != nil {
+			c.searchQuoted.Store(true)
+		}
 	}
 	out := make([]*TxResult, 0, len(r.TxResponses))
 	for _, t := range r.TxResponses {
