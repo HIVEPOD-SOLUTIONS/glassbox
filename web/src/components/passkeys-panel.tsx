@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BlockIcon, CheckIcon } from "./icons";
+import { ConfirmButton } from "./inline-actions";
 import { useAuthConfig, type StaffMember } from "@/lib/staff";
 import { staffCall } from "@/lib/staff";
 import { sentence } from "@/lib/staff-passkeys";
@@ -47,7 +48,6 @@ export function PasskeysPanel({ staff }: { staff: StaffMember }) {
   }
 
   const revoke = (p: Passkey) =>
-    window.confirm(`Remove the passkey "${p.name}"? Anything signed in with it is signed out straight away.`) &&
     run(async () => {
       await staffCall(`/v1/staff/${staff.id}/passkeys/${p.id}/revoke`, "POST");
       setLink(null);
@@ -93,9 +93,12 @@ export function PasskeysPanel({ staff }: { staff: StaffMember }) {
                     </p>
                   )}
                 </div>
-                <button className="btn btn-danger btn-compact" onClick={() => revoke(p)} aria-label={`Remove passkey ${p.name}`}>
-                  Remove
-                </button>
+                <ConfirmButton
+                  label="Remove"
+                  question={`Remove the passkey "${p.name}"? Anything signed in with it is signed out straight away.`}
+                  confirmLabel="Yes, remove"
+                  onConfirm={() => revoke(p)}
+                />
               </li>
             ))}
           </ul>

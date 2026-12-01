@@ -8,6 +8,7 @@ import { HeroAmount } from "@/components/amount";
 import { RecordRow } from "@/components/record-row";
 import { StaffGate } from "@/components/staff-gate";
 import { PasskeysPanel } from "@/components/passkeys-panel";
+import { AwardControl, ConfirmButton } from "@/components/inline-actions";
 import { BlockIcon, CheckIcon } from "@/components/icons";
 import type { LogEntry } from "@/lib/demo-data";
 import { getRules, getTreasury, recentEntries, type PublishedRule, type Treasury } from "@/lib/api";
@@ -216,16 +217,7 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
                 {a.status === "open" ? (
                   <span style={{ display: "flex", gap: 8 }}>
                     <button className="btn btn-secondary btn-compact" onClick={() => act(() => staffCall(`/v1/appeals/${a.id}/resolve`, "POST", { outcome: "upheld", reason: "Decision stands" }))}>Uphold</button>
-                    <button
-                      className="btn btn-primary btn-compact"
-                      onClick={() => {
-                        const v = window.prompt("Amount to award in USD");
-                        const n = Number(v);
-                        if (v && n > 0) act(() => staffCall(`/v1/appeals/${a.id}/resolve`, "POST", { outcome: "overturned", amount_usd: n, reason: "Overturned on appeal" }));
-                      }}
-                    >
-                      Overturn
-                    </button>
+                    <AwardControl onAward={(usd) => act(() => staffCall(`/v1/appeals/${a.id}/resolve`, "POST", { outcome: "overturned", amount_usd: usd, reason: "Overturned on appeal" }))} />
                   </span>
                 ) : (
                   <span className="tag">{a.outcome}</span>
@@ -294,12 +286,12 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
                       <span style={{ display: "flex", alignItems: "center", gap: 12 }}>
                         <span className="status status-ok"><CheckIcon />Active</span>
                         {can(staff, "admin") && (
-                          <button
-                            className="btn btn-danger btn-compact"
-                            onClick={() => window.confirm("Revoke this permission? It stops working straight away.") && act(() => staffCall(`/v1/delegations/${d.id}/revoke`, "POST"))}
-                          >
-                            Revoke
-                          </button>
+                          <ConfirmButton
+                            label="Revoke"
+                            question="Revoke this permission? It stops working straight away."
+                            confirmLabel="Yes, revoke"
+                            onConfirm={() => act(() => staffCall(`/v1/delegations/${d.id}/revoke`, "POST"))}
+                          />
                         )}
                       </span>
                     )}
