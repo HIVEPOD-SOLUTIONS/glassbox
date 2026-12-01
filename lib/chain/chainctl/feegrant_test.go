@@ -12,6 +12,7 @@ import (
 
 func runFeegrantCmd(env map[string]string, args ...string) (string, string, error) {
 	var o, e bytes.Buffer
+	// every call but the explicit "without --yes" ones below sends
 	err := Run(context.Background(), append([]string{"feegrant"}, args...), func(k string) string { return env[k] }, &o, &e)
 	return strings.TrimSpace(o.String()), e.String(), err
 }
@@ -22,7 +23,7 @@ func TestFeegrantGrantAndRevoke(t *testing.T) {
 	grantee := otherAddrPrefix(t, "tst", 7)
 
 	// without --yes nothing is sent
-	if _, errOut, err := runFeegrantCmd(env, "grant", "--grantee", grantee, "--limit", "1000000", "--expires-in", "720h"); err != nil || !strings.Contains(errOut, "not sent") {
+	if _, errOut, err := runFeegrantCmd(env, "grant", "--grantee", grantee, "--limit", "1000000", "--expires-in", "720h"); err == nil || !strings.Contains(err.Error(), "not sent: add --yes") || !strings.Contains(errOut, "chain id") {
 		t.Fatalf("%v %q", err, errOut)
 	}
 	if len(n.Submitted()) != 0 {

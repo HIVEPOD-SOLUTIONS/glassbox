@@ -22,13 +22,15 @@ type rig struct {
 	node *chaintest.Node
 	env  map[string]string
 	addr string // admin address
+	// noYes stops run adding --yes, so a test can see the gate itself.
+	noYes bool
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	n := chaintest.New("test-chain-1", "tst", "utok", "2500", 300000)
 	t.Cleanup(n.Close)
-	env := map[string]string{"ME_REST_URL": n.URL, "ME_CHAIN_ID": "test-chain-1", "ME_BECH32_PREFIX": "tst", "ME_FEE_DENOM": "utok",
+	env := map[string]string{"ME_REST_URL": n.URL, "ME_CHAIN_ID": "test-chain-1", "ME_EXPECT_CHAIN_ID": "test-chain-1", "ME_BECH32_PREFIX": "tst", "ME_FEE_DENOM": "utok",
 		"ME_FEE_AMOUNT": "2500", "ME_GAS_LIMIT": "300000", "ME_DELEGATIONS_CONTRACT": contract, "ME_ADMIN_KEY_HEX": adminKey}
 	cfg, _, err := configFromEnv(func(k string) string { return env[k] })
 	if err != nil {
@@ -44,8 +46,22 @@ func newRig(t *testing.T) *rig {
 
 func (r *rig) run(args ...string) (stdout, stderr string, err error) {
 	var o, e bytes.Buffer
+	if !r.noYes && !readOnlyArgs(args) {
+		args = append(append([]string{}, args...), "--yes")
+	}
 	err = run(context.Background(), args, func(k string) string { return r.env[k] }, &o, &e)
 	return o.String(), e.String(), err
+}
+
+// readOnlyArgs reports invocations that never send (so need no --yes).
+func readOnlyArgs(args []string) bool {
+	for _, a := range args {
+		switch a {
+		case "status", "address", "--help", "-h", "help":
+			return true
+		}
+	}
+	return false
 }
 
 func (r *rig) registerArgs(over map[string]string) []string {

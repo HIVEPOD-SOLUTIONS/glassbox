@@ -43,7 +43,7 @@ func newSX(t *testing.T, names []string) *sx {
 		}
 	})
 	s.e = &env{t: t, c: c, dir: t.TempDir(), env: map[string]string{
-		"ME_REST_URL": c.URL, "ME_CHAIN_ID": c.ChainID, "ME_BECH32_PREFIX": HubPrefix, "ME_FEE_DENOM": HubFeeDenom,
+		"ME_REST_URL": c.URL, "ME_CHAIN_ID": c.ChainID, "ME_EXPECT_CHAIN_ID": c.ChainID, "ME_BECH32_PREFIX": HubPrefix, "ME_FEE_DENOM": HubFeeDenom,
 		"ME_DEPLOYER_KEY_HEX": hexKey(s.acc["deployer"]),
 	}}
 	return s

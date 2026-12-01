@@ -473,7 +473,8 @@ inbound interface that can change what it does (its port serves `/healthz`, `/st
    allowlist, never an address from the log or the API. A rolling 24-hour budget
    (`FUND_DAILY_BUDGET_UMEC`, kept in `CHAINSYNC_DATA_DIR/funding-ledger.json` so a restart cannot reset
    it) bounds everything sent, and the funder never goes below `FUND_FUNDER_RESERVE_UMEC` (the fee of the
-   send counts). `chainctl fund --to ADDR --amount N` uses the same rules and the same ledger.
+   send counts). `chainctl fund --to ADDR --amount N --yes` uses the same rules and the same ledger (without `--yes` it only prints the plan; it
+   also needs `ME_EXPECT_CHAIN_ID`, which must match the node's network).
 3. **Admin actions into the log.** Every `wasm-glassbox_admin` event on the treasury, anchor and
    delegations contracts becomes one signed `treasury.admin` record (contract name and address, action,
    the event's attributes, tx hash, block height, event index), once: the subject is

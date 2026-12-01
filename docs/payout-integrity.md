@@ -95,6 +95,21 @@ the operational code, found more. Fixed, with tests (each mutation-checked where
   checks conservation after every step (mutation-checked: pays one unit too many, replay protection removed, spend not
   recorded all fail it); more Go/Rust amount vectors (0.01 to 499.99); and the failure cases above.
 
+## Raw `chainctl` commands are gated (closed)
+
+Formerly "raw `chainctl` commands send immediately". Every `chainctl` command that signs and broadcasts (`register-delegation`,
+`revoke-delegation`, `treasury ...` including `deposit`, `anchor ...`, `delegations ...`, `migrate`, `multisig propose|vote|execute|close`,
+`fund`, `feegrant`) now goes through one helper (`lib/chain/chainctl/gate.go`, `gateSend`):
+
+- It prints a plan to stderr (chain id, sender address, contract, the action and message) and sends nothing without `--yes`:
+  `not sent: add --yes`, a non-zero exit like `deploy`. `feegrant` used to exit zero there and now matches.
+- It requires `ME_EXPECT_CHAIN_ID` (no default), checks it equals `ME_CHAIN_ID`, and asks the node (read-only `node_info`) which
+  network it is; any difference refuses, with or without `--yes`. This is the same check `deploy` runs (`checkChainID` in `deploy.go`).
+- `address` and every `status` command only read and need neither `--yes` nor `ME_EXPECT_CHAIN_ID`.
+
+Tests: `lib/chain/chainctl/gate_test.go` (zero transactions at the fake node without `--yes`; refusal for a missing, differing and
+node-mismatched chain id; sends with `--yes`). The live scripts pass `--yes`.
+
 ## Still open (not fixed here)
 - **Approvals have no domain separation** (no treasury address or chain id in the signed bytes): a rules key shared
   by two treasuries lets an approval be replayed on the other. The testnet's old treasury shares the new one's rules
@@ -115,8 +130,6 @@ the operational code, found more. Fixed, with tests (each mutation-checked where
 - **The log accepts any record type from any allowed signer**, and `INTERNAL_TOKEN` can register a signer. The public
   figures the API serves do not read the log, and the browser's recomputation flags a difference, but the explorer
   views can be poisoned. A role-to-type binding would fix it.
-- **Raw `chainctl` commands send immediately** (no `--yes`, no chain-id check except through the signature): a wrong
-  `ME_*` variable signs on whatever network it names. `deploy`, `store-code` and the live scripts do gate.
 - **Single keys on the testnet** (one address is the CosmWasm admin and the delegations admin of the testnet
   deployment). Before mainnet the multisig must hold those roles.
 - **The ingress still reaches `POST /v1/entries`** (same path as the public read; token-protected).

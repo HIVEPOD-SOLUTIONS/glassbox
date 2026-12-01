@@ -19,7 +19,7 @@ if [ "${ME_LIVE_SIM:-}" != 1 ]; then
     # The signed grant's own expiry: chainsync compares the chain with the log record and alerts on any difference (expires included).
   exp="$(jq -r .payout.expires_at "$SEED_FILE")"
     ME_ADMIN_KEY_HEX="$(cat "$ME_LIVE_ADMIN_KEY_FILE")" "$CHAINCTL" register-delegation --id "$id" --agent-address "$ME_LIVE_AGENT_ADDR" \
-      --token-hash "$th" --per-tx-cents 25000 --per-period-cents 500000 --period-secs 604800 --expires "$exp"
+      --token-hash "$th" --per-tx-cents 25000 --per-period-cents 500000 --period-secs 604800 --expires "$exp" --yes
   fi
 fi
 

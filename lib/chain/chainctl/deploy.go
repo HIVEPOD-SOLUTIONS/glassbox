@@ -366,21 +366,32 @@ func (p plan) totalFees() *big.Int {
 	return t
 }
 
-// preflight is read-only. It returns an error naming the first thing that makes a transaction
-// unsafe to send, and writes the plan to out.
-func preflight(ctx context.Context, cl *chain.Client, expectChainID, cfgChainID string, p plan, out io.Writer) error {
-	if expectChainID == "" {
-		return errors.New("--expect-chain-id is required (no default): pass the chain id you intend to deploy to")
+// checkChainID is the read-only chain check every sending command runs first: expect (named by
+// what, e.g. --expect-chain-id or ME_EXPECT_CHAIN_ID) is required and has no default, must equal the configured
+// ME_CHAIN_ID, and must equal the network the node at ME_REST_URL reports.
+func checkChainID(ctx context.Context, cl *chain.Client, what, expect, cfgChainID string) (chain.NodeInfo, error) {
+	if expect == "" {
+		return chain.NodeInfo{}, fmt.Errorf("%s is required (no default): pass the chain id you intend to send to", what)
 	}
-	if cfgChainID != expectChainID {
-		return fmt.Errorf("ME_CHAIN_ID is %q but --expect-chain-id is %q", cfgChainID, expectChainID)
+	if cfgChainID != expect {
+		return chain.NodeInfo{}, fmt.Errorf("ME_CHAIN_ID is %q but %s is %q", cfgChainID, what, expect)
 	}
 	ni, err := cl.NodeInfo(ctx)
 	if err != nil {
-		return fmt.Errorf("preflight: node_info: %w", err)
+		return chain.NodeInfo{}, fmt.Errorf("preflight: node_info: %w", err)
 	}
-	if ni.Network != expectChainID {
-		return fmt.Errorf("preflight: the node at ME_REST_URL reports chain id %q, not the expected %q: refusing to send anything", ni.Network, expectChainID)
+	if ni.Network != expect {
+		return chain.NodeInfo{}, fmt.Errorf("preflight: the node at ME_REST_URL reports chain id %q, not the expected %q: refusing to send anything", ni.Network, expect)
+	}
+	return ni, nil
+}
+
+// preflight is read-only. It returns an error naming the first thing that makes a transaction
+// unsafe to send, and writes the plan to out.
+func preflight(ctx context.Context, cl *chain.Client, expectChainID, cfgChainID string, p plan, out io.Writer) error {
+	ni, err := checkChainID(ctx, cl, "--expect-chain-id", expectChainID, cfgChainID)
+	if err != nil {
+		return err
 	}
 	if _, _, err := cl.Account(ctx); err != nil {
 		return fmt.Errorf("preflight: deployer account %s: %w", p.deployer, err)

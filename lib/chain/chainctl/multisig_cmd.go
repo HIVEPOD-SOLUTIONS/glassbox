@@ -44,6 +44,7 @@ func runMultisig(ctx context.Context, args []string, getenv func(string) string,
 	fs.SetOutput(errOut)
 	fs.Usage = func() { fmt.Fprint(errOut, multisigUsage) }
 	contract := fs.String("contract", "", "address of the multisig (default: ME_MULTISIG_CONTRACT)")
+	yes := yesFlag(fs) // status only reads and ignores it
 	var (
 		execContract, migrateContract, msgFile, title, desc, voteStr *string
 		codeID, proposal                                             *uint64
@@ -127,11 +128,11 @@ func runMultisig(ctx context.Context, args []string, getenv func(string) string,
 	if err != nil {
 		return fmt.Errorf("chain configuration: %w", err)
 	}
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+addr, "action:   multisig "+sub+" "+string(msg)); err != nil {
+		return err
+	}
 	r, err := client.ExecuteTx(ctx, addr, msg, nil)
 	if err != nil {
-		if r != nil && r.Hash != "" {
-			return fmt.Errorf("multisig %s: %w", sub, err)
-		}
 		return fmt.Errorf("multisig %s: %w", sub, err)
 	}
 	fmt.Fprintln(out, r.Hash)

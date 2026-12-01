@@ -56,7 +56,12 @@ Usage:
 The token hash and caps are what the API printed when the delegation was created. The agent
 address is the chain account the gateway signs payouts with (the address of the ME_AGENT_KMS_KEY / ME_AGENT_KEY_HEX key).
 
-Environment (all required, no defaults: they depend on the chain):
+Every command that signs and sends a transaction (these, and treasury/anchor/delegations/migrate/multisig/fund/feegrant) first
+prints a plan (chain id, sender, contract, action) to stderr and sends NOTHING unless you add --yes (without it: "not sent:
+add --yes", non-zero exit). It also requires ME_EXPECT_CHAIN_ID (no default: the chain id you intend) and refuses unless it
+equals ME_CHAIN_ID and the network the node at ME_REST_URL reports. address and every status command only read.
+
+Environment (all required, no defaults: they depend on the chain; ME_EXPECT_CHAIN_ID too, for every sending command):
   ME_REST_URL  ME_CHAIN_ID  ME_BECH32_PREFIX  ME_FEE_DENOM  ME_FEE_AMOUNT  ME_GAS_LIMIT
   ME_DELEGATIONS_CONTRACT
 
@@ -106,6 +111,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, out, er
 		perTx, perPeriod, periodSecs  uint64
 	)
 	fs.StringVar(&id, "id", "", "delegation id (as issued by the API)")
+	yes := yesFlag(fs)
 	switch cmd {
 	case "register-delegation":
 		fs.StringVar(&agent, "agent-address", "", "chain address of the agent's account")
@@ -167,6 +173,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, out, er
 	client, err := chain.NewClient(cfg)
 	if err != nil {
 		return fmt.Errorf("chain configuration: %w", err)
+	}
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+contract, "action:   "+cmd+" "+string(msg)); err != nil {
+		return err
 	}
 	hash, err := client.Execute(ctx, contract, msg, nil)
 	if err != nil {

@@ -41,11 +41,31 @@ type env struct {
 
 func (e *env) ctl(args ...string) (string, error) {
 	var out, errOut bytes.Buffer
+	if sends(args) {
+		args = append(append([]string{}, args...), "--yes") // raw sending commands do nothing without it
+	}
 	err := chainctl.Run(ctx(e.t), args, func(k string) string { return e.env[k] }, &out, &errOut)
 	if err != nil {
 		return out.String(), fmt.Errorf("%w\n%s", err, errOut.String())
 	}
 	return out.String(), nil
+}
+
+// sends reports raw sending commands, which need --yes; deploy sets its own flags and status/address only read.
+func sends(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "deploy", "store-code", "instantiate", "address", "help":
+		return false
+	}
+	for _, a := range args {
+		if a == "status" {
+			return false
+		}
+	}
+	return true
 }
 
 func hexKey(a Account) string { return hex.EncodeToString(a.Key) }
@@ -80,7 +100,7 @@ func TestEndToEnd(t *testing.T) {
 	}()
 
 	e := &env{t: t, c: c, dir: t.TempDir(), env: map[string]string{
-		"ME_REST_URL": c.URL, "ME_CHAIN_ID": c.ChainID, "ME_BECH32_PREFIX": HubPrefix, "ME_FEE_DENOM": HubFeeDenom,
+		"ME_REST_URL": c.URL, "ME_CHAIN_ID": c.ChainID, "ME_EXPECT_CHAIN_ID": c.ChainID, "ME_BECH32_PREFIX": HubPrefix, "ME_FEE_DENOM": HubFeeDenom,
 		"ME_DEPLOYER_KEY_HEX": hexKey(acc["deployer"]),
 	}}
 	logPub := lib.DevSigner(lib.RoleLog).DID

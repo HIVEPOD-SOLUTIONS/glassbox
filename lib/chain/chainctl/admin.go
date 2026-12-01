@@ -204,6 +204,7 @@ func runAdmin(ctx context.Context, group string, args []string, getenv func(stri
 	fs.SetOutput(errOut)
 	fs.Usage = func() { fmt.Fprint(errOut, adminUsage) }
 	build := c.flags(fs)
+	yes := yesFlag(fs)
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -221,6 +222,9 @@ func runAdmin(ctx context.Context, group string, args []string, getenv func(stri
 	client, err := chain.NewClient(cfg)
 	if err != nil {
 		return fmt.Errorf("chain configuration: %w", err)
+	}
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+contract, "action:   "+group+" "+sub+" "+string(msg)); err != nil {
+		return err
 	}
 	hash, err := client.Execute(ctx, contract, msg, nil)
 	if err != nil {
@@ -288,6 +292,7 @@ func runDeposit(ctx context.Context, args []string, getenv func(string) string, 
 	fs.SetOutput(errOut)
 	fs.Usage = func() { fmt.Fprint(errOut, adminUsage) }
 	amount := fs.String("amount", "", "amount in the treasury's base units (for example umec)")
+	yes := yesFlag(fs)
 	ref := fs.String("donation-ref", "", "the donation record this deposit belongs to")
 	program := fs.String("program", "", "the program the money is for")
 	if err := fs.Parse(args); err != nil {
@@ -310,6 +315,9 @@ func runDeposit(ctx context.Context, args []string, getenv func(string) string, 
 	client, err := chain.NewClient(cfg)
 	if err != nil {
 		return fmt.Errorf("chain configuration: %w", err)
+	}
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+contract, "action:   treasury deposit "+*amount+" "+cfg.FeeDenom+" "+string(msg)); err != nil {
+		return err
 	}
 	hash, err := client.Execute(ctx, contract, msg, []chain.Coin{{Denom: cfg.FeeDenom, Amount: *amount}})
 	if err != nil {
