@@ -45,57 +45,72 @@ func main() {
 	}
 
 	dataDir := lib.EnvOr("LOG_DATA_DIR", "./data")
-	allowed, signersFile, err := allowedSigners(os.Getenv, dataDir)
+	allowed, fixed, signersFile, err := allowedSigners(os.Getenv, dataDir)
 	if err != nil {
 		log.Fatal(err)
 	}
 	if len(allowed) == 0 {
-		log.Fatal("no allowed signers: set LOG_ALLOWED_SIGNERS (comma-separated DIDs; with AWS KMS use the output of `keyctl did` for each service key)")
+		log.Fatal("no allowed signers: set LOG_ALLOWED_SIGNERS (comma-separated did=type|type bindings; with AWS KMS use the output of `keyctl did` for each service key)")
 	}
 
-	srv := &Server{log: l, allowed: allowed, appendTk: appendTk.Value(), appendSrc: appendTk, signers: signersFile, attestedTk: os.Getenv("LOG_ATTESTED_TOKEN")}
+	srv := &Server{log: l, allowed: allowed, fixed: fixed, dev: os.Getenv("GLASSBOX_DEV_KEYS") == "1", appendTk: appendTk.Value(), appendSrc: appendTk, signers: signersFile, attestedTk: os.Getenv("LOG_ATTESTED_TOKEN")}
 	log.Printf("log %q signer %s size %d", lib.EnvOr("LOG_ID", "glassbox"), signer.DID, l.Size())
 	lib.Serve("log service", lib.EnvOr("LOG_ADDR", ":8081"), srv.Routes())
 }
 
-// allowedSigners decides which DIDs may append.
+// allowedSigners decides which DIDs may append, and which record types each may append.
 //
-//   - LOG_ALLOWED_SIGNERS: comma-separated did:key values. With GLASSBOX_KEY_PROVIDER=aws-kms
-//     these are the DIDs printed by `keyctl did --key <kms key>` for the api, rules, gateway,
-//     anchor, ... keys (and the charity DID printed by `keyctl wrap-charity-seed`).
-//   - GLASSBOX_DEV_KEYS=1 adds the public, deterministic dev DIDs. It is refused when KMS is
-//     selected, because those keys are published in the source.
-//   - <dataDir>/signers.txt holds signers registered at runtime (POST /v1/signers).
-func allowedSigners(getenv func(string) string, dataDir string) (map[string]bool, string, error) {
+//   - LOG_ALLOWED_SIGNERS: comma-separated did=type|type bindings (for example
+//     did:key:z6Mk...=donation.received|appeal.opened). With GLASSBOX_KEY_PROVIDER=aws-kms the DIDs are
+//     those printed by `keyctl did --key <kms key>`. A bare DID (the old format) stops the service: it
+//     never means "any type". `*` as the type list is the dev-only opt-out, refused unless
+//     GLASSBOX_DEV_KEYS=1.
+//   - GLASSBOX_DEV_KEYS=1 adds the public, deterministic dev DIDs, each bound to its role's types
+//     (lib.RoleRecordTypes). It is refused when KMS is selected, because those keys are published in
+//     the source.
+//   - <dataDir>/signers.txt holds signers registered at runtime (POST /v1/signers), one did=types line each.
+//
+// The second result lists the DIDs bound by configuration; runtime registration can not change those.
+func allowedSigners(getenv func(string) string, dataDir string) (signerSet, map[string]bool, string, error) {
 	useKMS, err := kms.Selected(getenv)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
-	allowed := map[string]bool{}
-	for _, d := range strings.Split(getenv("LOG_ALLOWED_SIGNERS"), ",") {
-		if d = strings.TrimSpace(d); d != "" {
-			if _, err := lib.PubFromDID(d); err != nil {
-				return nil, "", fmt.Errorf("LOG_ALLOWED_SIGNERS: %w", err)
-			}
-			allowed[d] = true
+	dev := getenv("GLASSBOX_DEV_KEYS") == "1"
+	allowed := signerSet{}
+	fixed := map[string]bool{}
+	for _, b := range strings.Split(getenv("LOG_ALLOWED_SIGNERS"), ",") {
+		if strings.TrimSpace(b) == "" {
+			continue
 		}
+		did, types, err := parseBinding(b, dev)
+		if err != nil {
+			return nil, nil, "", fmt.Errorf("LOG_ALLOWED_SIGNERS: %w", err)
+		}
+		allowed.add(did, types)
+		fixed[did] = true
 	}
-	if getenv("GLASSBOX_DEV_KEYS") == "1" {
+	if dev {
 		if useKMS {
-			return nil, "", fmt.Errorf("GLASSBOX_DEV_KEYS=1 is refused when %s=%s", kms.EnvProvider, kms.ProviderAWSKMS)
+			return nil, nil, "", fmt.Errorf("GLASSBOX_DEV_KEYS=1 is refused when %s=%s", kms.EnvProvider, kms.ProviderAWSKMS)
 		}
-		for _, role := range []string{lib.RoleAPI, lib.RoleRules, lib.RoleGateway, lib.RoleAnchor, lib.RolePayout, lib.RoleCharity, lib.RoleProgLead, lib.RoleInference, lib.RolePublisher, lib.RoleChainSync} {
-			allowed[lib.DevSigner(role).DID] = true
+		for role, types := range lib.RoleRecordTypes {
+			d := lib.DevSigner(role).DID
+			allowed.add(d, map[string]bool{})
+			for _, t := range types {
+				allowed[d][t] = true
+			}
+			fixed[d] = true
 		}
 	}
 	signersFile := ""
 	if dataDir != "" {
 		signersFile = filepath.Join(dataDir, "signers.txt")
 		if b, err := os.ReadFile(signersFile); err == nil {
-			for _, d := range strings.Fields(string(b)) {
-				allowed[d] = true
+			if err := loadSignersFile(allowed, string(b), dev); err != nil {
+				return nil, nil, "", err
 			}
 		}
 	}
-	return allowed, signersFile, nil
+	return allowed, fixed, signersFile, nil
 }

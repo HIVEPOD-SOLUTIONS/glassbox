@@ -23,6 +23,27 @@ type fakeLog struct {
 	mu      sync.Mutex
 	entries []lib.Entry
 	signers map[string]bool
+	bound   map[string][]string // types registered at runtime (POST /v1/signers), like the real log
+}
+
+// typeOK mirrors the real log's role-to-type binding: a dev role signs only its role's types, and a
+// registered signer only what it registered for.
+func (f *fakeLog) typeOK(did, typ string) bool {
+	for role, types := range lib.RoleRecordTypes {
+		if lib.DevSigner(role).DID == did {
+			for _, t := range types {
+				if t == typ {
+					return true
+				}
+			}
+		}
+	}
+	for _, t := range f.bound[did] {
+		if t == typ {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -30,13 +51,24 @@ func (f *fakeLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	switch {
 	case r.Method == "POST" && r.URL.Path == "/v1/signers":
-		var in struct{ DID string }
+		var in struct {
+			DID   string
+			Types []string
+		}
 		json.NewDecoder(r.Body).Decode(&in)
+		if len(in.Types) == 0 {
+			http.Error(w, `{"error":"types is required"}`, 400)
+			return
+		}
+		if f.bound == nil {
+			f.bound = map[string][]string{}
+		}
+		f.bound[in.DID] = append(f.bound[in.DID], in.Types...)
 		f.signers[in.DID] = true
 		w.Write([]byte("{}"))
 	case r.Method == "POST" && r.URL.Path == "/v1/entries":
 		var rec lib.Record
-		if err := json.NewDecoder(r.Body).Decode(&rec); err != nil || rec.Validate() != nil || rec.VerifySignature() != nil || !f.signers[rec.Signer] {
+		if err := json.NewDecoder(r.Body).Decode(&rec); err != nil || rec.Validate() != nil || rec.VerifySignature() != nil || !f.signers[rec.Signer] || !f.typeOK(rec.Signer, rec.Type) {
 			http.Error(w, `{"error":"rejected"}`, 400)
 			return
 		}

@@ -111,10 +111,7 @@ Tests: `lib/chain/chainctl/gate_test.go` (zero transactions at the fake node wit
 node-mismatched chain id; sends with `--yes`). The live scripts pass `--yes`.
 
 ## Still open (not fixed here)
-- **Approvals have no domain separation** (no treasury address or chain id in the signed bytes): a rules key shared
-  by two treasuries lets an approval be replayed on the other. The testnet's old treasury shares the new one's rules
-  key and delegations contract (10,000,000 umec, no admin). Do not share a rules key across instances in
-  production; the real fix changes the signed format.
+- **Closed: approvals carry a signing domain** (see "Approval signing domain" below).
 - **The CosmWasm admin key can migrate a contract to any code**, bypassing every delay: compromising it is total
   loss. Use the multisig as admin.
 - **Mobile-money rails have never run against a real provider.** M-Pesa has no automatic resolution of a request that
@@ -122,17 +119,50 @@ node-mismatched chain id; sends with `--yes`). The live scripts pass `--yes`.
   unconfirmed; a lookup that misses could re-send after the grace period.
 - **The API role holds both the rules key and the treasury admin key** in the Terraform; the two-person rule is
   enforced in the API, not by KMS or the chain.
-- **A pending payout whose approval expires before it resumes** (24 hours) cannot be completed by the gateway, which
-  re-verifies the approval, even if the payment landed; an identity (ME ID) lapse between attempt and resume can
-  refuse the resume the same way. Both need a person.
+- **A pending payout whose approval expires before it resumes** is now renewed by the API (see "Approval signing domain"
+  below). What still needs a person: an identity (ME ID) lapse between attempt and resume refuses the resume.
 - **A database that already holds non-USD donations that funded payouts** computes a smaller pool after the currency
   fix (donations in other currencies are recorded but not counted; there is no FX conversion of gifts).
-- **The log accepts any record type from any allowed signer**, and `INTERNAL_TOKEN` can register a signer. The public
-  figures the API serves do not read the log, and the browser's recomputation flags a difference, but the explorer
-  views can be poisoned. A role-to-type binding would fix it.
+- **Closed: the log binds each signer to the record types it may append** (see "Role-to-type binding" below).
 - **Single keys on the testnet** (one address is the CosmWasm admin and the delegations admin of the testnet
   deployment). Before mainnet the multisig must hold those roles.
 - **The ingress still reaches `POST /v1/entries`** (same path as the public read; token-protected).
 - Smaller: payout-provider secrets are not in the Terraform; the rules engine rounds with a float product
   (`math.Round(amt*100)/100`, identical in the browser preview) rather than decimal half-up; Paystack confirmation
   does not require a currency.
+
+## Role-to-type binding in the log (closed)
+Before, the log accepted any record type from any allowed signer, and `INTERNAL_TOKEN` could register a signer, so a
+compromised service key or token could put a forged `payout.sent` or `donation.received` in the explorer views.
+Now (`services/log/signers.go`, `lib.RoleRecordTypes`, docs/kms.md "Which signers the log accepts"):
+- Every allowed signer carries a set of record types (`LOG_ALLOWED_SIGNERS=did=type|type,...`; the dev keys get their
+  role's types). An append of another type is refused with 403, nothing is appended, and the refusal is logged.
+  api: donation/appeal records; rules: `case.decision`; gateway: `agent.action`, `gateway.block`; payout: `payout.sent`;
+  anchor: `checkpoint.anchor`; chainsync: `treasury.admin`; charity root: delegations; staff: `rule.publish`.
+- `POST /v1/signers` requires `types`. The internal token can grant only `rule.publish` at runtime, so it can not mint a
+  `payout.sent` signer, and it can not widen a signer bound by configuration (409).
+- No default of "any type": a bare DID in `LOG_ALLOWED_SIGNERS` stops the service; a bare DID in an old `signers.txt`
+  is a signer bound to no types. `*` (any type) exists only as a dev opt-out and is refused unless `GLASSBOX_DEV_KEYS=1`.
+- Still true: a holder of a signer's own key can write that signer's types (the key is the authority), and the
+  API's public figures still do not read the log.
+
+## Approval signing domain (closed)
+An approval used to be valid for any treasury that trusted the rules key (the testnet's old treasury still shares it).
+Now the treasury contract reads its own address and the block's chain id from its environment and signs them into the
+bytes it checks (`canon::signing_bytes`: `chain_id` and `treasury`, neither may be empty), so an approval made for one
+treasury or chain fails with "signature is not valid" on any other, even with the same rules key.
+- `lib.Approval` carries `chain_id` and `treasury` (signed, omitted when empty). The API signs them when
+  `ME_TREASURY_CONTRACT` is set; `ME_CHAIN_ID` must then be set too (startup error otherwise). With no chain (the simulated
+  rail) they are empty, and such an approval is refused on chain.
+- `PayCase` refuses an approval with no domain, or for another treasury, before a fee is spent (`ErrApprovalNoDomain`,
+  `ErrApprovalOtherDomain`). It still adopts a payment the chain already shows, whatever the approval's format.
+- An unused approval issued without the domain is re-signed with it the first time the payout path reads it (same fields,
+  same expiry). An approval that expired while a payout for it was in flight (a pending reservation exists) is renewed
+  with a new expiry, so the gateway can resume and adopt the chain's record; one that expired with no payout in flight
+  stays expired, since that expiry is the control on how long an approval can wait. The amount, recipient commitment and
+  decision leaf are never changed.
+- Consequence: the testnet's OLD treasury (10,000,000 umec, no admin) can no longer be paid from by this API, because
+  its contract does not know the domain and the new approvals sign different bytes. That treasury is abandoned.
+- Tests: `contracts/treasury/src/tests.rs` (another treasury or chain is refused), the Go vectors (signed for
+  `cosmos-testnet-14002` / `contract2`, asserted by the Rust test), `services/api/approval_domain_test.go`, the chain
+  simulator against the real contract.

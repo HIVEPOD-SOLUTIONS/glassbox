@@ -37,6 +37,27 @@ var RecordTypes = map[string]bool{
 	"checkpoint.anchor": true, "treasury.admin": true,
 }
 
+// AnyRecordType is the explicit, dev-only wildcard a log signer binding can carry. The log refuses it
+// unless GLASSBOX_DEV_KEYS=1.
+const AnyRecordType = "*"
+
+// RoleRecordTypes is the set of record types each signing role writes: the binding the log enforces
+// for the dev signers, and the table to copy into LOG_ALLOWED_SIGNERS (did=type|type) in production.
+// The charity root key signs delegations; the programme lead (and any registered staff key) signs
+// rule.publish; the rules key signs decisions.
+var RoleRecordTypes = map[string][]string{
+	RoleAPI:       {"donation.received", "appeal.opened", "appeal.resolved"},
+	RoleRules:     {"case.decision"},
+	RoleCharity:   {"delegation.grant", "delegation.revoke"},
+	RoleGateway:   {"agent.action", "gateway.block"},
+	RoleAnchor:    {"checkpoint.anchor"},
+	RolePayout:    {"payout.sent"},
+	RoleChainSync: {"treasury.admin"},
+	RoleProgLead:  {"rule.publish"},
+	RoleInference: {"inference.receipt"},
+	RolePublisher: {"model.manifest"},
+}
+
 var (
 	didRe  = regexp.MustCompile(`^did:[a-z0-9]+:.+$`)
 	hashRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)

@@ -175,8 +175,8 @@ and a new charity seed is a new charity identity.
 
 Put the outputs where they belong:
 
-- `LOG_ALLOWED_SIGNERS` (log service): the `keyctl did` output for the api, rules, gateway, payout,
-  anchor, chainsync and charity keys, comma-separated. See "Which signers the log accepts".
+- `LOG_ALLOWED_SIGNERS` (log service): one `did=type|type` binding per key, from the `keyctl did` output for the
+  api, rules, gateway, payout, anchor, chainsync and charity keys, comma-separated. See "Which signers the log accepts".
 - `LOG_SIGNER_DID` (anchor): the `did` of the log key. `CHARITY_DID` (anchor): the DID `wrap-charity-seed` printed.
 - Contract instantiation: the anchor's `log_pubkey` is the log key's `--raw-b64`; the treasury's
   `rules_pubkey` is the rules key's `--raw-b64`; `operators` / `admins` / delegation `agent` are the
@@ -188,12 +188,36 @@ Key IDs, aliases and the two ciphertexts are not secret; they can live in a Conf
 
 `services/log` decides who may append from three sources, merged:
 
-1. `LOG_ALLOWED_SIGNERS`: comma-separated `did:key` values. In a KMS deployment this is the list of
-   `keyctl did` outputs. Every entry is checked to be a well-formed Ed25519 `did:key`; a typo stops the
-   service instead of silently admitting nobody.
-2. `GLASSBOX_DEV_KEYS=1` adds the public dev DIDs. It is refused when `GLASSBOX_KEY_PROVIDER=aws-kms`.
+1. `LOG_ALLOWED_SIGNERS`: comma-separated `did:key=type|type` bindings. In a KMS deployment the DIDs are the
+   `keyctl did` outputs. Every entry is checked to be a well-formed Ed25519 `did:key` naming known record types;
+   a typo, or a bare DID (the old format), stops the service instead of silently admitting nobody or everybody.
+2. `GLASSBOX_DEV_KEYS=1` adds the public dev DIDs, each bound to its own role's types. It is refused when
+   `GLASSBOX_KEY_PROVIDER=aws-kms`.
 3. `<LOG_DATA_DIR>/signers.txt` plus runtime registration (`POST /v1/signers` with the internal token,
-   which the API uses for staff signing keys).
+   which the API uses for staff signing keys). The request is `{"did": ..., "types": [...]}`; `types` is
+   required. File lines are `did=type|type`; an old-format line (a bare DID) is a signer bound to no types.
+
+**Each signer is bound to the record types it may append.** An append whose `type` is not in its signer's
+set is refused with 403 (`signer is not bound to record type ...`), nothing is appended, and the refusal is
+logged. The binding per role:
+
+| signer | record types |
+|---|---|
+| api | `donation.received`, `appeal.opened`, `appeal.resolved` |
+| rules | `case.decision` |
+| gateway | `agent.action`, `gateway.block` |
+| payout | `payout.sent` |
+| anchor | `checkpoint.anchor` |
+| chainsync | `treasury.admin` |
+| charity root | `delegation.grant`, `delegation.revoke` |
+| staff (programme lead) | `rule.publish` |
+| inference / publisher | `inference.receipt` / `model.manifest` |
+
+The same table is `lib.RoleRecordTypes` (used for the dev signers) and the Terraform output
+`log_allowed_signer_types`. Runtime registration can only grant `rule.publish` (a stolen `INTERNAL_TOKEN` cannot
+create a `payout.sent` signer) and can not widen a signer bound by `LOG_ALLOWED_SIGNERS` or the dev keys (409).
+`*` (any type) exists only as a dev opt-out: it is refused in `LOG_ALLOWED_SIGNERS`, `signers.txt` and
+registration unless `GLASSBOX_DEV_KEYS=1`.
 
 The log does not need to know its own DID to append, and its own key is not an allowed appender unless you
 list it. The log's key signs checkpoints only. The log signs one checkpoint per tree size and reuses it for
@@ -489,7 +513,7 @@ inbound interface that can change what it does (its port serves `/healthz`, `/st
 |---|---|---|
 | delegations admin | `ME_ADMIN_KMS_KEY` | register and revoke delegations, change the delegations admin list. Nothing else: it is not the treasury admin or the anchor admin. |
 | funder | `ME_FUNDER_KMS_KEY` | send the fee denom, only as far as the budget and reserve allow, and only to the allowlist. Not an admin of any contract. |
-| record signer | `GLASSBOX_CHAINSYNC_KMS_KEY` | sign `treasury.admin` records. Its DID must be in `LOG_ALLOWED_SIGNERS` (`keyctl did --key alias/glassbox-chainsync`). |
+| record signer | `GLASSBOX_CHAINSYNC_KMS_KEY` | sign `treasury.admin` records. Its DID must be bound to `treasury.admin` in `LOG_ALLOWED_SIGNERS` (`<did>=treasury.admin`, DID from `keyctl did --key alias/glassbox-chainsync`). |
 
 The gateway's address comes from `ME_GATEWAY_ADDRESS` (preferred: no key variable of the gateway is then
 needed here) or is derived from the public key of `ME_AGENT_KMS_KEY` (`kms:GetPublicKey` only, no `Sign`).
@@ -611,7 +635,7 @@ Runbook for rotating a record signer (log, api, rules, gateway, payout, anchor):
 
 1. Create the new key and alias (`alias/glassbox-<role>-2`), grant the service role access, run
    `keyctl did` on it.
-2. Add the new DID to the log's allowed signers (`LOG_ALLOWED_SIGNERS`, or `POST /v1/signers`) **before**
+2. Add the new DID, bound to the same record types, to the log's allowed signers (`LOG_ALLOWED_SIGNERS`) **before**
    switching the service, and keep the old DID listed until the service has switched everywhere.
 3. Point the service at the new key (`GLASSBOX_<ROLE>_KMS_KEY`) and restart it. Its records now carry the new
    `signer` DID.
