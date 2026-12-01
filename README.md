@@ -53,7 +53,7 @@ and donors can trace every dollar.
   Tessera on S3. The tool runner is in-process (timeout and secret scoping only); gVisor isolation, Cedar
   policy, NATS events and Valkey are not implemented. Staff sign in with a passkey (`STAFF_AUTH=passkey|both`, see [docs/passkeys.md](docs/passkeys.md)) or, by default, a shared token plus `X-Staff-Id`.
 - **ME Network is built but unverified**: `MEAnchorer` (`ANCHOR_CHAIN=me`) and `MEConnector` (`PAYOUT_RAIL=me`) sign and
-  submit CosmWasm transactions through `lib/chain`, and `lib/chain/cmd/chainctl` registers and revokes delegations on chain.
+  submit CosmWasm transactions through `lib/chain`, and `lib/chain/cmd/chainctl` registers and revokes delegations on chain (every sending command prints a plan and needs `--yes` and `ME_EXPECT_CHAIN_ID`).
   They have only run against an in-process fake node and `cw-multi-test`, never a real chain; the items in
   [docs/verify-checklist.md](docs/verify-checklist.md) are still open. Local runs use a simulated payout rail and a mock anchor chain.
   Chain payouts need a recipient `payout_address`; the web apply form asks for one when `CHAIN_PAYOUTS=1`. Delegations are registered on chain, the fee accounts funded and admin events mirrored by `services/chainsync`; SMS goes through the gateway, which looks up the case's own number so an agent can never choose one (`SMS_PROVIDER=aws-sns` for real sends).

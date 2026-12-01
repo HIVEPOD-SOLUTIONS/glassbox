@@ -85,6 +85,7 @@ func runMigrate(ctx context.Context, rest []string, getenv func(string) string, 
 	contract := fs.String("contract", "", "address of the contract to migrate")
 	codeID := fs.Uint64("code-id", 0, "code id to migrate to (already stored on chain)")
 	msgFile := fs.String("msg-file", "", "file with the MigrateMsg JSON")
+	yes := yesFlag(fs)
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -108,6 +109,9 @@ func runMigrate(ctx context.Context, rest []string, getenv func(string) string, 
 	client, err := chain.NewClient(cfg)
 	if err != nil {
 		return fmt.Errorf("chain configuration: %w", err)
+	}
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+*contract, fmt.Sprintf("action:   migrate to code %d with %s", *codeID, msg)); err != nil {
+		return err
 	}
 	r, err := client.Migrate(ctx, *contract, *codeID, msg)
 	if err != nil {

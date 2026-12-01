@@ -30,7 +30,8 @@ Chain settings (`PAYOUT_RAIL=me`, `ANCHOR_CHAIN=me`): `ME_REST_URL`, `ME_CHAIN_I
 `ME_FEE_AMOUNT`, `ME_GAS_LIMIT` go in the ConfigMap; contract addresses too. `ME_OPERATOR_KEY_HEX` (anchor) and
 `ME_AGENT_KEY_HEX` (gateway) are private keys: in production use `ME_OPERATOR_KMS_KEY` / `ME_AGENT_KMS_KEY` (KMS key ids, which
 go in the ConfigMap) and leave the hex variables unset; they are refused if both are set. The delegation admin key
-(`ME_ADMIN_KMS_KEY`, or `ME_ADMIN_KEY_HEX` in development) is never deployed: `chainctl` runs on the charity admin's own machine.
+(`ME_ADMIN_KMS_KEY`, or `ME_ADMIN_KEY_HEX` in development) is never deployed: `chainctl` runs on the charity admin's own machine (its sending commands print a plan and need `--yes` and `ME_EXPECT_CHAIN_ID`;
+see `docs/me-testnet.md`).
 
 Gaps before real money: run the API as a non-superuser Postgres role (so row-level security applies), replace the
 shared staff token with passkeys, keep the AWS KMS integration (above) as the only key source, serve the log's tiles from object storage/CDN, and add

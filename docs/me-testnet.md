@@ -316,8 +316,9 @@ fee of **10,000 umec** covers them with room (see the table below). The testnet 
 and the agent's address is what you register in the delegation:
 
 ```
+export ME_EXPECT_CHAIN_ID=mechain_400-1     # required by every sending chainctl command; must equal ME_CHAIN_ID and the node's network
 chainctl register-delegation --id dlg_1 --agent-address me1<agent> --token-hash sha256:<hex> \
-   --per-tx-cents 50000 --per-period-cents 100000 --period-secs 86400 --expires 2027-01-31T00:00:00Z
+   --per-tx-cents 50000 --per-period-cents 100000 --period-secs 86400 --expires 2027-01-31T00:00:00Z   # prints the plan; add --yes to send
 ```
 
 ### Admin commands
@@ -325,7 +326,11 @@ chainctl register-delegation --id dlg_1 --agent-address me1<agent> --token-hash 
 All sign with the admin key (`ME_ADMIN_KMS_KEY`, dev only `ME_ADMIN_KEY_HEX`: the same KMS-or-env rules as
 `register-delegation`; setting both is refused) and print the transaction hash once the chain reports it included.
 The treasury admin and the delegations admin are separate addresses in a real deployment, so run these with the right
-key for the contract. `status` only reads and needs no key. There is no confirmation prompt: look at `status` first.
+key for the contract. `status` only reads and needs no key. **Every sending command (these, `register-delegation`,
+`revoke-delegation`, `migrate`, `multisig propose|vote|execute|close`, `fund`, `feegrant`) prints a plan (chain id, sender,
+contract, action) and sends nothing until you add `--yes`** (otherwise `not sent: add --yes`, non-zero). It also requires
+`ME_EXPECT_CHAIN_ID` (the chain id you intend, no default; for this testnet `mechain_400-1`) and refuses unless it equals
+`ME_CHAIN_ID` and the network the node reports. The examples below omit `--yes` for brevity: add it to send. Look at `status` first.
 
 ```
 chainctl treasury status                                          # config, pending changes, global spend, balance (JSON)
@@ -374,7 +379,7 @@ chainctl multisig close --proposal N                      # anyone, once an unpa
 **Emergency: stop payments.** Any `pausers` address, or the admin:
 
 ```
-ME_TREASURY_CONTRACT=... ME_ADMIN_KMS_KEY=<pauser's key> chainctl treasury pause
+ME_TREASURY_CONTRACT=... ME_ADMIN_KMS_KEY=<pauser's key> ME_EXPECT_CHAIN_ID=mechain_400-1 chainctl treasury pause --yes
 chainctl treasury status        # "paused": true
 ```
 

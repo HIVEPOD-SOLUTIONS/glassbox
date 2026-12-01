@@ -87,7 +87,7 @@ func TestChainsyncOnTheRealChain(t *testing.T) {
 	c := New(t, Options{Accounts: names})
 	acc := c.Accounts
 	e := &env{t: t, c: c, dir: t.TempDir(), env: map[string]string{
-		"ME_REST_URL": c.URL, "ME_CHAIN_ID": c.ChainID, "ME_BECH32_PREFIX": HubPrefix, "ME_FEE_DENOM": HubFeeDenom,
+		"ME_REST_URL": c.URL, "ME_CHAIN_ID": c.ChainID, "ME_EXPECT_CHAIN_ID": c.ChainID, "ME_BECH32_PREFIX": HubPrefix, "ME_FEE_DENOM": HubFeeDenom,
 		"ME_DEPLOYER_KEY_HEX": hexKey(acc["deployer"]),
 	}}
 
@@ -135,7 +135,7 @@ func TestChainsyncOnTheRealChain(t *testing.T) {
 	)
 	senv := map[string]string{
 		"GLASSBOX_DEV_KEYS": "1", "CHAINSYNC_DATA_DIR": t.TempDir(), "CHAINSYNC_MAX_PER_TX_USD": "1000", "CHAINSYNC_MAX_PER_PERIOD_USD": "10000",
-		"ME_REST_URL": c.URL, "ME_CHAIN_ID": c.ChainID, "ME_BECH32_PREFIX": HubPrefix, "ME_FEE_DENOM": HubFeeDenom,
+		"ME_REST_URL": c.URL, "ME_CHAIN_ID": c.ChainID, "ME_EXPECT_CHAIN_ID": c.ChainID, "ME_BECH32_PREFIX": HubPrefix, "ME_FEE_DENOM": HubFeeDenom,
 		"ME_FEE_AMOUNT": feeFor(execGas), "ME_GAS_LIMIT": fmt.Sprint(execGas),
 		"ME_DELEGATIONS_CONTRACT": delAddr, "ME_TREASURY_CONTRACT": treasury, "ME_ANCHOR_CONTRACT": anchorAddr,
 		"ME_ADMIN_KEY_HEX": hexKey(acc["admin"]), "ME_FUNDER_KEY_HEX": hexKey(acc["funder"]), "ME_GATEWAY_ADDRESS": acc["agent"].Addr,

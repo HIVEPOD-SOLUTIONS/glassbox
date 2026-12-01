@@ -22,7 +22,7 @@ func fundRig(t *testing.T) (*chaintest.Node, map[string]string, string, string) 
 	funder, _ := chain.AddressFromPubKey("tst", fk.PubKey())
 	n.AddAccount(funder, 5, 0)
 	n.SetBalance(funder, "utok", "10000000")
-	env := map[string]string{"ME_REST_URL": n.URL, "ME_CHAIN_ID": "test-chain-1", "ME_BECH32_PREFIX": "tst", "ME_FEE_DENOM": "utok",
+	env := map[string]string{"ME_REST_URL": n.URL, "ME_CHAIN_ID": "test-chain-1", "ME_EXPECT_CHAIN_ID": "test-chain-1", "ME_BECH32_PREFIX": "tst", "ME_FEE_DENOM": "utok",
 		"ME_FEE_AMOUNT": "2500", "ME_GAS_LIMIT": "300000", "ME_FUNDER_KEY_HEX": funderKey, "ME_GATEWAY_ADDRESS": gw,
 		"FUND_MIN_UMEC": "1000", "FUND_TOPUP_UMEC": "5000", "FUND_DAILY_BUDGET_UMEC": "12000", "FUND_FUNDER_RESERVE_UMEC": "100000",
 		"CHAINSYNC_DATA_DIR": t.TempDir()}
@@ -46,7 +46,7 @@ func mustKey(h string) []byte {
 
 func runFundCmd(env map[string]string, args ...string) (string, error) {
 	var o, e bytes.Buffer
-	err := Run(context.Background(), append([]string{"fund"}, args...), func(k string) string { return env[k] }, &o, &e)
+	err := Run(context.Background(), append(append([]string{"fund"}, args...), "--yes"), func(k string) string { return env[k] }, &o, &e)
 	return strings.TrimSpace(o.String()), err
 }
 

@@ -60,10 +60,8 @@ func runFeegrant(ctx context.Context, args []string, getenv func(string) string,
 		return fmt.Errorf("chain configuration: %w", err)
 	}
 	if sub == "revoke" {
-		fmt.Fprintf(errOut, "revoke the fee grant from %s to %s\n", client.Address(), strings.TrimSpace(*grantee))
-		if !*yes {
-			fmt.Fprintln(errOut, "not sent: add --yes")
-			return nil
+		if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "action:   revoke the fee grant to "+strings.TrimSpace(*grantee)); err != nil {
+			return err
 		}
 		res, err := client.RevokeFee(ctx, *grantee)
 		return printTx(out, res, err, "feegrant revoke")
@@ -85,10 +83,8 @@ func runFeegrant(ctx context.Context, args []string, getenv func(string) string,
 		return errors.New("--expires-in is required (e.g. 720h)")
 	}
 	expires := time.Now().Add(*expiresIn)
-	fmt.Fprintf(errOut, "grant %s %s of fees from %s to %s until %s\n", n, cfg.FeeDenom, client.Address(), strings.TrimSpace(*grantee), expires.UTC().Format(time.RFC3339))
-	if !*yes {
-		fmt.Fprintln(errOut, "not sent: add --yes")
-		return nil
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, fmt.Sprintf("action:   grant %s %s of fees to %s until %s", n, cfg.FeeDenom, strings.TrimSpace(*grantee), expires.UTC().Format(time.RFC3339))); err != nil {
+		return err
 	}
 	res, err := client.GrantFee(ctx, *grantee, chain.Coin{Denom: cfg.FeeDenom, Amount: n.String()}, expires)
 	return printTx(out, res, err, "feegrant grant")

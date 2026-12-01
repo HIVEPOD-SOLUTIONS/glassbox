@@ -31,6 +31,7 @@ func runFund(ctx context.Context, args []string, getenv func(string) string, out
 	fs.Usage = func() { fmt.Fprint(errOut, fundUsage) }
 	to := fs.String("to", "", "recipient address (must be on the allowlist)")
 	amount := fs.String("amount", "", "amount in base units of ME_FEE_DENOM")
+	yes := yesFlag(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -67,6 +68,9 @@ func runFund(ctx context.Context, args []string, getenv func(string) string, out
 	client, err := chain.NewClient(cfg)
 	if err != nil {
 		return fmt.Errorf("chain configuration: %w", err)
+	}
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "action:   fund "+n.String()+" "+cfg.FeeDenom+" to "+strings.TrimSpace(*to)); err != nil {
+		return err
 	}
 	f := &chain.Funder{Client: client, Policy: pol, Ledger: ledger, Logf: func(format string, a ...any) { fmt.Fprintf(errOut, "chainctl fund: "+format+"\n", a...) }}
 	res, err := f.Fund(ctx, strings.TrimSpace(*to), n)

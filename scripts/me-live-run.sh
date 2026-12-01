@@ -18,7 +18,7 @@ else
   exp="$(jq -r .payout.expires_at "$SEED_FILE")"
   # Caps mirror the seed: $250 per payment, $5000 per week, in cents.
   ME_ADMIN_KEY_HEX="$(cat "$ME_LIVE_ADMIN_KEY_FILE")" "$CHAINCTL" register-delegation --id "$id" --agent-address "$ME_LIVE_AGENT_ADDR" \
-    --token-hash "$th" --per-tx-cents 25000 --per-period-cents 500000 --period-secs 604800 --expires "$exp"
+    --token-hash "$th" --per-tx-cents 25000 --per-period-cents 500000 --period-secs 604800 --expires "$exp" --yes
 fi
 
 step "2. the demo: apply, decide, pay through the chain treasury"
