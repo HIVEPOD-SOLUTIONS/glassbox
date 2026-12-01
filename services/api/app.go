@@ -46,11 +46,15 @@ type App struct {
 	payoutToken  string          // PAYOUT_TOKEN: when set, the endpoints that change payout state need it, not the internal token
 	donationDemo bool            // DONATION_MODE=demo: anyone may record a donation (development and demos only)
 	approvalTT   time.Duration
-	specsDir     string
-	authCfg      staffAuthConfig // STAFF_AUTH and session settings (staffauth.go)
-	pk           *passkeys       // nil when STAFF_AUTH=token
-	attest       attestState     // trust root for hardware attestation (attest.go)
-	tadmin       *treasuryAdmin  // nil unless ME_TREASURY_CONTRACT is set (treasury_admin.go)
+	// The signing domain of the approvals this API issues on a chain rail (ME_CHAIN_ID and
+	// ME_TREASURY_CONTRACT): the treasury contract refuses an approval that does not carry its own. Both
+	// empty with no chain (the simulated rail).
+	approvalChainID, approvalTreasury string
+	specsDir                          string
+	authCfg                           staffAuthConfig // STAFF_AUTH and session settings (staffauth.go)
+	pk                                *passkeys       // nil when STAFF_AUTH=token
+	attest                            attestState     // trust root for hardware attestation (attest.go)
+	tadmin                            *treasuryAdmin  // nil unless ME_TREASURY_CONTRACT is set (treasury_admin.go)
 
 	schemaMu sync.Mutex
 	schemas  map[string]map[string]any

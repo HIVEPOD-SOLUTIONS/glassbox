@@ -284,7 +284,7 @@ func TestEndToEnd(t *testing.T) {
 	}()
 	salt := bytes.Repeat([]byte{7}, 32)
 	mkApproval := func(caseID string, usd float64, rcpt string, valid time.Duration) lib.Approval {
-		ap := lib.Approval{CaseID: caseID, AmountUSD: usd, RecipientCommitment: chain.RecipientCommitment(salt, rcpt, caseID),
+		ap := lib.Approval{ChainID: c.ChainID, Treasury: treasury, CaseID: caseID, AmountUSD: usd, RecipientCommitment: chain.RecipientCommitment(salt, rcpt, caseID),
 			DecisionLeaf: "sha256:" + strings.Repeat("01", 32), Expires: c.Now().Add(valid).UTC().Format(time.RFC3339)}
 		if err := ap.Sign(rulesSigner); err != nil {
 			t.Fatal(err)

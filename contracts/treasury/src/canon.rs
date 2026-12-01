@@ -10,6 +10,10 @@ pub struct ApprovalFields<'a> {
     pub recipient_commitment: &'a str,
     pub decision_leaf: &'a str,
     pub expires: &'a str,
+    /// The chain this approval is for (the contract reads it from the block, never from the message).
+    pub chain_id: &'a str,
+    /// The treasury contract this approval is for (the contract's own address, never from the message).
+    pub treasury: &'a str,
 }
 
 /// True when RFC 8785 would emit the string unescaped: no control characters, quote or backslash.
@@ -67,14 +71,20 @@ pub fn signing_bytes(a: &ApprovalFields) -> Option<Vec<u8>> {
         a.decision_leaf,
         a.expires,
         a.recipient_commitment,
+        a.chain_id,
+        a.treasury,
     ];
+    // a domain that is empty would sign the same bytes on every chain and treasury
+    if a.chain_id.is_empty() || a.treasury.is_empty() {
+        return None;
+    }
     if !strs.iter().all(|s| json_safe(s)) {
         return None;
     }
     Some(
         format!(
-            "{{\"amount_usd\":{},\"case_id\":\"{}\",\"decision_leaf\":\"{}\",\"expires\":\"{}\",\"recipient_commitment\":\"{}\"}}",
-            a.amount_usd, a.case_id, a.decision_leaf, a.expires, a.recipient_commitment
+            "{{\"amount_usd\":{},\"case_id\":\"{}\",\"chain_id\":\"{}\",\"decision_leaf\":\"{}\",\"expires\":\"{}\",\"recipient_commitment\":\"{}\",\"treasury\":\"{}\"}}",
+            a.amount_usd, a.case_id, a.chain_id, a.decision_leaf, a.expires, a.recipient_commitment, a.treasury
         )
         .into_bytes(),
     )
@@ -280,8 +290,16 @@ mod tests {
             recipient_commitment: "r",
             decision_leaf: "d",
             expires: "e",
+            chain_id: "chain-1",
+            treasury: "treasury1",
         };
         assert!(signing_bytes(&f).is_some());
+        // an empty domain would sign the same bytes on every chain and treasury
+        let mut e = ApprovalFields { chain_id: "", ..f };
+        assert!(signing_bytes(&e).is_none());
+        e.chain_id = "chain-1";
+        e.treasury = "";
+        assert!(signing_bytes(&e).is_none());
         f.case_id = "c\"x";
         assert!(signing_bytes(&f).is_none());
         f.case_id = "c";
@@ -314,6 +332,8 @@ mod tests {
             recipient_commitment: a["recipient_commitment"].as_str().unwrap(),
             decision_leaf: a["decision_leaf"].as_str().unwrap(),
             expires: a["expires"].as_str().unwrap(),
+            chain_id: a["chain_id"].as_str().unwrap(),
+            treasury: a["treasury"].as_str().unwrap(),
         })
         .unwrap()
     }
@@ -332,7 +352,7 @@ mod tests {
         let msg = go_bytes(a, None);
         assert_eq!(
             String::from_utf8(msg.clone()).unwrap(),
-            "{\"amount_usd\":180,\"case_id\":\"case_42\",\"decision_leaf\":\"sha256:0101010101010101010101010101010101010101010101010101010101010101\",\"expires\":\"2026-12-01T12:00:00Z\",\"recipient_commitment\":\"sha256:abababababababababababababababababababababababababababababababab\"}"
+            "{\"amount_usd\":180,\"case_id\":\"case_42\",\"chain_id\":\"vector-chain-1\",\"decision_leaf\":\"sha256:0101010101010101010101010101010101010101010101010101010101010101\",\"expires\":\"2026-12-01T12:00:00Z\",\"recipient_commitment\":\"sha256:abababababababababababababababababababababababababababababababab\",\"treasury\":\"vector-treasury\"}"
         );
         assert!(api.ed25519_verify(&msg, &go_sig(a), &pk).unwrap());
     }

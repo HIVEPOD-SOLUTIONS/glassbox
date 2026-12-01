@@ -308,11 +308,11 @@ func buildCheckpoints(t *testing.T, tv treeVector) []checkpointVector {
 
 func buildApprovals(t *testing.T) []approvalVector {
 	rules := DevSigner(RoleRules)
-	ap := Approval{CaseID: "case_42", AmountUSD: 180, RecipientCommitment: "sha256:" + string(bytes.Repeat([]byte("ab"), 32)), DecisionLeaf: "sha256:" + string(bytes.Repeat([]byte("01"), 32)), Expires: "2026-12-01T12:00:00Z"}
+	ap := Approval{ChainID: "vector-chain-1", Treasury: "vector-treasury", CaseID: "case_42", AmountUSD: 180, RecipientCommitment: "sha256:" + string(bytes.Repeat([]byte("ab"), 32)), DecisionLeaf: "sha256:" + string(bytes.Repeat([]byte("01"), 32)), Expires: "2026-12-01T12:00:00Z"}
 	if err := ap.Sign(rules); err != nil {
 		t.Fatal(err)
 	}
-	frac := Approval{CaseID: "case_43", AmountUSD: 249.99, RecipientCommitment: ap.RecipientCommitment, DecisionLeaf: ap.DecisionLeaf, Expires: "2026-12-01T12:00:00.5+02:00"}
+	frac := Approval{ChainID: "vector-chain-1", Treasury: "vector-treasury", CaseID: "case_43", AmountUSD: 249.99, RecipientCommitment: ap.RecipientCommitment, DecisionLeaf: ap.DecisionLeaf, Expires: "2026-12-01T12:00:00.5+02:00"}
 	if err := frac.Sign(rules); err != nil {
 		t.Fatal(err)
 	}

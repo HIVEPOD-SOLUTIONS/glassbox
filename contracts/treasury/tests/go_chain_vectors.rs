@@ -146,6 +146,11 @@ fn build(with_admin: bool) -> Env {
             None,
         )
         .unwrap();
+    // The Go vectors sign their approvals for this chain id and this treasury address
+    // (lib/chain_vectors_test.go: cvChainID, cvTreasury). The contract signs its own into the bytes it
+    // checks, so if either differs here every pay would fail with a signature error: say so up front.
+    assert_eq!(app.block_info().chain_id, "cosmos-testnet-14002");
+    assert_eq!(treasury_addr.as_str(), "contract2");
     app.execute_contract(
         operator.clone(),
         treasury_addr.clone(),

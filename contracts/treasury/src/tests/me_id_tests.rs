@@ -239,6 +239,8 @@ fn pay_case(m: &mut M, case: &str) -> anyhow::Result<AppResponse> {
         commit_recipient: m.recipient.to_string(),
         expires: "2026-12-20T00:00:00Z".into(),
         signer: m.rules.clone(),
+        chain_id: m.app.block_info().chain_id,
+        treasury: m.treasury.to_string(),
     };
     m.app
         .execute_contract(m.agent.clone(), m.treasury.clone(), &msg(&r), &[])

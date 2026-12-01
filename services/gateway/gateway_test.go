@@ -184,7 +184,7 @@ func newRigConn(t *testing.T, caps delegation.Caps, mk func(apiURL string) Payou
 var payCaps = delegation.Caps{Tools: []string{"treasury.pay"}, PerTxCents: 25000, PerPeriodCents: 500000, PeriodSecs: 604800}
 
 func (r *rig) approve(caseID string, usd float64, commitment string) lib.Approval {
-	ap := lib.Approval{CaseID: caseID, AmountUSD: usd, RecipientCommitment: commitment, DecisionLeaf: "sha256:" + strings.Repeat("a", 64),
+	ap := lib.Approval{ChainID: meChainID, Treasury: meContract, CaseID: caseID, AmountUSD: usd, RecipientCommitment: commitment, DecisionLeaf: "sha256:" + strings.Repeat("a", 64),
 		Expires: r.now.Add(time.Hour).UTC().Format(time.RFC3339)}
 	if err := ap.Sign(r.api.rules); err != nil {
 		r.t.Fatal(err)

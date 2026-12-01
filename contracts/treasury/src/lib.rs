@@ -530,6 +530,8 @@ fn pay(
         recipient_commitment: &approval.recipient_commitment,
         decision_leaf: &approval.decision_leaf,
         expires: &approval.expires,
+        chain_id: &env.block.chain_id,
+        treasury: env.contract.address.as_str(),
     })
     .ok_or(ContractError::BadApprovalEncoding)?;
     let sig_ok = deps

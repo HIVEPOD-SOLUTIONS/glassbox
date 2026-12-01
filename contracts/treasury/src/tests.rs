@@ -139,6 +139,9 @@ struct Req {
     commit_recipient: String,
     expires: String,
     signer: SigningKey,
+    /// The domain the approval is signed for (a test can sign for another one).
+    chain_id: String,
+    treasury: String,
 }
 
 fn req(t: &T, case: &str, amount: &str) -> Req {
@@ -153,6 +156,8 @@ fn req(t: &T, case: &str, amount: &str) -> Req {
         commit_recipient: t.recipient.to_string(),
         expires: "2026-12-01T11:00:00Z".into(),
         signer: t.rules.clone(),
+        chain_id: t.app.block_info().chain_id,
+        treasury: t.treasury.to_string(),
     }
 }
 
@@ -164,6 +169,8 @@ fn msg(r: &Req) -> ExecuteMsg {
         recipient_commitment: &commitment,
         decision_leaf: "sha256:0101010101010101010101010101010101010101010101010101010101010101",
         expires: &r.expires,
+        chain_id: &r.chain_id,
+        treasury: &r.treasury,
     })
     .unwrap();
     ExecuteMsg::Pay {
@@ -590,3 +597,22 @@ mod admin_tests;
 mod invariant_tests;
 mod me_id_tests;
 mod settings_tests;
+
+/// Domain separation: an approval signed by the right rules key for ANOTHER treasury or ANOTHER chain
+/// is refused here, even though the rules key and every other field are the same. (A second treasury
+/// sharing the rules key is the case this closes.)
+#[test]
+fn an_approval_for_another_treasury_or_chain_is_refused() {
+    let mut t = setup();
+    let mut other_treasury = req(&t, "c1", "10");
+    other_treasury.treasury = "contract99".into();
+    assert_err(pay(&mut t, &other_treasury), "signature is not valid");
+
+    let mut other_chain = req(&t, "c1", "10");
+    other_chain.chain_id = "some-other-chain-1".into();
+    assert_err(pay(&mut t, &other_chain), "signature is not valid");
+
+    // the refusals left the case payable, and the right domain pays
+    let ok = req(&t, "c1", "10");
+    pay(&mut t, &ok).unwrap();
+}

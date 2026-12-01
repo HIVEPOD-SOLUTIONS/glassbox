@@ -12,6 +12,8 @@
     "recipient_commitment": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "decision_leaf": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "expires": { "type": "string", "format": "date-time" },
+    "chain_id": { "type": "string", "minLength": 1, "description": "The chain this approval is for. Signed. The treasury contract takes it from the block, so on chain an approval without it is refused." },
+    "treasury": { "type": "string", "minLength": 1, "description": "The treasury contract this approval is for. Signed. The treasury contract takes it from its own address." },
     "sig": { "type": "string", "pattern": "^ed25519:[A-Za-z0-9+/=_-]+$" }
   }
 }

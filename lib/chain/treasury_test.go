@@ -419,3 +419,39 @@ func TestPayCaseUncertainErrorSaysWhetherTheChainWasAsked(t *testing.T) {
 		t.Fatalf("the chain could not be asked afterwards: ChainUnpaid must be false, got %+v (%v)", u, err)
 	}
 }
+
+// The treasury contract signs its own address and the chain id into the bytes it checks, so an
+// approval without that domain, or for another treasury, can never verify there. PayCase refuses it
+// before a fee is spent.
+func TestPayCaseRefusesAnApprovalWithTheWrongDomainBeforeSending(t *testing.T) {
+	n, c, _ := setupPay(t)
+	noDomain := approval(t, 180.5)
+	noDomain.ChainID, noDomain.Treasury = "", ""
+	if _, err := chain.PayCase(context.Background(), c, tTreasury, noDomain, tRcpt, salt16, "del_1"); !errors.Is(err, chain.ErrApprovalNoDomain) {
+		t.Fatalf("no domain: %v", err)
+	}
+	other := approval(t, 180.5)
+	other.Treasury = "cosmwasm1someothertreasury"
+	if _, err := chain.PayCase(context.Background(), c, tTreasury, other, tRcpt, salt16, "del_1"); !errors.Is(err, chain.ErrApprovalOtherDomain) {
+		t.Fatalf("other treasury: %v", err)
+	}
+	if len(n.Submitted()) != 0 {
+		t.Fatalf("%d transactions were sent for an approval that cannot verify", len(n.Submitted()))
+	}
+}
+
+// An approval from before domain separation, for a case that did get paid, is still adopted: the
+// payment is on chain, so there is nothing to sign.
+func TestPayCaseStillAdoptsAPaymentForAnOldFormatApproval(t *testing.T) {
+	n, c, answer := setupPay(t)
+	old := approval(t, 180.5)
+	old.ChainID, old.Treasury = "", ""
+	*answer = payoutJSON(18050, tRcpt)
+	res, err := chain.PayCase(context.Background(), c, tTreasury, old, tRcpt, salt16, "del_1")
+	if err != nil || !res.Adopted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if len(n.Submitted()) != 0 {
+		t.Fatal("something was sent for a case the chain shows as paid")
+	}
+}

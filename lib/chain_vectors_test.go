@@ -178,7 +178,7 @@ func buildChainVectors(t *testing.T) chainVectorFile {
 		salt := sha256.Sum256([]byte("glassbox-chain-vector-salt/" + p.caseID))
 		salt16 := salt[:16]
 		leaf := sha256.Sum256([]byte("glassbox-chain-vector-leaf/" + p.caseID))
-		ap := lib.Approval{CaseID: p.caseID, AmountUSD: p.usd,
+		ap := lib.Approval{ChainID: cvChainID, Treasury: cvTreasury, CaseID: p.caseID, AmountUSD: p.usd,
 			RecipientCommitment: chain.RecipientCommitment(salt16, addrs.Recipient, p.caseID),
 			DecisionLeaf:        lib.HashString(leaf[:]), Expires: "2026-12-01T12:00:00Z"}
 		if err := ap.Sign(rulesS); err != nil {
@@ -196,6 +196,14 @@ func buildChainVectors(t *testing.T) chainVectorFile {
 	f.MeID = buildMeIDVectors(t, addrs.Recipient, addrs.Attacker)
 	return f
 }
+
+// The signing domain of the vectors: the chain id cw-multi-test runs under and the address it gives the
+// third contract the Rust test instantiates (anchor, delegations, treasury). contracts/treasury/tests/
+// go_chain_vectors.rs asserts both, so a change to either shows up there, not as a signature failure.
+const (
+	cvChainID  = "cosmos-testnet-14002"
+	cvTreasury = "contract2"
+)
 
 func buildAdminVectors(t *testing.T, f chainVectorFile) cvAdmin {
 	t.Helper()
@@ -255,7 +263,7 @@ func buildAdminVectors(t *testing.T, f chainVectorFile) cvAdmin {
 	salt := sha256.Sum256([]byte("glassbox-chain-vector-salt/case_44"))
 	leaf := sha256.Sum256([]byte("glassbox-chain-vector-leaf/case_44"))
 	recipient := f.Addresses.Recipient
-	ap := lib.Approval{CaseID: "case_44", AmountUSD: 100, RecipientCommitment: chain.RecipientCommitment(salt[:16], recipient, "case_44"),
+	ap := lib.Approval{ChainID: cvChainID, Treasury: cvTreasury, CaseID: "case_44", AmountUSD: 100, RecipientCommitment: chain.RecipientCommitment(salt[:16], recipient, "case_44"),
 		DecisionLeaf: lib.HashString(leaf[:]), Expires: "2026-12-05T00:00:00Z"}
 	if err := ap.Sign(newRules); err != nil {
 		t.Fatal(err)

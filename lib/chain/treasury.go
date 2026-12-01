@@ -198,6 +198,13 @@ func QueryPayout(ctx context.Context, q ChainQuerier, treasury, caseID string) (
 	return &p, nil
 }
 
+// ErrApprovalNoDomain: the approval carries no chain id and treasury, so the treasury contract would
+// refuse its signature. It is reissued (a new approval is signed with the domain); nothing was sent.
+var ErrApprovalNoDomain = errors.New("the approval carries no chain id and treasury address (it predates domain separation or was issued for the simulated rail): it must be reissued")
+
+// ErrApprovalOtherDomain: the approval is signed for a different treasury than the one being paid.
+var ErrApprovalOtherDomain = errors.New("the approval is signed for another treasury")
+
 // PayCase pays one case through the treasury exactly once, tolerating slow confirmation.
 //
 //  1. Ask the treasury whether the case is already paid. If it is, the chain's record is compared
@@ -256,6 +263,17 @@ func PayCase(ctx context.Context, q ChainQuerier, treasury string, ap lib.Approv
 		return adopt(existing, "")
 	}
 
+	// Not paid yet, so a transaction is about to cost a fee: refuse here an approval the contract will
+	// refuse anyway. The contract signs its own address and the chain id into the bytes it checks, so
+	// an approval without that domain, or for another treasury, can never verify on chain. (This comes
+	// after the adoption above on purpose: an old-format approval for a case that did get paid is
+	// still adopted, not failed.)
+	if ap.Treasury == "" || ap.ChainID == "" {
+		return PayResult{}, ErrApprovalNoDomain
+	}
+	if ap.Treasury != treasury {
+		return PayResult{}, fmt.Errorf("%w: it is for treasury %s, this payment goes to %s", ErrApprovalOtherDomain, ap.Treasury, treasury)
+	}
 	hash, execErr := q.Execute(ctx, treasury, msg, nil)
 	if execErr == nil {
 		return PayResult{TxRef: hash}, nil

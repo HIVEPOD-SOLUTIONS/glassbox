@@ -185,7 +185,7 @@ func TestAdminControlsOnTheRealChain(t *testing.T) {
 	salt := bytes.Repeat([]byte{7}, 32)
 	signer := rulesOld
 	mkApproval := func(caseID string, usd float64, s *lib.Signer) lib.Approval {
-		ap := lib.Approval{CaseID: caseID, AmountUSD: usd, RecipientCommitment: chain.RecipientCommitment(salt, recipient, caseID),
+		ap := lib.Approval{ChainID: c.ChainID, Treasury: treasury, CaseID: caseID, AmountUSD: usd, RecipientCommitment: chain.RecipientCommitment(salt, recipient, caseID),
 			DecisionLeaf: "sha256:" + strings.Repeat("01", 32), Expires: c.Now().Add(72 * time.Hour).UTC().Format(time.RFC3339)}
 		if err := ap.Sign(s); err != nil {
 			t.Fatal(err)

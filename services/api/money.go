@@ -472,13 +472,78 @@ type PayoutContext struct {
 
 func (a *App) loadApproval(ctx context.Context, tx pgx.Tx, caseID string) (ap *Approval, decisionID string, usedAt *time.Time, err error) {
 	var payload []byte
-	err = tx.QueryRow(ctx, `SELECT a.payload, a.decision_id, a.used_at FROM approvals a JOIN decisions d ON d.id=a.decision_id
-		WHERE d.application_id=$1 ORDER BY a.expires_at DESC LIMIT 1`, caseID).Scan(&payload, &decisionID, &usedAt)
+	var id string
+	err = tx.QueryRow(ctx, `SELECT a.id, a.payload, a.decision_id, a.used_at FROM approvals a JOIN decisions d ON d.id=a.decision_id
+		WHERE d.application_id=$1 ORDER BY a.expires_at DESC LIMIT 1`, caseID).Scan(&id, &payload, &decisionID, &usedAt)
 	if err != nil {
 		return nil, "", nil, err
 	}
 	ap = &Approval{}
-	return ap, decisionID, usedAt, json.Unmarshal(payload, ap)
+	if err = json.Unmarshal(payload, ap); err != nil {
+		return nil, "", nil, err
+	}
+	return ap, decisionID, usedAt, a.refreshApproval(ctx, tx, id, ap, decisionID, usedAt)
+}
+
+// approvalDomainFromEnv reads the signing domain for chain payouts. ME_TREASURY_CONTRACT without
+// ME_CHAIN_ID is a startup error: an approval signed for no chain would be refused on chain, and one
+// signed for the wrong chain is exactly what the domain exists to stop.
+func approvalDomainFromEnv(getenv func(string) string) (chainID, treasury string, err error) {
+	treasury = strings.TrimSpace(getenv("ME_TREASURY_CONTRACT"))
+	chainID = strings.TrimSpace(getenv("ME_CHAIN_ID"))
+	if treasury == "" {
+		return "", "", nil
+	}
+	if chainID == "" {
+		return "", "", errors.New("ME_TREASURY_CONTRACT is set but ME_CHAIN_ID is not: approvals are signed for a chain and a treasury")
+	}
+	return chainID, treasury, nil
+}
+
+// refreshApproval re-signs an approval that has not been used, in the two cases where doing so changes
+// nothing about what was approved, and saves it:
+//
+//   - it was issued without this deployment's signing domain (before domain separation, or the chain
+//     settings changed): it is signed again, same fields and same expiry, with the domain;
+//   - it expired while a payout for the decision was already in flight (a reservation exists, so the
+//     payment was attempted inside the validity period and may have landed): it gets a new expiry, so
+//     the gateway can resume the payment and adopt what the chain already shows. An approval that
+//     expired with NO payout in flight stays expired: that expiry is the control on how long an
+//     approval can wait, and only a new decision reissues it.
+//
+// The amount, recipient commitment and decision leaf are never touched.
+func (a *App) refreshApproval(ctx context.Context, tx pgx.Tx, id string, ap *Approval, decisionID string, used *time.Time) error {
+	if used != nil || a.rulesKey == nil {
+		return nil
+	}
+	changed := false
+	if a.approvalTreasury != "" && (ap.Treasury != a.approvalTreasury || ap.ChainID != a.approvalChainID) {
+		ap.Treasury, ap.ChainID = a.approvalTreasury, a.approvalChainID
+		changed = true
+	}
+	if exp, err := time.Parse(time.RFC3339, ap.Expires); err != nil || time.Now().After(exp) {
+		var inFlight bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payouts WHERE decision_id=$1 AND status='pending')`, decisionID).Scan(&inFlight); err != nil {
+			return err
+		}
+		if inFlight {
+			ap.Expires = time.Now().Add(a.approvalTT).UTC().Format(time.RFC3339)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if err := ap.Sign(a.rulesKey); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(ap)
+	if err != nil {
+		return err
+	}
+	exp, _ := time.Parse(time.RFC3339, ap.Expires)
+	_, err = tx.Exec(ctx, `UPDATE approvals SET payload=$2, sig=$3, expires_at=$4 WHERE id=$1 AND used_at IS NULL`, id, payload, ap.Sig, exp)
+	return err
 }
 
 func (a *App) payoutContext(w http.ResponseWriter, r *http.Request) error {

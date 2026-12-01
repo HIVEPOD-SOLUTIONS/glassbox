@@ -71,7 +71,7 @@ func TestRegisterAndRevokeMsg(t *testing.T) {
 
 func approval(t *testing.T, usd float64) lib.Approval {
 	salt := []byte("0123456789abcdef")
-	ap := lib.Approval{CaseID: "case_42", AmountUSD: usd, RecipientCommitment: chain.RecipientCommitment(salt, "cosmwasm1rcpt", "case_42"),
+	ap := lib.Approval{ChainID: "test-chain-1", Treasury: tTreasury, CaseID: "case_42", AmountUSD: usd, RecipientCommitment: chain.RecipientCommitment(salt, "cosmwasm1rcpt", "case_42"),
 		DecisionLeaf: "sha256:" + strings.Repeat("01", 32), Expires: "2026-12-01T12:00:00Z"}
 	if err := ap.Sign(lib.DevSigner(lib.RoleRules)); err != nil {
 		t.Fatal(err)

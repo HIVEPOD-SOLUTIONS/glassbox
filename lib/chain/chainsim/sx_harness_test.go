@@ -219,7 +219,7 @@ func (s *sx) payFixture() *sxPay {
 }
 
 func (p *sxPay) approval(caseID string, usd float64, signer *lib.Signer) lib.Approval {
-	ap := lib.Approval{CaseID: caseID, AmountUSD: usd, RecipientCommitment: chain.RecipientCommitment(p.salt, p.recipient, caseID),
+	ap := lib.Approval{ChainID: p.s.c.ChainID, Treasury: p.s.addr("treasury"), CaseID: caseID, AmountUSD: usd, RecipientCommitment: chain.RecipientCommitment(p.salt, p.recipient, caseID),
 		DecisionLeaf: "sha256:" + strings.Repeat("01", 32), Expires: p.s.c.Now().Add(72 * time.Hour).UTC().Format(time.RFC3339)}
 	if err := ap.Sign(signer); err != nil {
 		p.s.t.Fatal(err)

@@ -16,7 +16,14 @@ type Approval struct {
 	RecipientCommitment string  `json:"recipient_commitment"`
 	DecisionLeaf        string  `json:"decision_leaf"`
 	Expires             string  `json:"expires"`
-	Sig                 string  `json:"sig"`
+	// ChainID and Treasury are the signing domain: the chain and the treasury contract this approval
+	// is for. The treasury contract reads both from its own environment and signs them into the bytes
+	// it checks, so an approval for one treasury or chain fails on any other, even one sharing the rules
+	// key. Empty means a deployment with no chain (the simulated rail): such an approval is refused on
+	// chain.
+	ChainID  string `json:"chain_id,omitempty"`
+	Treasury string `json:"treasury,omitempty"`
+	Sig      string `json:"sig"`
 }
 
 // SigningBytes is JCS(approval without sig).

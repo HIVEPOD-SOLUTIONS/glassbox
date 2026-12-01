@@ -682,7 +682,7 @@ func (a *App) issueApproval(ctx context.Context, tx pgx.Tx, d decisionRow) error
 	if err != nil {
 		return err
 	}
-	ap := Approval{CaseID: d.AppID, AmountUSD: d.Amount, RecipientCommitment: com, DecisionLeaf: d.LeafHash,
+	ap := Approval{ChainID: a.approvalChainID, Treasury: a.approvalTreasury, CaseID: d.AppID, AmountUSD: d.Amount, RecipientCommitment: com, DecisionLeaf: d.LeafHash,
 		Expires: time.Now().Add(a.approvalTT).UTC().Format(time.RFC3339)}
 	if err := ap.Sign(a.rulesKey); err != nil {
 		return err

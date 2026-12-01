@@ -126,6 +126,12 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 		log.Printf("api: ME ID check on (%s, minimum KYC %q)", a.meID.RESTURL, a.meID.MinKYC)
 	}
 	a.dev = os.Getenv("GLASSBOX_DEV_KEYS") == "1"
+	if a.approvalChainID, a.approvalTreasury, err = approvalDomainFromEnv(os.Getenv); err != nil {
+		return nil, err
+	}
+	if a.approvalTreasury != "" {
+		log.Printf("api: approvals are signed for chain %s, treasury %s", a.approvalChainID, a.approvalTreasury)
+	}
 	if a.chainVerify, err = chainVerifierFromEnv(os.Getenv); err != nil {
 		return nil, err
 	}
