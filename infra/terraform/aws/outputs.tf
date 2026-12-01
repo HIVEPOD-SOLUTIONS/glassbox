@@ -13,7 +13,7 @@ output "key_aliases" {
 
 output "service_env" {
   description = "Environment variable to alias, for infra/k8s/config.yaml (key ids are not secret)."
-  value = {
+  value = merge({
     GLASSBOX_KEY_PROVIDER      = "aws-kms"
     GLASSBOX_LOG_KMS_KEY       = aws_kms_alias.signing["log"].name
     GLASSBOX_API_KMS_KEY       = aws_kms_alias.signing["api"].name
@@ -27,13 +27,17 @@ output "service_env" {
     ME_AGENT_KMS_KEY           = aws_kms_alias.signing["me-agent"].name
     ME_ADMIN_KMS_KEY           = aws_kms_alias.signing["me-admin"].name
     ME_FUNDER_KMS_KEY          = aws_kms_alias.signing["me-funder"].name
-    ME_TREASURY_ADMIN_KMS_KEY  = aws_kms_alias.signing["me-treasury-admin"].name
     GLASSBOX_CHAINSYNC_KMS_KEY = aws_kms_alias.signing["chainsync"].name
     GLASSBOX_SECRETS_PROVIDER  = "aws-secretsmanager"
     INTERNAL_TOKEN_SECRET_ID   = aws_secretsmanager_secret.this["internal-token"].arn
     STAFF_TOKEN_SECRET_ID      = aws_secretsmanager_secret.this["staff-token"].arn
     DATABASE_URL_SECRET_ID     = aws_secretsmanager_secret.this["database-url"].arn
-  }
+    },
+    # only when the API role may sign as the treasury admin (var.dashboard_treasury_controls)
+    # the gateway's payout provider credentials (var.payout_providers)
+    { for k, e in local.provider_secrets : "${e}_SECRET_ID" => aws_secretsmanager_secret.this[k].arn },
+    var.dashboard_treasury_controls ? { ME_TREASURY_ADMIN_KMS_KEY = aws_kms_alias.signing["me-treasury-admin"].name } : {}
+  )
 }
 
 output "secret_arns" {

@@ -30,8 +30,10 @@ new address (`propose-admin` / `accept-admin`) is deliberately **not** in the ca
 | The **administrator's key**, held by the API | `ME_TREASURY_ADMIN_KMS_KEY` (production, AWS KMS secp256k1) or `ME_TREASURY_ADMIN_KEY_HEX` (development only). The address of this key must be the treasury's administrator. Without a key the page is read-only. |
 | At least **two administrators** | staff with role `admin`. `TREASURY_ALLOW_SELF_APPROVAL=1` lets a lone administrator approve their own request: for development and a one-person charity, and it removes the second pair of eyes. |
 
-Terraform (`infra/terraform/aws`) creates a dedicated `me-treasury-admin` KMS key for this and lets only the API role sign with it;
-`ME_TREASURY_ADMIN_KMS_KEY` is in its `service_env` output. It is a different key from `me-admin` (the delegations admin chainsync
+Terraform (`infra/terraform/aws`) creates a dedicated `me-treasury-admin` KMS key for this. **It is off by default:** set
+`dashboard_treasury_controls = true` to let the API role sign with it (and to get `ME_TREASURY_ADMIN_KMS_KEY` in the `service_env`
+output). Turning it on puts the rules key and the treasury admin key in one role, so the two-person rule is enforced by the API
+alone; leaving it off, administrators use `chainctl treasury ...` on their own machines (or the multisig) and the dashboard is read-only. It is a different key from `me-admin` (the delegations admin chainsync
 uses), so the two roles stay separate. Use that key's address as `treasury.admin` when you deploy.
 
 ## What this does and does not protect

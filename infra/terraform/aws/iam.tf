@@ -16,7 +16,7 @@ locals {
       secrets     = ["internal-token"]
     }
     api = {
-      sign_keys   = ["api", "rules", "me-treasury-admin"]
+      sign_keys   = concat(["api", "rules"], var.dashboard_treasury_controls ? ["me-treasury-admin"] : [])
       unwrap      = ["vault", "charity-wrap"]
       pubkey_keys = []
       secrets     = ["internal-token", "staff-token", "database-url"]
@@ -25,7 +25,7 @@ locals {
       sign_keys   = ["gateway", "payout", "me-agent"]
       unwrap      = []
       pubkey_keys = []
-      secrets     = ["internal-token"]
+      secrets     = concat(["internal-token"], keys(local.provider_secrets))
     }
     anchor = {
       sign_keys   = ["anchor", "me-operator"]

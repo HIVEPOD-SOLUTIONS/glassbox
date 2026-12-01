@@ -241,10 +241,11 @@ func TestMobileTimeoutWhereRequestNeverArrived(t *testing.T) {
 		if !final {
 			t.Fatal("nothing may be resent")
 		}
-		if f.name() == "mpesa" {
-			// Daraja cannot say a reference never arrived: it stays unknown for a person to resolve.
+		if f.name() == "mpesa" || f.name() == "flutterwave" {
+			// Daraja cannot say a reference never arrived, and Flutterwave's lookup by our reference is unconfirmed
+			// against the live API: a miss proves nothing, so the payout stays unknown for a person to resolve.
 			if r.api.status("case_1") != "pending" || r.api.lastEvent("case_1").State == StFailed {
-				t.Fatalf("M-Pesa must stay unresolved, got %s", r.api.lastEvent("case_1").State)
+				t.Fatalf("%s must stay unresolved, got %s", f.name(), r.api.lastEvent("case_1").State)
 			}
 			return
 		}
@@ -379,7 +380,7 @@ func TestMobileCrashRecoveryDoesNotDoubleSubmitOrDoubleSettle(t *testing.T) {
 		}
 		r.advance(11 * time.Minute)
 		r.reconcile()
-		if f.name() != "mpesa" && r.api.status("case_1") != "failed" {
+		if f.name() != "mpesa" && f.name() != "flutterwave" && r.api.status("case_1") != "failed" {
 			t.Fatalf("an attempt the provider never saw is failed after the grace period: %s", r.api.status("case_1"))
 		}
 	})

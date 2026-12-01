@@ -114,25 +114,30 @@ node-mismatched chain id; sends with `--yes`). The live scripts pass `--yes`.
 - **Closed: approvals carry a signing domain** (see "Approval signing domain" below).
 - **The CosmWasm admin key can migrate a contract to any code**, bypassing every delay: compromising it is total
   loss. Use the multisig as admin.
-- **Mobile-money rails have never run against a real provider.** M-Pesa has no automatic resolution of a request that
-  timed out (a person resolves it, and there is no staff endpoint for that yet). Flutterwave's reference lookup is
-  unconfirmed; a lookup that misses could re-send after the grace period.
-- **The API role holds both the rules key and the treasury admin key** in the Terraform; the two-person rule is
-  enforced in the API, not by KMS or the chain.
-- **A pending payout whose approval expires before it resumes** is now renewed by the API (see "Approval signing domain"
-  below). What still needs a person: an identity (ME ID) lapse between attempt and resume refuses the resume.
+- **Mobile-money rails have never run against a real provider.** Nothing in code can close that: it needs sandbox credentials and a
+  run. M-Pesa has no automatic resolution of a request that timed out (a person resolves it, and there is no staff endpoint for that:
+  one would let a person mark a payout failed and free the pool, a double-pay path if they are wrong, so it needs a two-person design
+  first, not a quick endpoint). Flutterwave's lookup by our reference is unconfirmed, so a miss no longer proves that no money moved
+  (`NotFoundIsFinal` is false, like M-Pesa): a payout that never reached it stays open for a person instead of being sent again.
+- **Closed as a default: the API role no longer holds the treasury admin key unless you opt in** (`dashboard_treasury_controls`,
+  default false, in `infra/terraform/aws`). With it on, the rules key and the admin key are in one role and the two-person rule is
+  enforced by the API alone, not by KMS or the chain: that is now a deliberate, documented choice, not the default.
 - **Closed: a database that holds non-USD donations no longer starts silently.** The pool counts USD gifts only (no FX
   conversion of gifts), so such a database computes a smaller pool than its gifts suggest. The API now refuses to start on
   one (`checkPoolCurrency`, naming the currencies and totals) until the operator sets `ACK_NON_USD_DONATIONS=1`.
 - **Closed: the log binds each signer to the record types it may append** (see "Role-to-type binding" below).
-- **Single keys on the testnet** (one address is the CosmWasm admin and the delegations admin of the testnet
-  deployment). Before mainnet the multisig must hold those roles.
+- **Single keys on the testnet** (one address is the CosmWasm admin and the delegations admin of the testnet deployment). Before
+  mainnet the multisig must hold those roles. It is left open on purpose: every testnet key lives on one machine, so a multisig of
+  those keys would be a rehearsal, not a control. It needs members who are different people holding their own keys.
 - **Closed: the ingress no longer reaches `POST /v1/entries`.** The log serves a separate read-only listener (`LOG_PUBLIC_ADDR`,
   `PublicRoutes`: no write handler is registered on it), the `log-public` service points at it, the ingress routes only there, and
   the NetworkPolicy lets the ingress controller reach only that port.
-- Smaller, still open: payout-provider secrets are not in the Terraform; the rules engine rounds with a float product
-  (`math.Round(amt*100)/100`, identical in the browser preview) rather than decimal half-up. Every amount is a whole number of
-  cents after it, so this is a rounding convention, not a way to lose funds, and the signed decision records the rounded amount.
+- Closed: payout-provider secrets are in the Terraform (`payout_providers`: secret shells, read by the gateway role only, with the
+  `<NAME>_SECRET_ID` variables in `service_env`).
+- Closed: the rules engine rounds to the cent by decimal half-up on the amount's shortest decimal form (`lib.RoundCents`, and
+  `web/src/lib/round-cents.ts` for the browser preview, tested against the same table), not by the float product `x*100`, which
+  turned 1.005 into 1.00. A decision signed before this change keeps its amount; recomputing an old decision in the browser could
+  differ by one cent for an amount that sat exactly on a half cent.
 - Closed: a Paystack confirmation that carries an amount but no currency is no longer treated as confirmed.
 
 ## Role-to-type binding in the log (closed)

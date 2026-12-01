@@ -92,6 +92,35 @@ variable "operator_role_names" {
   default     = []
 }
 
+variable "payout_providers" {
+  description = <<-EOT
+    Mobile-money providers the gateway pays through, so their credentials get Secrets Manager secret SHELLS and the
+    gateway role may read exactly those (never any other service). Any of: paystack, flutterwave, mpesa, mtn. Empty
+    (the default) creates none. Set each value out of band (aws secretsmanager put-secret-value); the service_env output
+    gains the matching <NAME>_SECRET_ID variables for the gateway.
+  EOT
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for p in var.payout_providers : contains(["paystack", "flutterwave", "mpesa", "mtn"], p)])
+    error_message = "payout_providers may contain only paystack, flutterwave, mpesa and mtn."
+  }
+}
+
+variable "dashboard_treasury_controls" {
+  description = <<-EOT
+    Let the API role sign treasury administration (pause, delays, ME ID policy, sweeps) with the me-treasury-admin
+    key, for the dashboard's two-administrator controls (docs/treasury-controls.md). Off by default, and it is a
+    deliberate trade: ON puts the rules key (it signs every payout approval) and the treasury admin key in ONE role,
+    so a compromise of the API can both approve payouts and change the treasury's rules, and the two-person rule is
+    then enforced by the API alone, not by KMS or the chain. OFF, the API role cannot sign as the treasury admin:
+    administrators use `chainctl treasury ...` on their own machines (or the multisig), and the dashboard shows
+    state but cannot sign.
+  EOT
+  type        = bool
+  default     = false
+}
+
 variable "sms_enabled" {
   description = <<-EOT
     Allow the gateway role to publish SMS through Amazon SNS (SMS_PROVIDER=aws-sns). Off by default so the

@@ -42,8 +42,13 @@ func (*Flutterwave) Supports(route Route, phone string) error {
 	}
 	return nil
 }
-func (*Flutterwave) Step(string) int64     { return 1 }
-func (*Flutterwave) NotFoundIsFinal() bool { return true }
+func (*Flutterwave) Step(string) int64 { return 1 }
+
+// NotFoundIsFinal is false: Flutterwave's lookup by our reference has not been confirmed against the live API, and a
+// lookup that misses a transfer that DID go through would let the gateway fail the payout and send it again. Until it is
+// confirmed in production, a miss never proves that no money moved: the payout stays open for a person (or the
+// provider's own confirmation) instead of being retried.
+func (*Flutterwave) NotFoundIsFinal() bool { return false }
 func (p *Flutterwave) httpc() *http.Client {
 	if p.HTTP == nil {
 		p.HTTP = newHTTP()

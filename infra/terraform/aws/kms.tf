@@ -59,7 +59,7 @@ locals {
     chainsync         = ["chainsync"]
     charity           = []
     me-operator       = ["anchor"]
-    me-treasury-admin = ["api"]
+    me-treasury-admin = var.dashboard_treasury_controls ? ["api"] : []
     me-agent          = ["gateway"]
     me-admin          = ["chainsync"]
     me-funder         = ["chainsync"]

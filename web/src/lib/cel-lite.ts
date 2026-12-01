@@ -1,3 +1,4 @@
+import { roundCents } from "./round-cents";
 /**
  * A small, safe evaluator for the subset of CEL that Glassbox eligibility rules use, so a person can
  * see which programmes are likely to fit them without sending their answers anywhere.
@@ -270,7 +271,7 @@ export function previewRule(rule: RuleSource, facts: Record<string, unknown>): P
     if (missing.length) return { status: "unknown", missing, why: "Some answers are missing." };
     const raw = evalCel(amount, facts);
     if (typeof raw !== "number" || !Number.isFinite(raw)) throw new CelUnsupported("amount is not a number");
-    const amt = Math.round(raw * 100) / 100;
+    const amt = roundCents(raw);
     if (amt <= 0) return { status: "not_eligible", reasonCode: "no_amount", reason: "The rule awards no amount for these answers." };
     const needsHuman = amt > rule.human_review_above_usd;
     return { status: "eligible", amount: amt, needsHuman, reason: rule.reason_texts?.eligible ?? "Likely eligible under this programme's published rule." };

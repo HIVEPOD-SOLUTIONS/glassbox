@@ -173,7 +173,7 @@ func (c *compiled) Evaluate(facts map[string]any) (Outcome, error) {
 	default:
 		return Outcome{}, fmt.Errorf("amount expression returned %T", n)
 	}
-	amt = math.Round(amt*100) / 100
+	amt = lib.RoundCents(amt)
 	if amt > lib.MaxUSD {
 		return Outcome{}, fmt.Errorf("amount %.2f is above the largest amount the system pays (%.0f)", amt, lib.MaxUSD)
 	}
