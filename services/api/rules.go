@@ -174,6 +174,9 @@ func (c *compiled) Evaluate(facts map[string]any) (Outcome, error) {
 		return Outcome{}, fmt.Errorf("amount expression returned %T", n)
 	}
 	amt = math.Round(amt*100) / 100
+	if amt > lib.MaxUSD {
+		return Outcome{}, fmt.Errorf("amount %.2f is above the largest amount the system pays (%.0f)", amt, lib.MaxUSD)
+	}
 	if amt <= 0 || math.IsNaN(amt) || math.IsInf(amt, 0) {
 		out.Outcome, out.ReasonCode = "denied", "no_amount"
 		out.ReasonText = "The rule awarded no amount for these facts."

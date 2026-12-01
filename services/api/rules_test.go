@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"testing"
@@ -118,5 +119,27 @@ func TestValidateFacts(t *testing.T) {
 		if ValidateFacts(schema, m) == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// An amount above what the system can pay would be signed into an approval that no payout path can
+// ever honour; the rule evaluation refuses it up front.
+func TestEvaluateRefusesAnAmountAboveTheMaximum(t *testing.T) {
+	raw, err := os.ReadFile("../../specs/rules/emergency-rent-v3.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = bytes.Replace(raw, []byte("facts.arrears_usd < 250.0 ? facts.arrears_usd : 250.0"), []byte("facts.arrears_usd * 1000000.0"), 1)
+	c, err := ParseRule(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := map[string]any{"monthly_income_usd": 150.0, "arrears_months": 2.0, "arrears_usd": 5e6, "household_size": 3.0}
+	if got, err := c.Evaluate(facts); err == nil {
+		t.Fatalf("expected an error, got %+v", got)
+	}
+	facts["arrears_usd"] = 180.0
+	if got, err := c.Evaluate(facts); err != nil || got.Amount != 180e6 {
+		t.Fatalf("a large but payable amount must pass: %+v %v", got, err)
 	}
 }
