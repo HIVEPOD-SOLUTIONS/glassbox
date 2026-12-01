@@ -111,6 +111,7 @@ func setup(t *testing.T) *env {
 	t.Setenv("GLASSBOX_DEV_KEYS", "1")
 	t.Setenv("INTERNAL_TOKEN", "int")
 	t.Setenv("STAFF_TOKEN", "stf")
+	t.Setenv("DONATION_MODE", "demo") // most tests fund the pool through the public endpoint; see TestDonationGate
 	t.Setenv("SPECS_DIR", "../../specs")
 	fl := &fakeLog{signers: map[string]bool{}}
 	for _, r := range []string{lib.RoleAPI, lib.RoleRules, lib.RoleCharity} {

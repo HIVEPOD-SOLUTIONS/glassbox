@@ -157,9 +157,11 @@ func TestPayCaseFailedInBlockUnpaidIsRetryable(t *testing.T) {
 func TestPayCasePaidButTxNotFound(t *testing.T) {
 	n, c, answer := setupPay(t)
 	*answer = payoutJSON(18050, tRcpt) // paid, but this node has no transaction with the event
-	_, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
-	if !errors.Is(err, chain.ErrPayoutTxNotFound) || len(n.Submitted()) != 0 {
-		t.Fatalf("%v", err)
+	res, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	// The payout is real (the treasury's own record says so), only its transaction is not known:
+	// that is a payment adopted, never an error that would leave the case unpaid in the books.
+	if err != nil || !res.Adopted || !res.TxUnknown || res.TxRef != "" || len(n.Submitted()) != 0 {
+		t.Fatalf("%+v %v", res, err)
 	}
 }
 
@@ -216,9 +218,9 @@ func TestPayoutLookupIgnoresOtherContractsAttributes(t *testing.T) {
 		t.Fatal(err)
 	}
 	*answer = payoutJSON(18050, tRcpt) // paid on chain, but only the other contract's tx carries the attribute
-	_, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
-	if !errors.Is(err, chain.ErrPayoutTxNotFound) || len(n.Submitted()) != 1 {
-		t.Fatalf("%v txs=%d", err, len(n.Submitted()))
+	res, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	if err != nil || !res.TxUnknown || len(n.Submitted()) != 1 {
+		t.Fatalf("%+v %v txs=%d", res, err, len(n.Submitted()))
 	}
 }
 
@@ -238,4 +240,86 @@ func TestFindPayoutTxsWithACaseIDTheSearchCannotExpress(t *testing.T) {
 	if got := n.SearchLog(); len(got) != 1 || got[0] != "execute._contract_address="+tTreasury {
 		t.Fatalf("searches: %v", got)
 	}
+}
+
+// What a failed or slow payment means for the books. Only "this transaction failed and the treasury
+// has no payout for the case" may be recorded as a failed payout; every other outcome is unknown,
+// because the transaction may still land.
+func TestPayCaseOutcomeClasses(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("refused at broadcast, case unpaid: definitely not paid", func(t *testing.T) {
+		n, c, _ := setupPay(t)
+		n.BroadcastCode, n.BroadcastLog = 4, "signature verification failed"
+		_, err := chain.PayCase(ctx, c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+		var f *chain.TxFailedError
+		if err == nil || errors.Is(err, chain.ErrPayUncertain) || !errors.As(err, &f) || !f.Rejected {
+			t.Fatalf("%v", err)
+		}
+	})
+
+	t.Run("the account cannot be read, so nothing was sent: definitely not paid", func(t *testing.T) {
+		n, c, _ := setupPay(t)
+		delete(n.Accounts, c.Address())
+		_, err := chain.PayCase(ctx, c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+		var ns *chain.NotSentError
+		if err == nil || errors.Is(err, chain.ErrPayUncertain) || !errors.As(err, &ns) || len(n.Submitted()) != 0 {
+			t.Fatalf("%v txs=%d", err, len(n.Submitted()))
+		}
+	})
+
+	t.Run("failed in a block, case unpaid: definitely not paid", func(t *testing.T) {
+		n, c, _ := setupPay(t)
+		n.DeliverCode, n.DeliverLog = 5, "approval has expired"
+		_, err := chain.PayCase(ctx, c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+		var f *chain.TxFailedError
+		if err == nil || errors.Is(err, chain.ErrPayUncertain) || !errors.As(err, &f) || f.Rejected {
+			t.Fatalf("%v", err)
+		}
+	})
+
+	t.Run("not included in time: unknown, it may still land", func(t *testing.T) {
+		n, c, _ := setupPay(t)
+		n.SetNeverInclude(true)
+		_, err := chain.PayCase(ctx, c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+		if !errors.Is(err, chain.ErrPayUncertain) {
+			t.Fatalf("a transaction that was not seen in a block must be uncertain, got %v", err)
+		}
+	})
+
+	t.Run("failed in a block but the chain cannot then be asked: unknown", func(t *testing.T) {
+		n, c, _ := setupPay(t)
+		calls := 0
+		n.SetSmart(tTreasury, func([]byte) ([]byte, error) {
+			calls++
+			if calls == 1 {
+				return []byte("null"), nil
+			}
+			return nil, errors.New("node is down")
+		})
+		n.DeliverCode, n.DeliverLog = 5, "case case_42 has already been paid" // an earlier, slow attempt may have paid it
+		_, err := chain.PayCase(ctx, c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+		if !errors.Is(err, chain.ErrPayUncertain) {
+			t.Fatalf("%v", err)
+		}
+	})
+
+	t.Run("a cancelled call: unknown", func(t *testing.T) {
+		_, c, _ := setupPay(t)
+		cctx, cancel := context.WithCancel(ctx)
+		cancel()
+		_, err := chain.PayCase(cctx, c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+		if err == nil {
+			t.Fatal("a cancelled call cannot have succeeded")
+		}
+		if errors.Is(err, chain.ErrPayUncertain) {
+			return
+		}
+		// Cancelled before anything was asked or submitted: not submitting is the right outcome too,
+		// as long as it is not a failure the caller could record as "not paid".
+		var f *chain.TxFailedError
+		if errors.As(err, &f) {
+			t.Fatalf("a cancelled call is not a failed transaction: %v", err)
+		}
+	})
 }

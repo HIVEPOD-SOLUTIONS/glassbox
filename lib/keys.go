@@ -125,6 +125,22 @@ func VerifySig(did, sig string, msg []byte) error {
 	return nil
 }
 
+// devKeysRefused says why GLASSBOX_DEV_KEYS=1 cannot be used with this configuration. Dev keys are
+// derived from the role name, so anyone can compute them and sign a payout approval; they are for a
+// local stack and for testnets. They are refused wherever real money is configured: a mobile-money
+// provider in production mode, or the ME mainnet.
+func devKeysRefused(getenv func(string) string) error {
+	for _, v := range []string{"MPESA_ENV", "MTN_ENV", "FLW_ENV", "PAYSTACK_ENV"} {
+		if strings.TrimSpace(getenv(v)) == "production" {
+			return fmt.Errorf("GLASSBOX_DEV_KEYS=1 is refused when %s=production: dev keys are public, so anyone could sign a payout approval", v)
+		}
+	}
+	if strings.TrimSpace(getenv("ME_CHAIN_ID")) == "me-chain" {
+		return errors.New("GLASSBOX_DEV_KEYS=1 is refused when ME_CHAIN_ID is the ME mainnet (me-chain): dev keys are public")
+	}
+	return nil
+}
+
 // SignerFromEnv builds the signer for a role.
 //
 // With GLASSBOX_KEY_PROVIDER unset it loads GLASSBOX_<ROLE>_KEY (base64 32-byte seed); with
@@ -158,6 +174,9 @@ func SignerFromConfig(ctx context.Context, role string, getenv func(string) stri
 			return NewSignerFromSeed(seed), nil
 		}
 		if getenv("GLASSBOX_DEV_KEYS") == "1" {
+			if err := devKeysRefused(getenv); err != nil {
+				return nil, err
+			}
 			return DevSigner(role), nil
 		}
 		return nil, fmt.Errorf("no key for %s: set %s or GLASSBOX_DEV_KEYS=1 for local development", role, keyVar)

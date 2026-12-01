@@ -77,8 +77,11 @@ type DeployConfig struct {
 		MaxRateChangeBps uint32   `json:"max_rate_change_bps,omitempty"` // largest relative rate change; 0 = rate fixed
 		// ME ID: when true, Pay refuses a recipient without an ACTIVE ME ID at KYC level min_kyc or
 		// above, checked on chain. Default false. NOT verified against the live Hub (docs/me-testnet.md).
-		RequireMeID bool   `json:"require_me_id,omitempty"`
-		MinKYC      *uint8 `json:"min_kyc,omitempty"` // 0 to 5; absent = 1 (the contract's default)
+		RequireMeID bool `json:"require_me_id,omitempty"`
+		// AllowZeroDelays acknowledges deploying an administered treasury whose delays are zero: every
+		// change then takes effect in the same block it is proposed, so the delays protect nothing.
+		AllowZeroDelays bool   `json:"allow_zero_delays,omitempty"`
+		MinKYC          *uint8 `json:"min_kyc,omitempty"` // 0 to 5; absent = 1 (the contract's default)
 	} `json:"treasury"`
 	LabelPrefix string `json:"label_prefix"` // contracts are labelled <prefix>-anchor, -delegations, -treasury
 	Admin       string `json:"admin"`        // optional chain address that may migrate the contracts; empty = immutable
@@ -270,6 +273,9 @@ func (cfg DeployConfig) checkAdminControls(prefix string) error {
 	}
 	if t.GlobalCapCents == 0 && t.GlobalWindowSecs > 0 {
 		return errors.New("config: treasury.global_window_secs is set but treasury.global_cap_cents is not")
+	}
+	if t.Admin != "" && (t.DelaySecs == 0 || t.SweepDelaySecs == 0) && !t.AllowZeroDelays {
+		return errors.New("config: treasury.delay_secs and treasury.sweep_delay_secs must be above zero when treasury.admin is set: with no delay a change is proposed and applied in the same block, and the delays protect nothing (set them, or treasury.allow_zero_delays=true to deploy without)")
 	}
 	if t.Admin == "" && (t.Reserve != "" || t.DelaySecs > 0 || t.SweepDelaySecs > 0 || t.MaxRateChangeBps > 0) {
 		return errors.New("config: treasury.reserve, delay_secs, sweep_delay_secs and max_rate_change_bps do nothing without treasury.admin")

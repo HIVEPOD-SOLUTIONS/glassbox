@@ -112,6 +112,9 @@ export function treasuryFromLog(log: LogEntry[]): TreasuryFigures {
   for (const e of log) {
     const b = e.record.body as Record<string, unknown>;
     if (e.record.type === "donation.received") {
+      // The pool is in dollars (the API counts the same way): a gift in another currency is on the
+      // ledger for its donor but adds nothing a dollar payout can draw on.
+      if ((typeof b.currency === "string" ? b.currency : "USD") !== "USD") continue;
       donated += Number(b.amount);
       donatedBy.set(String(b.program), (donatedBy.get(String(b.program)) ?? 0) + Number(b.amount));
     } else if (e.record.type === "payout.sent") {

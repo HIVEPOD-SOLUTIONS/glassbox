@@ -53,6 +53,16 @@ def test_a_failure_is_retried_after_a_pause_and_then_given_up():
     assert len(gw.pays) == MAX_ATTEMPTS  # then left alone
 
 
+def test_an_unknown_outcome_is_never_given_up_on():
+    gw = Gw(["c1"], {"c1": GatewayError(504, "payout outcome unknown, it stays reserved")})
+    state, lines, t = LoopState(), [], [0.0]
+    for _ in range(MAX_ATTEMPTS * 3):
+        tick(state, gw, now=lambda: t[0], say=lines.append)
+        t[0] += RETRY_AFTER_SECS + 1
+    assert len(gw.pays) == MAX_ATTEMPTS * 3  # a payment that may have happened is asked about for as long as it takes
+    assert all(line.startswith("UNKNOWN") for line in lines)
+
+
 def test_one_bad_case_does_not_stop_the_others():
     gw = Gw(["bad", "good"], {"bad": GatewayDenied(None, "denied", "approval_valid"), "good": {"tx_ref": "T"}})
     assert tick(LoopState(), gw, say=lambda _: None) == 1

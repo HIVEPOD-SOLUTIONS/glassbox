@@ -16,6 +16,7 @@ pids=()
 cleanup() { for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; }
 trap cleanup EXIT
 
+export DONATION_MODE=demo   # the demo funds its pool through the public donate endpoint; the API default (verified) refuses that
 export GLASSBOX_DEV_KEYS=1 INTERNAL_TOKEN="${INTERNAL_TOKEN:-dev-internal-token}" STAFF_TOKEN="${STAFF_TOKEN:-dev-staff-token}"
 export SPECS_DIR="$root/specs" TOOLS_DIR="$root/services/gateway/tools"
 export LOG_ADDR="${LOG_ADDR:-:8081}" API_ADDR="${API_ADDR:-:8080}" GATEWAY_ADDR="${GATEWAY_ADDR:-:8082}" ANCHOR_ADDR="${ANCHOR_ADDR:-:8083}"

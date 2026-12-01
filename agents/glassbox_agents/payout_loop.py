@@ -8,7 +8,8 @@ A case whose recipient staff have not yet verified is skipped (the API says so w
 once they have. A refusal is final: the gateway has logged it (gateway.block) and asking again would only log it again, so a
 refused case is left alone for the rest of this process. A failure (the gateway, the chain or the case API
 was unavailable, or a payment that did not complete) is retried a few times with a pause, then left alone and
-reported. Nothing here decides anything or chooses a recipient: the approval, and the delegation's caps and
+reported. A payment whose outcome the gateway could not determine (504) is never given up on: it may have happened,
+and asking again is how it is settled. Nothing here decides anything or chooses a recipient: the approval, and the delegation's caps and
 recipient checks, are the gateway's.
 """
 
@@ -64,8 +65,14 @@ def tick(state: LoopState, client: GatewayClient, reader: GatewayClient | None =
             state.refused.add(case)
             say(f"REFUSED  {case}: {e.failed_check or e} (gateway.block record {e.log_index})")
         except GatewayError as e:
-            state.failures[case] = (attempts + 1, now())
-            say(f"FAILED   {case}: {e} (attempt {attempts + 1} of {MAX_ATTEMPTS})")
+            if e.status == 504:
+                # The gateway could not tell whether the payment happened (it may still land). That is not a
+                # failure to give up on: the payout stays pending and is resumed, so keep asking, with a pause.
+                state.failures[case] = (min(attempts + 1, MAX_ATTEMPTS - 1), now())
+                say(f"UNKNOWN  {case}: {e} (not given up on; it will be checked again)")
+            else:
+                state.failures[case] = (attempts + 1, now())
+                say(f"FAILED   {case}: {e} (attempt {attempts + 1} of {MAX_ATTEMPTS})")
         else:
             state.paid.add(case)
             done += 1

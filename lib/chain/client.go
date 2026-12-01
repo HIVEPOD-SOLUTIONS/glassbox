@@ -291,13 +291,38 @@ func (c *Client) ExecuteTx(ctx context.Context, contract string, msg []byte, fun
 	defer c.mu.Unlock()
 	an, seq, err := c.Account(ctx)
 	if err != nil {
-		return nil, err
+		return nil, &NotSentError{Err: err}
 	}
 	txBytes, err := c.BuildSignedTxContext(ctx, contract, msg, funds, an, seq)
 	if err != nil {
-		return nil, err
+		return nil, &NotSentError{Err: err}
 	}
 	return c.broadcastAndWait(ctx, txBytes)
+}
+
+// NotSentError means nothing was broadcast: the account could not be read or the transaction could
+// not be built or signed. The message is the cause's, unchanged; this only says it never left.
+type NotSentError struct{ Err error }
+
+func (e *NotSentError) Error() string { return e.Err.Error() }
+func (e *NotSentError) Unwrap() error { return e.Err }
+
+// TxFailedError means this transaction did not and will not take effect: the node refused it at
+// broadcast (Rejected), or it was included in a block and failed. Unlike NotIncludedError the
+// outcome of THIS transaction is known; an earlier attempt for the same purpose may still have landed.
+type TxFailedError struct {
+	Hash      string
+	Rejected  bool // refused at broadcast; otherwise failed in a block
+	Code      uint32
+	Codespace string
+	Log       string
+}
+
+func (e *TxFailedError) Error() string {
+	if e.Rejected {
+		return fmt.Sprintf("broadcast rejected (code %d, codespace %q): %s", e.Code, e.Codespace, e.Log)
+	}
+	return fmt.Sprintf("tx %s failed in block (code %d, codespace %q): %s", e.Hash, e.Code, e.Codespace, e.Log)
 }
 
 // NotIncludedError means a transaction was accepted by the node but not seen in a block within
@@ -338,7 +363,7 @@ func (c *Client) broadcastAndWait(ctx context.Context, txBytes []byte) (*TxResul
 		return nil, fmt.Errorf("broadcast: response is not JSON: %w", jsonErr)
 	}
 	if br.TxResponse.Code != 0 {
-		return nil, fmt.Errorf("broadcast rejected (code %d, codespace %q): %s", br.TxResponse.Code, br.TxResponse.Codespace, br.TxResponse.RawLog)
+		return nil, &TxFailedError{Hash: hash, Rejected: true, Code: br.TxResponse.Code, Codespace: br.TxResponse.Codespace, Log: br.TxResponse.RawLog}
 	}
 	if br.TxResponse.TxHash != "" && !strings.EqualFold(br.TxResponse.TxHash, hash) {
 		return nil, fmt.Errorf("broadcast: node reports hash %s but the transaction hashes to %s", br.TxResponse.TxHash, hash)
@@ -365,7 +390,7 @@ func (c *Client) waitIncluded(ctx context.Context, hash string) (*TxResult, erro
 			}
 			res := tr.TxResponse.result(hash)
 			if tr.TxResponse.Code != 0 {
-				return res, fmt.Errorf("tx %s failed in block (code %d, codespace %q): %s", hash, tr.TxResponse.Code, tr.TxResponse.Codespace, tr.TxResponse.RawLog)
+				return res, &TxFailedError{Hash: hash, Code: tr.TxResponse.Code, Codespace: tr.TxResponse.Codespace, Log: tr.TxResponse.RawLog}
 			}
 			return res, nil
 		case code == http.StatusNotFound || strings.Contains(strings.ToLower(string(body)), "not found"):

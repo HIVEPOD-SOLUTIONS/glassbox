@@ -42,6 +42,9 @@ type treasuryChain interface {
 	Address() string
 }
 
+// treasuryActionTTL is how long a requested treasury change may wait for its approval.
+const treasuryActionTTL = 7 * 24 * time.Hour
+
 type treasuryAdmin struct {
 	chain    treasuryChain
 	contract string
@@ -59,6 +62,17 @@ func initTreasuryAdmin(getenv func(string) string) (*treasuryAdmin, error) {
 	}
 	selfOK := getenv("TREASURY_ALLOW_SELF_APPROVAL") == "1"
 	hasKey := strings.TrimSpace(getenv("ME_TREASURY_ADMIN_KMS_KEY")) != "" || strings.TrimSpace(getenv("ME_TREASURY_ADMIN_KEY_HEX")) != ""
+	dev := getenv("GLASSBOX_DEV_KEYS") == "1"
+	if selfOK && !dev {
+		// The second approver is the whole of the two-person rule. Letting one administrator approve their
+		// own request is a development convenience, not something to switch on beside a real treasury.
+		return nil, errors.New("treasury controls: TREASURY_ALLOW_SELF_APPROVAL=1 is only accepted with GLASSBOX_DEV_KEYS=1 (development)")
+	}
+	if mode := strings.ToLower(strings.TrimSpace(getenv("STAFF_AUTH"))); hasKey && !dev && mode != "passkey" {
+		// With the shared staff token anyone holding it names any staff id they like, so "a second
+		// administrator" is whoever the first one says it is. The two-person rule needs per-person sign-in.
+		return nil, errors.New("treasury controls: a treasury admin key is configured, so STAFF_AUTH must be passkey (every administrator signs in as themselves); the shared staff token cannot enforce a second approver")
+	}
 	var cfg chain.Config
 	if hasKey {
 		var err error
@@ -394,9 +408,18 @@ func (a *App) sendTreasuryAction(ctx context.Context, id string, by Staff) (trea
 	var action string
 	err := a.tx(ctx, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `UPDATE treasury_actions SET status='executing', decided_by=$2, decided_at=now()
-			WHERE id=$1 AND status='pending' RETURNING msg, action`, id, by.ID).Scan(&msg, &action)
+			WHERE id=$1 AND status='pending' AND requested_at > now() - make_interval(secs => $3) RETURNING msg, action`, id, by.ID, treasuryActionTTL.Seconds()).Scan(&msg, &action)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
+		// A request that waited past its time is refused, not executed: what it asks was decided in
+		// a context that may no longer hold (a reserve address, a key, a sweep), and nothing about it
+		// can be edited, so the answer is a fresh request.
+		var status string
+		if qerr := a.tx(ctx, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT status FROM treasury_actions WHERE id=$1`, id).Scan(&status)
+		}); qerr == nil && status == "pending" {
+			return treasuryActionRow{}, fail(http.StatusConflict, "this request has expired (it waited more than %d days): make a new request", int(treasuryActionTTL.Hours()/24))
+		}
 		return treasuryActionRow{}, fail(http.StatusConflict, "this request was already handled")
 	}
 	if err != nil {

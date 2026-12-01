@@ -71,7 +71,14 @@ func TestMobileRecipientUsesPayoutAddressWhenSetAndClosesAfterSent(t *testing.T)
 	if code, out := e.call("GET", "/internal/payouts/mobile-recipient?case_id="+caseID, internalH, nil); code != 200 {
 		t.Fatalf("a pending payout still needs the recipient: %d %v", code, out)
 	}
-	code, out := e.call("POST", "/internal/payouts/"+r1["payout_id"].(string)+"/complete", internalH, map[string]any{"status": "sent", "tx_ref": "R1"})
+	pid := r1["payout_id"].(string)
+	code, out := e.call("POST", "/internal/payouts/"+pid+"/complete", internalH, map[string]any{"status": "sent", "tx_ref": "R1"})
+	e.expect(409, code, out, "a mobile-money payout cannot be completed before the provider confirms it")
+	code, out = e.call("POST", "/internal/payouts/"+pid+"/provider/begin", internalH, map[string]any{"provider": "mpesa", "amount_local_minor": 2590000, "currency": "KES", "fx_rate": "129.5"})
+	e.expect(200, code, out, "begin")
+	code, out = e.call("POST", "/internal/payouts/"+pid+"/provider/update", internalH, map[string]any{"attempt": 1, "state": "confirmed", "provider_ref": "R1"})
+	e.expect(200, code, out, "the provider confirms")
+	code, out = e.call("POST", "/internal/payouts/"+pid+"/complete", internalH, map[string]any{"status": "sent", "tx_ref": "R1"})
 	e.expect(200, code, out, "complete")
 	if code, out := e.call("GET", "/internal/payouts/mobile-recipient?case_id="+caseID, internalH, nil); code != 404 {
 		t.Fatalf("after sent: want 404 got %d %v", code, out)

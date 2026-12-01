@@ -207,6 +207,10 @@ func (m *MobileRail) pay(ctx context.Context, ap lib.Approval, delegationID stri
 	}
 	if err := g.post(ctx, "/internal/payouts/"+res.PayoutID+"/provider/begin", map[string]any{"provider": prov.Name(),
 		"amount_local_minor": minor, "currency": route.Currency, "fx_rate": rate, "fx_as_of": asOf}, &begin); err != nil {
+		// Nothing has been sent to any provider (that happens only after begin), so the payout is
+		// freed to be armed again. Left alone it would stay pending with no attempt for the
+		// reconciler to find, and the case could never be paid.
+		m.completeFailed(ctx, res.PayoutID, "could not record the provider request")
 		return nil, err
 	}
 	ev := begin.Event
@@ -242,7 +246,10 @@ func (m *MobileRail) pay(ctx context.Context, ap lib.Approval, delegationID stri
 		order.Phone = ""
 	}
 	m.logf("submit %s attempt %d via %s, %s %s, recipient %s", res.PayoutID, ev.Attempt, prov.Name(), major(minor, route.Currency), route.Currency, m.maskPhone(rec.Phone))
-	sub := prov.Submit(context.WithoutCancel(ctx), order)
+	// The provider has been (or may have been) asked, and what it answered must be recorded even if
+	// the caller has given up waiting: the rest of this call no longer depends on the request.
+	ctx = context.WithoutCancel(ctx)
+	sub := prov.Submit(ctx, order)
 	order.Phone, rec.Phone = "", ""
 	switch sub.State {
 	case StFailed:
@@ -287,10 +294,17 @@ func (m *MobileRail) update(ctx context.Context, ev evRow, fields map[string]any
 	return out.Changed, nil
 }
 
+// completeFailed records a payout as failed. It retries: a lost completion leaves the row pending
+// with a failed attempt, which nothing else resolves.
 func (m *MobileRail) completeFailed(ctx context.Context, payoutID, reason string) {
-	if err := m.g.post(context.WithoutCancel(ctx), "/internal/payouts/"+payoutID+"/complete", map[string]any{"status": "failed", "reason": reason}, nil); err != nil {
-		m.logf("could not mark payout %s failed: %v", payoutID, err)
+	var err error
+	for i, wait := 0, 250*time.Millisecond; i < 4; i, wait = i+1, wait*2 {
+		if err = m.g.post(context.WithoutCancel(ctx), "/internal/payouts/"+payoutID+"/complete", map[string]any{"status": "failed", "reason": reason}, nil); err == nil {
+			return
+		}
+		time.Sleep(wait)
 	}
+	m.logf("ALERT: could not mark payout %s failed after 4 tries, it stays pending: %v", payoutID, err)
 }
 
 // failAttempt ends an attempt that never reached the provider, and frees the payout to be armed again.

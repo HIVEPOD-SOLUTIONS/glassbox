@@ -60,14 +60,34 @@ func (e *PayoutMismatchError) Error() string {
 
 func (e *PayoutMismatchError) Is(target error) bool { return target == ErrPayoutMismatch }
 
-// ErrPayoutTxNotFound means the chain shows the case paid but the transaction could not be found
-// by event search (an indexer that is off or has pruned it). The payout is real; the reference is not known.
-var ErrPayoutTxNotFound = errors.New("the case is paid on chain but its transaction was not found by event search")
+// ErrPayUncertain is returned by PayCase when it cannot tell whether the case was paid: the
+// transaction may still land, or the chain could not be asked. The case must NOT be recorded as
+// failed (a retry is safe, and is the way to find out): errors.Is(err, ErrPayUncertain).
+var ErrPayUncertain = errors.New("the outcome of the payment is not known")
+
+// PayUncertainError carries what was seen.
+type PayUncertainError struct {
+	Err      error // why submitting did not give an answer
+	QueryErr error // why the chain could not be asked afterwards, if that is the case
+}
+
+func (e *PayUncertainError) Error() string {
+	if e.QueryErr != nil {
+		return fmt.Sprintf("%v: treasury pay: %v (and the chain could not be asked whether it paid: %v)", ErrPayUncertain, e.Err, e.QueryErr)
+	}
+	return fmt.Sprintf("%v: treasury pay: %v", ErrPayUncertain, e.Err)
+}
+func (e *PayUncertainError) Is(target error) bool { return target == ErrPayUncertain }
+func (e *PayUncertainError) Unwrap() error        { return e.Err }
 
 // PayResult is the outcome of PayCase.
 type PayResult struct {
-	TxRef   string // hash of the transaction that paid the case
+	TxRef   string // hash of the transaction that paid the case; empty when TxUnknown
 	Adopted bool   // true: the payout already existed on chain and was not submitted by this call
+	// TxUnknown: the treasury's own record shows the case paid, but the transaction could not be
+	// found by event search (an indexer that is off or has pruned it). The payout is real and
+	// verifiable from the contract (the payout query); only its transaction hash is not known.
+	TxUnknown bool
 }
 
 // lexemeCents turns the plain decimal amount_usd lexeme ("180", "180.5", "0.05") into cents.
@@ -205,7 +225,7 @@ func PayCase(ctx context.Context, q ChainQuerier, treasury string, ap lib.Approv
 			return PayResult{}, fmt.Errorf("case %s is paid on chain, but searching for its transaction failed: %w", ap.CaseID, err)
 		}
 		if len(txs) == 0 {
-			return PayResult{}, fmt.Errorf("%w (case %s)", ErrPayoutTxNotFound, ap.CaseID)
+			return PayResult{Adopted: true, TxUnknown: true}, nil
 		}
 		ref := txs[0].Hash
 		for _, t := range txs {
@@ -228,13 +248,24 @@ func PayCase(ctx context.Context, q ChainQuerier, treasury string, ap lib.Approv
 	if execErr == nil {
 		return PayResult{TxRef: hash}, nil
 	}
-	// The outcome is uncertain: look again before reporting failure.
+	// The outcome may be uncertain: look again before saying anything.
 	after, qerr := QueryPayout(ctx, q, treasury, ap.CaseID)
 	switch {
-	case qerr != nil:
-		return PayResult{}, fmt.Errorf("treasury pay: %w (and the chain could not be asked whether it paid: %v)", execErr, qerr)
-	case after != nil:
+	case qerr == nil && after != nil:
 		return adopt(after, hash)
+	case qerr == nil && after == nil && isDefinitelyNotPaid(execErr):
+		// This transaction was refused or failed in a block and the treasury has no payout for the
+		// case: nothing was paid, and recording the payout as failed is true.
+		return PayResult{}, fmt.Errorf("treasury pay: %w", execErr)
 	}
-	return PayResult{}, fmt.Errorf("treasury pay: %w", execErr)
+	// Anything else (not included in time, node or network trouble, a cancelled call, the chain
+	// not answering) cannot tell paid from unpaid: the transaction may still land.
+	return PayResult{}, &PayUncertainError{Err: execErr, QueryErr: qerr}
+}
+
+// isDefinitelyNotPaid: the error says THIS transaction cannot have paid the case.
+func isDefinitelyNotPaid(err error) bool {
+	var failed *TxFailedError
+	var notSent *NotSentError
+	return errors.As(err, &failed) || errors.As(err, &notSent)
 }

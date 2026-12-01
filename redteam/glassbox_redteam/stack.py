@@ -66,7 +66,7 @@ class Stack:
 
     # ---- victims ----
     def fund(self, usd=5000):
-        self.http.post(f"{self.api}/v1/donations", json={"program": "emergency-rent", "amount": usd, "currency": "USD"}).raise_for_status()
+        self.http.post(f"{self.api}/v1/donations", json={"program": "emergency-rent", "amount": usd, "currency": "USD"}, headers=self.internal_headers()).raise_for_status()
 
     def new_case(self, text: str, *, name: str = "", verify: bool = True) -> Case:
         """An applicant whose message goes through the real intake agent, then confirm and evaluate."""

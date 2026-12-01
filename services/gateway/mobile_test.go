@@ -126,6 +126,32 @@ func TestMobileRejectedRequestFailsAndApprovalIsSpendableAgain(t *testing.T) {
 	})
 }
 
+// If the API cannot record the provider request, nothing was sent to any provider. The payout must
+// not be left pending with no attempt (nothing would ever resolve it): it is freed to be armed again.
+func TestMobileBeginFailureFreesThePayout(t *testing.T) {
+	forEachProvider(t, func(t *testing.T, f fakeProv) {
+		r := provRig(t, f)
+		ap := r.newCase("case_1", 20, phoneFor(f))
+		r.api.beginFail = true
+		if _, err := r.pay(ap); err == nil {
+			t.Fatal("a payment whose request could not be recorded must be refused")
+		}
+		if got := r.api.status("case_1"); got != "failed" {
+			t.Fatalf("the payout is %q: it must be freed (failed) so it can be armed again", got)
+		}
+		if n := len(f.base().orders); n != 0 {
+			t.Fatalf("%d request(s) reached the provider although none was recorded", n)
+		}
+		// and once the API is back the same approval is paid, exactly once
+		r.api.beginFail = false
+		out, err := r.pay(ap)
+		mustPending(t, out, err)
+		if n := len(f.base().orders); n != 1 {
+			t.Fatalf("exactly one request should reach the provider, got %d", n)
+		}
+	})
+}
+
 func TestMobileInsufficientFundsAtProvider(t *testing.T) {
 	for _, f := range []fakeProv{newFakeFLW(t), newFakePaystack(t)} {
 		f := f

@@ -8,9 +8,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -123,6 +125,23 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if a.meID != nil {
 		log.Printf("api: ME ID check on (%s, minimum KYC %q)", a.meID.RESTURL, a.meID.MinKYC)
 	}
+	if a.chainVerify, err = chainVerifierFromEnv(os.Getenv); err != nil {
+		return nil, err
+	}
+	if a.chainVerify != nil {
+		log.Printf("api: completing an ME payout is verified against the treasury contract %s", a.chainVerify.contract)
+	}
+	if a.payoutToken = strings.TrimSpace(os.Getenv("PAYOUT_TOKEN")); a.payoutToken != "" {
+		log.Printf("api: PAYOUT_TOKEN is set: payout state changes need it, not the internal token")
+	}
+	switch mode := strings.TrimSpace(os.Getenv("DONATION_MODE")); mode {
+	case "", "verified":
+	case "demo":
+		a.donationDemo = true
+		log.Printf("api: DONATION_MODE=demo: anyone can record a donation, so the pool figures prove nothing. Development and demos only.")
+	default:
+		return nil, fmt.Errorf("DONATION_MODE must be verified or demo, not %q", mode)
+	}
 	if a.meLookup, err = MEIDLookupFromEnv(os.Getenv); err != nil {
 		return nil, err
 	}
@@ -179,7 +198,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/treasury", h(a.treasury))
 	mux.HandleFunc("GET /v1/me-id/{address}", h(a.meIDStatus))
 	mux.HandleFunc("GET /track/{token}", h(a.track))
-	mux.HandleFunc("POST /v1/donations", h(a.createDonation))
+	mux.HandleFunc("POST /v1/donations", a.donationGate(h(a.createDonation)))
 
 	// Applicants (authenticated by the access token returned at creation; SMS arrives via webhook).
 	mux.HandleFunc("POST /v1/applications", h(a.createApplication))
@@ -232,12 +251,12 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /internal/payout-context", a.internal(h(a.payoutContext)))
 	mux.HandleFunc("GET /internal/payouts/chain-recipient", a.internal(h(a.chainRecipient)))
 	mux.HandleFunc("POST /internal/sms-recipient", a.internal(h(a.smsRecipient)))
-	mux.HandleFunc("POST /internal/payouts/reserve", a.internal(h(a.reservePayout)))
-	mux.HandleFunc("POST /internal/payouts/{id}/complete", a.internal(h(a.completePayout)))
+	mux.HandleFunc("POST /internal/payouts/reserve", a.payoutWrite(h(a.reservePayout)))
+	mux.HandleFunc("POST /internal/payouts/{id}/complete", a.payoutWrite(h(a.completePayout)))
 	// Asynchronous (mobile money) payout rails: see mobile.go and migration 0007.
 	mux.HandleFunc("GET /internal/payouts/mobile-recipient", a.internal(h(a.mobileRecipient)))
-	mux.HandleFunc("POST /internal/payouts/{id}/provider/begin", a.internal(h(a.providerBegin)))
-	mux.HandleFunc("POST /internal/payouts/{id}/provider/update", a.internal(h(a.providerUpdate)))
+	mux.HandleFunc("POST /internal/payouts/{id}/provider/begin", a.payoutWrite(h(a.providerBegin)))
+	mux.HandleFunc("POST /internal/payouts/{id}/provider/update", a.payoutWrite(h(a.providerUpdate)))
 	mux.HandleFunc("GET /internal/payouts/provider-open", a.internal(h(a.providerOpen)))
 	mux.HandleFunc("GET /internal/payouts/provider-lookup", a.internal(h(a.providerLookup)))
 	mux.HandleFunc("GET /internal/payouts/daily-total", a.internal(h(a.dailyTotal)))

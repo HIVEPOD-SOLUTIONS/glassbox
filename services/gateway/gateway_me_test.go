@@ -169,7 +169,6 @@ func TestMEPayFailuresReturnNoReference(t *testing.T) {
 		}},
 		{name: "node rejects the broadcast", setup: func(m *meRig) { m.node.BroadcastCode, m.node.BroadcastLog = 5, "insufficient fee" }},
 		{name: "tx fails in the block", setup: func(m *meRig) { m.node.DeliverCode, m.node.DeliverLog = 9, "treasury: not the delegation's agent" }},
-		{name: "tx is never included", setup: func(m *meRig) { m.node.NeverInclude = true }},
 		{name: "agent account does not exist on chain", setup: func(m *meRig) { delete(m.node.Accounts, m.client.Address()) }},
 	}
 	for _, c := range cases {
@@ -193,6 +192,61 @@ func TestMEPayFailuresReturnNoReference(t *testing.T) {
 				t.Fatal("error contains the key")
 			}
 		})
+	}
+}
+
+// A payment that was broadcast but not seen in a block may still land. Recording it as failed would
+// free its money in the pool and let the case be paid again; it stays pending until the chain says.
+func TestMEUnknownOutcomeStaysPendingAndIsNeverRecordedAsFailed(t *testing.T) {
+	m := newMERig(t, meToken)
+	ap := m.approveFor("case_1", 180, testRecipient, testSalt)
+	m.node.SetNeverInclude(true)
+	code, out := m.call(m.token, "treasury", payArgs(ap))
+	if code != http.StatusGatewayTimeout || !strings.Contains(out["error"].(string), "outcome unknown") {
+		t.Fatalf("%d %v", code, out)
+	}
+	if got := m.api.payouts["case_1"]; got != "pending" {
+		t.Fatalf("an unknown outcome must leave the payout pending, it is %q", got)
+	}
+	for _, ty := range m.types() {
+		if ty == "payout.sent" {
+			t.Fatal("a payout.sent record was logged although the outcome is unknown")
+		}
+	}
+}
+
+// A payout still pending is in flight (its call may be running): a second attempt is refused. One
+// that has sat pending longer than any call takes has lost its call, and is resumed: the chain is
+// asked first, so a payment that did land is adopted and never repeated.
+func TestMEPendingPayoutResumesOnlyWhenStale(t *testing.T) {
+	m := newMERig(t, meToken)
+	ap := m.approveFor("case_1", 180, testRecipient, testSalt)
+	m.node.SetNeverInclude(true)
+	if code, out := m.call(m.token, "treasury", payArgs(ap)); code != http.StatusGatewayTimeout {
+		t.Fatalf("first attempt: %d %v", code, out)
+	}
+	first := m.node.Submitted()[0].Hash
+
+	// the payment lands later
+	m.node.SetNeverInclude(false)
+	m.payoutAnswer = chainPayout(18000, testRecipient)
+
+	m.api.pendingAge["case_1"] = 30
+	code, out := m.call(m.token, "treasury", payArgs(ap))
+	if code != http.StatusConflict || !strings.Contains(out["error"].(string), "in flight") {
+		t.Fatalf("a payout pending for 30 s is in flight: %d %v", code, out)
+	}
+	if len(m.node.Submitted()) != 1 {
+		t.Fatalf("an in-flight payout was submitted again (%d)", len(m.node.Submitted()))
+	}
+
+	m.api.pendingAge["case_1"] = resumeAfterSecs + 1
+	code, out = m.call(m.token, "treasury", payArgs(ap))
+	if code != 200 || out["status"] != "sent" || out["tx_ref"] != first {
+		t.Fatalf("a stale pending payout must be resumed and adopt the landed payment: %d %v (want %s)", code, out, first)
+	}
+	if len(m.node.Submitted()) != 1 || m.api.payouts["case_1"] != "sent" {
+		t.Fatalf("txs=%d row=%q", len(m.node.Submitted()), m.api.payouts["case_1"])
 	}
 }
 
@@ -254,6 +308,39 @@ func TestMEPayWithoutVerifiedApprovalIsRefused(t *testing.T) {
 	}
 }
 
+// scriptConn is a connector whose payment succeeds after running a hook (here: the caller giving up).
+type scriptConn struct{ hook func() }
+
+func (scriptConn) Rail() string { return "me-treasury" }
+func (c scriptConn) Pay(context.Context, PayRequest) (string, error) {
+	c.hook()
+	return "SCRIPTED-TX", nil
+}
+
+// The money has moved when the connector returns. If the caller has given up by then (its deadline
+// is shorter than a slow chain), the payout.sent record and the completion must still be written, or
+// the row stays pending with the money sent.
+func TestMEPayCompletionSurvivesTheCallerGivingUp(t *testing.T) {
+	m := newMERig(t, meToken)
+	ap := m.approveFor("case_1", 180, testRecipient, testSalt)
+	ctx, cancel := context.WithCancel(context.Background())
+	fn := m.g.treasuryPay(scriptConn{hook: cancel}, lib.DevSigner("payout"))
+	args, _ := json.Marshal(map[string]any{"case_id": "case_1", "amount_usd": ap.AmountUSD, "recipient_commitment": ap.RecipientCommitment})
+	out, err := fn(ctx, Call{Tool: "treasury.pay", Args: args, Verified: Verified{Approval: &ap, DelegationID: "dlg_1"}})
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	if res, _ := out.(map[string]any); res["status"] != "sent" || res["tx_ref"] != "SCRIPTED-TX" {
+		t.Fatalf("%v", out)
+	}
+	if got := m.api.payouts["case_1"]; got != "sent" {
+		t.Fatalf("the payout row is %q: the completion was lost when the caller gave up", got)
+	}
+	if got := m.types(); len(got) == 0 || got[0] != "payout.sent" {
+		t.Fatalf("log: %v", got)
+	}
+}
+
 func TestMEConnectorFromEnv(t *testing.T) {
 	good := map[string]string{
 		"ME_REST_URL": "http://node.invalid", "ME_CHAIN_ID": meChainID, "ME_BECH32_PREFIX": mePrefix, "ME_FEE_DENOM": meDenom,
@@ -309,7 +396,9 @@ func TestMESlowConfirmationThenRetryAdoptsTheOriginalTransaction(t *testing.T) {
 	ap := m.approveFor("case_1", 180, testRecipient, testSalt)
 	m.node.SetNeverInclude(true)
 	code, out := m.call(m.token, "treasury", payArgs(ap))
-	m.assertFailed(code, out, "case_1")
+	if code != http.StatusGatewayTimeout || m.api.payouts["case_1"] != "pending" {
+		t.Fatalf("the first attempt must end unknown and pending: %d %v row=%q", code, out, m.api.payouts["case_1"])
+	}
 	if len(m.node.Submitted()) != 1 {
 		t.Fatalf("%d txs after the first attempt", len(m.node.Submitted()))
 	}
@@ -318,6 +407,7 @@ func TestMESlowConfirmationThenRetryAdoptsTheOriginalTransaction(t *testing.T) {
 	// The chain now includes it: the treasury shows the payout, the event search finds the tx.
 	m.node.SetNeverInclude(false)
 	m.payoutAnswer = chainPayout(18000, testRecipient)
+	m.api.pendingAge["case_1"] = resumeAfterSecs + 1 // the first call is long gone
 	code, out = m.call(m.token, "treasury", payArgs(ap))
 	if code != 200 || out["status"] != "sent" || out["tx_ref"] != first {
 		t.Fatalf("retry: %d %v (want tx_ref %s)", code, out, first)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -275,19 +276,20 @@ func TestMobileConfigPerProvider(t *testing.T) {
 		over map[string]string
 		want string
 	}{
-		"mpesa env":       {map[string]string{"MPESA_ENV": ""}, "MPESA_ENV"},
-		"mpesa consumer":  {map[string]string{"MPESA_CONSUMER_KEY": ""}, "MPESA_CONSUMER_KEY"},
-		"mpesa secret":    {map[string]string{"MPESA_CALLBACK_SECRET": "short"}, "at least 24"},
-		"mpesa cert":      {map[string]string{"MPESA_CERT_PATH": ""}, "MPESA_CERT"},
-		"mpesa shortcode": {map[string]string{"MPESA_SHORTCODE": ""}, "MPESA_SHORTCODE"},
-		"mpesa ips":       {map[string]string{"MPESA_CALLBACK_IPS": "not-an-ip"}, "MPESA_CALLBACK_IPS"},
-		"mtn env":         {map[string]string{"MTN_ENV": ""}, "MTN_ENV"},
-		"mtn target":      {map[string]string{"MTN_TARGET_ENV": "mtnghana"}, "disagree"},
-		"mtn sub key":     {map[string]string{"MTN_SUBSCRIPTION_KEY": ""}, "MTN_SUBSCRIPTION_KEY"},
-		"flw env":         {map[string]string{"FLW_ENV": ""}, "FLW_ENV"},
-		"flw live key":    {map[string]string{"FLW_SECRET_KEY": "FLWSECK-live"}, "disagree"},
-		"flw hash":        {map[string]string{"FLW_WEBHOOK_HASH": ""}, "FLW_WEBHOOK_HASH"},
-		"secret id local": {map[string]string{"MPESA_CONSUMER_KEY_SECRET_ID": "arn:x"}, "MPESA_CONSUMER_KEY_SECRET_ID"},
+		"mpesa env":                    {map[string]string{"MPESA_ENV": ""}, "MPESA_ENV"},
+		"mpesa consumer":               {map[string]string{"MPESA_CONSUMER_KEY": ""}, "MPESA_CONSUMER_KEY"},
+		"mpesa secret":                 {map[string]string{"MPESA_CALLBACK_SECRET": "short"}, "at least 24"},
+		"mpesa cert":                   {map[string]string{"MPESA_CERT_PATH": ""}, "MPESA_CERT"},
+		"mpesa shortcode":              {map[string]string{"MPESA_SHORTCODE": ""}, "MPESA_SHORTCODE"},
+		"mpesa ips":                    {map[string]string{"MPESA_CALLBACK_IPS": "not-an-ip"}, "MPESA_CALLBACK_IPS"},
+		"mpesa production without ips": {map[string]string{"MPESA_ENV": "production", "MPESA_CALLBACK_IPS": ""}, "MPESA_CALLBACK_IPS is required"},
+		"mtn env":                      {map[string]string{"MTN_ENV": ""}, "MTN_ENV"},
+		"mtn target":                   {map[string]string{"MTN_TARGET_ENV": "mtnghana"}, "disagree"},
+		"mtn sub key":                  {map[string]string{"MTN_SUBSCRIPTION_KEY": ""}, "MTN_SUBSCRIPTION_KEY"},
+		"flw env":                      {map[string]string{"FLW_ENV": ""}, "FLW_ENV"},
+		"flw live key":                 {map[string]string{"FLW_SECRET_KEY": "FLWSECK-live"}, "disagree"},
+		"flw hash":                     {map[string]string{"FLW_WEBHOOK_HASH": ""}, "FLW_WEBHOOK_HASH"},
+		"secret id local":              {map[string]string{"MPESA_CONSUMER_KEY_SECRET_ID": "arn:x"}, "MPESA_CONSUMER_KEY_SECRET_ID"},
 	} {
 		if err := build(c.over); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: want an error naming %q, got %v", name, c.want, err)
@@ -339,3 +341,70 @@ func TestKillSwitchAndCapOnTheSimulatedRailThroughTheGateway(t *testing.T) {
 }
 
 var _ = httptest.NewServer
+
+// With PAYOUT_TOKEN set the gateway presents it to change payout state, and only for that: every
+// other call keeps using the internal token.
+func TestGatewayUsesThePayoutTokenOnlyForPayoutWrites(t *testing.T) {
+	seen := map[string]string{}
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen[r.Method+" "+r.URL.Path] = r.Header.Get("Authorization")
+		mu.Unlock()
+		w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	g := &Gateway{apiURL: srv.URL, internal: "int", payoutToken: "pay", httpc: http.DefaultClient}
+	ctx := context.Background()
+	_ = g.post(ctx, "/internal/payouts/reserve", map[string]any{}, nil)
+	_ = g.post(ctx, "/internal/payouts/pay_1/complete", map[string]any{}, nil)
+	_ = g.get(ctx, "/internal/payouts/chain-recipient?case_id=c", nil)
+	_ = g.post(ctx, "/internal/delegation-status", map[string]any{}, nil)
+	want := map[string]string{
+		"POST /internal/payouts/reserve":        "Bearer pay",
+		"POST /internal/payouts/pay_1/complete": "Bearer pay",
+		"GET /internal/payouts/chain-recipient": "Bearer int",
+		"POST /internal/delegation-status":      "Bearer int",
+	}
+	for k, v := range want {
+		if seen[k] != v {
+			t.Errorf("%s: presented %q, want %q", k, seen[k], v)
+		}
+	}
+}
+
+// The status callback is the one M-Pesa webhook whose body is believed, so its URL secret is derived
+// from the payout reference: a URL seen in a log confirms nothing else, and the secret shared with
+// the other callbacks never appears in it.
+func TestMPesaStatusCallbackSecretIsPerReference(t *testing.T) {
+	f := newFakeMpesa(t)
+	p := f.newProvider("https://gw.example.com", time.Now).(*MPesa)
+	body := []byte(`{"Result":{"ResultCode":0,"OriginatorConversationID":"w1","TransactionID":"T1"}}`)
+	status := func(secret, ref string) error {
+		r := httptest.NewRequest("POST", "/webhooks/mpesa/status/"+secret+"/"+ref, nil)
+		r.SetPathValue("secret", secret)
+		r.SetPathValue("ref", ref)
+		_, err := p.Webhook("status", r, body)
+		return err
+	}
+	good := p.statusSecret("ref-A")
+	if err := status(good, "ref-A"); err != nil {
+		t.Fatalf("the derived secret for its own reference: %v", err)
+	}
+	if err := status(good, "ref-B"); err == nil {
+		t.Error("a URL for one reference confirmed another")
+	}
+	if err := status(mpesaSecret, "ref-A"); err == nil {
+		t.Error("the secret shared with the other callbacks must not authenticate a status callback")
+	}
+	if err := status("", "ref-A"); err == nil {
+		t.Error("an empty secret")
+	}
+	if u := p.url("status", "ref-A"); strings.Contains(u, mpesaSecret) || !strings.HasSuffix(u, "/"+good+"/ref-A") {
+		t.Errorf("the status URL must carry the derived secret and not the shared one: %s", u)
+	}
+	// the result and timeout callbacks (only a prompt, nothing in them is believed) keep the shared secret
+	if u := p.url("result", ""); !strings.HasSuffix(u, "/"+mpesaSecret) {
+		t.Errorf("result URL: %s", u)
+	}
+}

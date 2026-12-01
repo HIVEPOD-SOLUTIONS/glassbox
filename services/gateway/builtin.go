@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"glassbox/lib"
+	"glassbox/lib/chain"
 )
 
 // treasuryPay is the payout tool. Order matters: reserve the one payout row for this decision
@@ -37,10 +38,11 @@ func (g *Gateway) treasuryPay(conn PayoutConnector, payer *lib.Signer) ToolFunc 
 		}
 		key := "pay:" + a.CaseID
 		var res struct {
-			PayoutID string  `json:"payout_id"`
-			Status   string  `json:"status"`
-			Existing bool    `json:"existing"`
-			TxRef    *string `json:"tx_ref"`
+			PayoutID       string  `json:"payout_id"`
+			Status         string  `json:"status"`
+			Existing       bool    `json:"existing"`
+			TxRef          *string `json:"tx_ref"`
+			PendingAgeSecs int64   `json:"pending_age_secs"`
 		}
 		if err := g.post(ctx, "/internal/payouts/reserve", map[string]any{"case_id": a.CaseID, "idempotency_key": key, "rail": conn.Rail(), "daily_cap_cents": g.dailyCapCents}, &res); err != nil {
 			var te toolError
@@ -52,14 +54,24 @@ func (g *Gateway) treasuryPay(conn PayoutConnector, payer *lib.Signer) ToolFunc 
 		if res.Status == "sent" && res.TxRef != nil {
 			return map[string]any{"status": "sent", "tx_ref": *res.TxRef, "case_id": a.CaseID, "already_paid": true}, nil
 		}
-		if res.Status == "pending" && res.Existing {
+		if res.Status == "pending" && res.Existing && res.PendingAgeSecs < resumeAfterSecs {
 			return nil, toolError{"a payout for this case is already in flight", http.StatusConflict}
 		}
+		// Reaching here with an existing pending payout means its earlier call died (a crash, a restart,
+		// a completion that never arrived) and it has sat pending longer than any call takes. Paying
+		// again is safe: the connector asks the chain before it sends, and the treasury pays a case once.
 		txRef, err := conn.Pay(ctx, PayRequest{CaseID: a.CaseID, AmountUSD: a.AmountUSD, RecipientCommitment: a.RecipientCommitment, IdempotencyKey: key,
 			Approval: *ap, DelegationID: c.Verified.DelegationID})
 		if err != nil {
-			// Record the failure even if the call's own deadline is what failed, or the row stays
-			// "pending" and the case can never be retried.
+			if payOutcomeUnknown(ctx, err) {
+				// The payment may still land (or already has): recording it as failed would free the
+				// money in the pool and let the case be paid a second time somewhere else. It stays
+				// pending, and the next attempt asks the chain and settles it either way.
+				log.Printf("gateway: payout %s outcome unknown, left pending: %v", res.PayoutID, err)
+				return nil, toolError{"payout outcome unknown, it stays reserved and will be checked on the next attempt: " + failureReason(err), http.StatusGatewayTimeout}
+			}
+			// Only a payment known not to have happened is recorded as failed. Record it even if the
+			// call's own deadline is what ran out, or the row stays "pending" until it is resumed.
 			reason := failureReason(err)
 			_ = g.post(context.WithoutCancel(ctx), "/internal/payouts/"+res.PayoutID+"/complete", map[string]any{"status": "failed", "reason": reason}, nil)
 			code := http.StatusBadGateway
@@ -70,6 +82,10 @@ func (g *Gateway) treasuryPay(conn PayoutConnector, payer *lib.Signer) ToolFunc 
 			}
 			return nil, toolError{"payout failed: " + err.Error(), code}
 		}
+		// The money has moved: the record and the completion must not be lost because the caller gave
+		// up waiting (its own deadline is shorter than a slow chain), so they outlive the request.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
 		rec := lib.NewRecord("payout.sent", g.charityDID(), a.CaseID, payoutSentBody(a.CaseID, a.AmountUSD, conn.Rail(), txRef, a.RecipientCommitment))
 		var logIndex *int64
 		// The payout has happened; if the record cannot be signed (KMS unavailable, say) or appended
@@ -190,4 +206,15 @@ func (g *Gateway) caseStatus(ctx context.Context, c Call) (any, error) {
 		out["payout"] = p
 	}
 	return out, nil
+}
+
+// resumeAfterSecs is how long a payout may sit pending before it is treated as abandoned. A payment
+// call takes at most about 90 seconds (the chain wait is 60), so a pending row older than this has
+// no call behind it any more.
+const resumeAfterSecs = 180
+
+// payOutcomeUnknown reports that a payment attempt ended without telling whether money moved: the
+// chain could not say (chain.ErrPayUncertain), or the call itself was cancelled or ran out of time.
+func payOutcomeUnknown(ctx context.Context, err error) bool {
+	return errors.Is(err, chain.ErrPayUncertain) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil
 }

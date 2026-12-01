@@ -24,6 +24,34 @@ var currencyRe = regexp.MustCompile(`^[A-Z]{3,5}$`)
 
 // ---- donations and tracking ----
 
+// poolCurrency is the one currency the pool is counted in. Payouts and approvals are in US dollars,
+// so a donation in any other currency is recorded (and shown to its donor) but never counted as money
+// the pool can pay out: adding 1,000 KES to a dollar pool would be wrong in both directions.
+const poolCurrency = "USD"
+
+// donationGate decides who may record a donation. A donation is a claim that money arrived, and
+// the pool, the public figures and the payout check all believe it. In the default "verified"
+// mode only the charity's own systems can make that claim: a payment-processor integration holding
+// the internal token, or an administrator recording a gift that was received. DONATION_MODE=demo
+// lets anyone record one, which is only for local development and demos.
+func (a *App) donationGate(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a.donationDemo {
+			next(w, r)
+			return
+		}
+		if got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); got != "" && a.internalSrc.Value() != "" && a.internalSrc.Match(got) {
+			next(w, r)
+			return
+		}
+		if s, err := a.authenticateStaff(r); err == nil && s.Role == "admin" {
+			next(w, r)
+			return
+		}
+		lib.WriteError(w, http.StatusForbidden, "Gifts are recorded by the charity once its payment provider confirms them, so this page cannot record one yet.")
+	}
+}
+
 func (a *App) createDonation(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Program  string  `json:"program"`
@@ -169,7 +197,7 @@ func (a *App) treasury(w http.ResponseWriter, r *http.Request) error {
 		return byProg[id]
 	}
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
-		rows, err := tx.Query(r.Context(), `SELECT program, SUM(amount)::float8 FROM donations GROUP BY program`)
+		rows, err := tx.Query(r.Context(), `SELECT program, SUM(amount)::float8 FROM donations WHERE currency=$1 GROUP BY program`, poolCurrency)
 		if err != nil {
 			return err
 		}
@@ -587,6 +615,17 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 		var id, status string
 		var txRef *string
 		var amount float64
+		var program string
+		if err := tx.QueryRow(r.Context(), `SELECT program FROM applications WHERE id=$1`, in.CaseID).Scan(&program); err != nil {
+			return err
+		}
+		// One payout at a time per programme past this point: the pool check reads the sum of every
+		// sent and pending payout, and two concurrent reservations that both read it before either
+		// writes would both pass (READ COMMITTED). This lock is always taken before the daily-cap
+		// lock, so the two can never deadlock.
+		if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "pool:"+program); err != nil {
+			return err
+		}
 		if in.DailyCapCents > 0 {
 			if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(727275)`); err != nil {
 				return err
@@ -605,7 +644,22 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 			}
 			return nil
 		}
-		err = tx.QueryRow(r.Context(), `SELECT id, status, tx_ref, amount::float8 FROM payouts WHERE decision_id=$1 FOR UPDATE`, decisionID).Scan(&id, &status, &txRef, &amount)
+		// pool checks that the programme's pool, in dollars, holds this payout on top of every payout
+		// already sent or pending. A failed payout holds nothing, so re-arming one needs the check too.
+		pool := func() error {
+			var available float64
+			if err := tx.QueryRow(r.Context(), `SELECT COALESCE((SELECT SUM(amount) FROM donations WHERE program=$1 AND currency=$2),0)::float8
+				- COALESCE((SELECT SUM(p.amount) FROM payouts p JOIN decisions d ON d.id=p.decision_id JOIN applications x ON x.id=d.application_id
+					WHERE x.program=$1 AND p.status IN ('sent','pending')),0)::float8`, program, poolCurrency).Scan(&available); err != nil {
+				return err
+			}
+			if cents(available) < cents(ap.AmountUSD) {
+				return fail(http.StatusConflict, "insufficient funds in the %s pool", program)
+			}
+			return nil
+		}
+		var pendingAge float64
+		err = tx.QueryRow(r.Context(), `SELECT id, status, tx_ref, amount::float8, EXTRACT(EPOCH FROM now()-pending_at)::float8 FROM payouts WHERE decision_id=$1 FOR UPDATE`, decisionID).Scan(&id, &status, &txRef, &amount, &pendingAge)
 		switch {
 		case err == nil:
 			existing := true
@@ -613,12 +667,15 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 				if err := overCap(id); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(r.Context(), `UPDATE payouts SET status='pending' WHERE id=$1`, id); err != nil {
+				if err := pool(); err != nil {
 					return err
 				}
-				status, existing = "pending", false
+				if _, err := tx.Exec(r.Context(), `UPDATE payouts SET status='pending', pending_at=now() WHERE id=$1`, id); err != nil {
+					return err
+				}
+				status, existing, pendingAge = "pending", false, 0
 			}
-			out = map[string]any{"payout_id": id, "status": status, "existing": existing, "tx_ref": txRef, "amount_usd": amount}
+			out = map[string]any{"payout_id": id, "status": status, "existing": existing, "tx_ref": txRef, "amount_usd": amount, "pending_age_secs": int64(pendingAge)}
 			return nil
 		case !errors.Is(err, pgx.ErrNoRows):
 			return err
@@ -626,18 +683,8 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 		if used != nil {
 			return fail(http.StatusConflict, "approval already used")
 		}
-		var program string
-		if err := tx.QueryRow(r.Context(), `SELECT program FROM applications WHERE id=$1`, in.CaseID).Scan(&program); err != nil {
+		if err := pool(); err != nil {
 			return err
-		}
-		var available float64
-		if err := tx.QueryRow(r.Context(), `SELECT COALESCE((SELECT SUM(amount) FROM donations WHERE program=$1),0)::float8
-			- COALESCE((SELECT SUM(p.amount) FROM payouts p JOIN decisions d ON d.id=p.decision_id JOIN applications x ON x.id=d.application_id
-				WHERE x.program=$1 AND p.status IN ('sent','pending')),0)::float8`, program).Scan(&available); err != nil {
-			return err
-		}
-		if cents(available) < cents(ap.AmountUSD) {
-			return fail(http.StatusConflict, "insufficient funds in the %s pool", program)
 		}
 		if err := overCap(""); err != nil {
 			return err
@@ -649,7 +696,7 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 		if errors.As(err, &pe) && pe.Code == "23505" {
 			return fail(http.StatusConflict, "idempotency key already used for another payout")
 		}
-		out = map[string]any{"payout_id": id, "status": "pending", "existing": false, "amount_usd": ap.AmountUSD}
+		out = map[string]any{"payout_id": id, "status": "pending", "existing": false, "amount_usd": ap.AmountUSD, "pending_age_secs": 0}
 		return err
 	})
 	if err != nil {
@@ -675,6 +722,11 @@ func (a *App) completePayout(w http.ResponseWriter, r *http.Request) error {
 		return fail(http.StatusBadRequest, "status must be sent or failed")
 	}
 	id := r.PathValue("id")
+	if in.Status == "sent" {
+		if err := a.verifySettlement(r.Context(), id); err != nil {
+			return err
+		}
+	}
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		var decisionID, status, appID, program string
 		var amount float64
@@ -704,7 +756,7 @@ func (a *App) completePayout(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		rows, err := tx.Query(r.Context(), `SELECT d.id, (d.amount - COALESCE((SELECT SUM(al.amount) FROM allocations al WHERE al.donation_id=d.id),0))::float8
-			FROM donations d WHERE d.program=$1 ORDER BY d.created_at, d.id FOR UPDATE OF d`, program)
+			FROM donations d WHERE d.program=$1 AND d.currency=$2 ORDER BY d.created_at, d.id FOR UPDATE OF d`, program, poolCurrency)
 		if err != nil {
 			return err
 		}
@@ -753,7 +805,11 @@ func (a *App) pendingApprovals(w http.ResponseWriter, r *http.Request) error {
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `SELECT ap.payload, r.identity_status FROM approvals ap
 			JOIN decisions d ON d.id=ap.decision_id JOIN applications x ON x.id=d.application_id JOIN recipients r ON r.id=x.recipient_id
-			WHERE ap.used_at IS NULL AND ap.expires_at > now() AND NOT EXISTS (SELECT 1 FROM payouts p WHERE p.decision_id=d.id AND p.status IN ('sent','pending'))
+			WHERE ap.used_at IS NULL AND ap.expires_at > now() AND NOT EXISTS (SELECT 1 FROM payouts p WHERE p.decision_id=d.id AND (p.status='sent'
+				-- a pending payout is in flight, unless it is on a rail that can be resumed from the chain
+				-- and has sat pending longer than any payment call can take: its call died, and asking
+				-- again finishes it (the chain is checked before anything is sent)
+				OR (p.status='pending' AND NOT (p.rail IN ('me-treasury','simulated') AND p.pending_at < now() - interval '3 minutes'))))
 			ORDER BY ap.expires_at LIMIT 100`)
 		if err != nil {
 			return err

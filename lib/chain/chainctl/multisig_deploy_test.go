@@ -23,6 +23,7 @@ func (r *drig) msConfig(t *testing.T, edit func(m map[string]any)) string {
 	}
 	m["treasury"].(map[string]any)["pausers"] = []string{otherAddr(t, 13)}
 	m["treasury"].(map[string]any)["delay_secs"] = 3600
+	m["treasury"].(map[string]any)["sweep_delay_secs"] = 7200
 	if edit != nil {
 		edit(m)
 	}
@@ -247,4 +248,42 @@ func TestDeployConfigMeIDOptions(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
+}
+
+// With an administrator and no delays, a change is proposed and applied in the same block: the
+// delays protect nothing. Deploying that has to be said out loud.
+func TestDeployRefusesAnAdministeredTreasuryWithZeroDelays(t *testing.T) {
+	cases := map[string]func(m map[string]any){
+		"no delay":       func(m map[string]any) { delete(m["treasury"].(map[string]any), "delay_secs") },
+		"no sweep delay": func(m map[string]any) { delete(m["treasury"].(map[string]any), "sweep_delay_secs") },
+		"both zero": func(m map[string]any) {
+			delete(m["treasury"].(map[string]any), "delay_secs")
+			delete(m["treasury"].(map[string]any), "sweep_delay_secs")
+		},
+	}
+	for name, edit := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newDRig(t)
+			r.cfg = r.msConfig(t, edit)
+			out, err := r.deploy("--expect-chain-id", dChain, "--yes")
+			if err == nil || !strings.Contains(err.Error()+out, "must be above zero") {
+				t.Fatalf("want a refusal naming the delays: %v %s", err, out)
+			}
+			if len(r.node.Submitted()) != 0 {
+				t.Fatal("something was sent for a refused configuration")
+			}
+		})
+	}
+	t.Run("acknowledged", func(t *testing.T) {
+		r := newDRig(t)
+		r.cfg = r.msConfig(t, func(m map[string]any) {
+			tr := m["treasury"].(map[string]any)
+			delete(tr, "delay_secs")
+			delete(tr, "sweep_delay_secs")
+			tr["allow_zero_delays"] = true
+		})
+		if out, err := r.deploy("--expect-chain-id", dChain, "--yes"); err != nil {
+			t.Fatal(err, out)
+		}
+	})
 }

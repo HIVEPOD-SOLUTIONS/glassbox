@@ -28,25 +28,28 @@ import (
 // App holds the API service's dependencies. One deployment serves one charity; every statement
 // runs in a transaction that sets app.charity_id so row-level security applies.
 type App struct {
-	db          *pgxpool.Pool
-	charityID   string
-	charityDID  string
-	vault       *Vault
-	ledger      *lib.LogClient
-	apiKey      *lib.Signer     // donation and appeal records
-	rulesKey    *lib.Signer     // decisions and payout approvals
-	charityKey  *lib.Signer     // delegations; also the Biscuit root key
-	internalSrc *secrets.Source // INTERNAL_TOKEN, rotating when it comes from Secrets Manager
-	staffSrc    *secrets.Source // STAFF_TOKEN
-	meID        *MEIDChecker    // nil unless ME_ID_REQUIRED=1
-	meLookup    *MEIDChecker    // nil unless ME_REST_URL is set: shows ME ID status even when not required
-	meCache     meIDCache       // recent ME ID lookups, so staff lists do not re-ask the Hub
-	approvalTT  time.Duration
-	specsDir    string
-	authCfg     staffAuthConfig // STAFF_AUTH and session settings (staffauth.go)
-	pk          *passkeys       // nil when STAFF_AUTH=token
-	attest      attestState     // trust root for hardware attestation (attest.go)
-	tadmin      *treasuryAdmin  // nil unless ME_TREASURY_CONTRACT is set (treasury_admin.go)
+	db           *pgxpool.Pool
+	charityID    string
+	charityDID   string
+	vault        *Vault
+	ledger       *lib.LogClient
+	apiKey       *lib.Signer     // donation and appeal records
+	rulesKey     *lib.Signer     // decisions and payout approvals
+	charityKey   *lib.Signer     // delegations; also the Biscuit root key
+	internalSrc  *secrets.Source // INTERNAL_TOKEN, rotating when it comes from Secrets Manager
+	staffSrc     *secrets.Source // STAFF_TOKEN
+	meID         *MEIDChecker    // nil unless ME_ID_REQUIRED=1
+	meLookup     *MEIDChecker    // nil unless ME_REST_URL is set: shows ME ID status even when not required
+	meCache      meIDCache       // recent ME ID lookups, so staff lists do not re-ask the Hub
+	chainVerify  *chainVerifier  // nil unless ME_REST_URL and ME_TREASURY_CONTRACT are set: completing an ME payout is checked on chain
+	payoutToken  string          // PAYOUT_TOKEN: when set, the endpoints that change payout state need it, not the internal token
+	donationDemo bool            // DONATION_MODE=demo: anyone may record a donation (development and demos only)
+	approvalTT   time.Duration
+	specsDir     string
+	authCfg      staffAuthConfig // STAFF_AUTH and session settings (staffauth.go)
+	pk           *passkeys       // nil when STAFF_AUTH=token
+	attest       attestState     // trust root for hardware attestation (attest.go)
+	tadmin       *treasuryAdmin  // nil unless ME_TREASURY_CONTRACT is set (treasury_admin.go)
 
 	schemaMu sync.Mutex
 	schemas  map[string]map[string]any

@@ -34,6 +34,7 @@ type mobAPI struct {
 	reserveReq []map[string]any
 	logIndex   int64
 	clock      func() time.Time
+	beginFail  bool // answer provider/begin with a server error (the API briefly unavailable)
 }
 
 type mrow struct {
@@ -159,6 +160,10 @@ func (a *mobAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		lib.WriteJSON(w, 200, map[string]int64{"total_cents": total(r.URL.Query().Get("exclude"))})
 	case strings.HasSuffix(rest, "/provider/begin"):
 		row := a.rows[strings.TrimSuffix(rest, "/provider/begin")]
+		if a.beginFail {
+			sendErr(500, "temporarily unavailable")
+			return
+		}
 		if row == nil || row.status != "pending" {
 			sendErr(409, "payout is not pending")
 			return

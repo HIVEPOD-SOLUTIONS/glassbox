@@ -19,6 +19,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"glassbox/lib"
@@ -55,7 +56,7 @@ func main() {
 	ledger := lib.NewLogClient(lib.EnvOr("LOG_URL", "http://localhost:8081"), internal)
 	ledger.TokenSource = internalSrc
 	g := &Gateway{
-		manifests: manifests, signer: signer, internal: internal, internalSrc: internalSrc, now: time.Now,
+		manifests: manifests, signer: signer, internal: internal, internalSrc: internalSrc, payoutToken: strings.TrimSpace(os.Getenv("PAYOUT_TOKEN")), now: time.Now,
 		ledger: ledger,
 		apiURL: lib.EnvOr("API_URL", "http://localhost:8080"), httpc: &http.Client{Timeout: 20 * time.Second},
 		revoked: map[string]time.Time{}, revokeTTL: 5 * time.Second,

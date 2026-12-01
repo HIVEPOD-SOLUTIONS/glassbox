@@ -142,6 +142,7 @@ All optional; **absent means off**, and a config without them instantiates the c
 | `treasury.reserve` | the only address a sweep can pay; changed later only through `propose-reserve`, after `sweep_delay_secs` |
 | `treasury.delay_secs` | wait before a rules-key, rate or cap-raising change can be applied |
 | `treasury.sweep_delay_secs` | wait before a sweep can be executed |
+| `treasury.allow_zero_delays` | acknowledges deploying an administered treasury with zero delays (then every change takes effect in the block it is proposed, so the delays protect nothing). Without it, `treasury.admin` requires non-zero `delay_secs` and `sweep_delay_secs`. |
 | `treasury.global_cap_cents`, `global_window_secs` | total cents payable across all delegations per rolling window (both or neither) |
 | `treasury.max_rate_change_bps` | largest relative change of `units_per_cent` per change, in basis points; 0 means the rate is fixed |
 | `treasury.require_me_id`, `treasury.min_kyc` | when `require_me_id` is true, `Pay` refuses a recipient without an ACTIVE ME ID at KYC level `min_kyc` (0 to 5; absent = 1) or above, checked on chain. Default false. See "ME ID" below |

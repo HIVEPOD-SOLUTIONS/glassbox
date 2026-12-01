@@ -299,6 +299,11 @@ func mpesaFromEnv(e railEnv) (Provider, error) {
 	if p.AllowedNets, err = parseCIDRs(e.getenv("MPESA_CALLBACK_IPS")); err != nil {
 		return nil, err
 	}
+	if p.Env == "production" && len(p.AllowedNets) == 0 {
+		// A callback body is believed once its URL secret checks out; in production that is not the only
+		// thing standing between the internet and a payout record.
+		return nil, errors.New("MPESA_CALLBACK_IPS is required when MPESA_ENV=production (Safaricom's callback source addresses)")
+	}
 	return p, nil
 }
 

@@ -174,6 +174,11 @@ func (c MEConnector) Pay(ctx context.Context, req PayRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if res.TxUnknown {
+		// The case is paid on chain (the treasury's own record says so) but the transaction cannot be
+		// found by event search. The reference points at the contract's record, which anyone can query.
+		return "contract-record:" + c.Contract + "/" + ap.CaseID, nil
+	}
 	return res.TxRef, nil
 }
 

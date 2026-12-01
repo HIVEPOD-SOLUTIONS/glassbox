@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LogEntry } from "../lib/demo-data";
-import { duration, fairness, modelFigures } from "../lib/stats";
+import { duration, fairness, modelFigures, treasuryFromLog } from "../lib/stats";
 
 let i = 0;
 const e = (type: string, subject: string, ts: string, body: Record<string, unknown> = {}): LogEntry =>
@@ -46,5 +46,16 @@ describe("modelFigures and duration", () => {
     expect(duration(30)).toBe("30 min");
     expect(duration(180)).toBe("3.0 h");
     expect(duration(60 * 72)).toBe("3.0 days");
+  });
+});
+
+describe("treasuryFromLog", () => {
+  it("counts only dollar gifts: another currency is on the ledger but is not money a dollar payout can draw on", () => {
+    const log = [
+      e("donation.received", "d1", "2026-01-01T00:00:00Z", { program: "rent", amount: 100, currency: "USD" }),
+      e("donation.received", "d2", "2026-01-01T00:01:00Z", { program: "rent", amount: 900000000, currency: "KES" }),
+      e("donation.received", "d3", "2026-01-01T00:02:00Z", { program: "rent", amount: 20 }), // no currency: a dollar gift, as the API treats it
+    ];
+    expect(treasuryFromLog(log)).toMatchObject({ donated: 120, programs: [{ id: "rent", donated: 120 }] });
   });
 });

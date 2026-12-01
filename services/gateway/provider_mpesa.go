@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -129,8 +132,23 @@ func (p *MPesa) securityCredential() (string, error) {
 	return base64.StdEncoding.EncodeToString(ct), nil
 }
 
+// statusSecret is the path secret of one status callback URL: an HMAC of the payout reference under
+// the callback secret. The status callback is the one webhook whose body is believed (it is the
+// answer to our own Transaction Status query), so its URL must not be a secret shared with the
+// others (which appear in more logs) nor valid for any other reference: knowing one URL, from a log
+// or a proxy, lets nobody confirm a different payout.
+func (p *MPesa) statusSecret(ref string) string {
+	mac := hmac.New(sha256.New, []byte(p.CallbackSecret.Value()))
+	mac.Write([]byte("status/" + ref))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func (p *MPesa) url(kind, ref string) string {
-	u := strings.TrimRight(p.CallbackBase, "/") + "/webhooks/mpesa/" + kind + "/" + p.CallbackSecret.Value()
+	secret := p.CallbackSecret.Value()
+	if kind == "status" {
+		secret = p.statusSecret(ref)
+	}
+	u := strings.TrimRight(p.CallbackBase, "/") + "/webhooks/mpesa/" + kind + "/" + secret
 	if ref != "" {
 		u += "/" + ref
 	}
@@ -300,7 +318,10 @@ func (p *MPesa) sourceAllowed(r *http.Request) bool {
 
 func (p *MPesa) Webhook(kind string, r *http.Request, body []byte) (Hint, error) {
 	sec := p.CallbackSecret.Value()
-	if sec == "" || subtle.ConstantTimeCompare([]byte(r.PathValue("secret")), []byte(sec)) != 1 || !p.sourceAllowed(r) {
+	if kind == "status" {
+		sec = p.statusSecret(r.PathValue("ref"))
+	}
+	if p.CallbackSecret.Value() == "" || subtle.ConstantTimeCompare([]byte(r.PathValue("secret")), []byte(sec)) != 1 || !p.sourceAllowed(r) {
 		return Hint{}, errForged
 	}
 	var d darajaResult

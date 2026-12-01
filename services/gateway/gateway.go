@@ -33,6 +33,9 @@ type Gateway struct {
 	ledger        *lib.LogClient
 	apiURL        string
 	internal      string
+	// payoutToken (PAYOUT_TOKEN), when set, is what the gateway presents to change payout state
+	// (POST /internal/payouts/...), instead of the internal token many services share.
+	payoutToken string
 	// internalSrc, when set, supplies the internal token and lets it rotate; internal is then only
 	// the value at start.
 	internalSrc *secrets.Source
@@ -356,7 +359,11 @@ func (g *Gateway) api(ctx context.Context, method, path string, in, out any) err
 			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		if tok := g.internalToken(); tok != "" {
+		tok := g.internalToken()
+		if g.payoutToken != "" && method == http.MethodPost && strings.HasPrefix(path, "/internal/payouts/") {
+			tok = g.payoutToken
+		}
+		if tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
 		}
 		return g.httpc.Do(req)
