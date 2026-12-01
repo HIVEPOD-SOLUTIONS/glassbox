@@ -711,4 +711,12 @@ longer work against this treasury. **Honest limit:** all three member keys are o
 force, not yet separation of people. Replace the members with different people's keys (a new multisig and another handover) before
 anything that matters depends on it.
 
+**A payment with cents, live (2026-12-01).** Every earlier live payment was a whole number of dollars, which is how a bug that stored decision
+amounts as integers went unseen. With that fixed, the chain-rail web stack (on a managed PostgreSQL) took an application for **$2.37**; the rule
+approved $2.37, staff verified identity, and the payout agent paid it through the gateway and treasury (tx `D0402D04…`, code 0). The chain
+shows exactly `2370000umec` to the recipient, the contract's payout record says `amount_cents: 237`, and the treasury fell from 80,000,000 to
+77,630,000 umec (a difference of exactly 2,370,000). The database agrees: decision 2.37, payout `sent` at 2.37 on `me-treasury` with that
+reference, and the approval carries `chain_id mechain_400-1` and the treasury address. The testnet Hub is intermittent per connection (some
+requests time out while others answer in about a second), so the live scripts now use short timeouts with many retries.
+
 **Not built, on purpose:** `multi_send` batching (it would skip the per-payout replay and cap checks).

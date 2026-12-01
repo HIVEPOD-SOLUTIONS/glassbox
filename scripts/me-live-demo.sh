@@ -42,16 +42,16 @@ anchor="$(jq -r .contracts.anchor.address "$dep")"; deleg="$(jq -r .contracts.de
 recipient="${DEMO_PAYOUT_ADDRESS:-$admin_addr}"   # where the demo's payout goes: an address you control, so you can see it arrive
 
 R="${ME_REST_URL%/}"
-smart() { printf '%s' "$2" | base64 -w0 | tr '+/' '-_' | xargs -I{} curl -fsS -m 20 --retry 4 --retry-all-errors --retry-delay 3 "$R/cosmwasm/wasm/v1/contract/$1/smart/{}"; }
-bal() { curl -fsS -m 20 --retry 4 --retry-all-errors --retry-delay 3 "$R/cosmos/bank/v1beta1/balances/$1" | jq -r --arg d "$ME_FEE_DENOM" '([.balances[]|select(.denom==$d)|.amount|tonumber]|add) // 0'; }
+smart() { printf '%s' "$2" | base64 -w0 | tr '+/' '-_' | xargs -I{} curl -fsS -m 8 --retry 12 --retry-all-errors --retry-delay 1 "$R/cosmwasm/wasm/v1/contract/$1/smart/{}"; }
+bal() { curl -fsS -m 8 --retry 12 --retry-all-errors --retry-delay 1 "$R/cosmos/bank/v1beta1/balances/$1" | jq -r --arg d "$ME_FEE_DENOM" '([.balances[]|select(.denom==$d)|.amount|tonumber]|add) // 0'; }
 fail=0; ok() { echo "  ok    $*"; }; bad() { echo "  FAIL  $*"; fail=1; }
 
 echo "CHECK (read-only)"
-net="$(curl -fsS -m 20 --retry 4 --retry-all-errors --retry-delay 3 "$R/cosmos/base/tendermint/v1beta1/node_info" | jq -r .default_node_info.network)"
+net="$(curl -fsS -m 8 --retry 12 --retry-all-errors --retry-delay 1 "$R/cosmos/base/tendermint/v1beta1/node_info" | jq -r .default_node_info.network)"
 [ "$net" = "$ME_EXPECT_CHAIN_ID" ] && ok "node reports chain $net" || bad "node reports $net, expected $ME_EXPECT_CHAIN_ID"
 # The code LIST carries each code's hash without its bytes; /code/<id> returns the whole wasm (200 to 400 KB), which the testnet
 # Hub often cannot deliver inside a short timeout, so the check used to fail on a slow node for no good reason.
-codes="$(curl -fsS -m 30 --retry 3 --retry-delay 3 "$R/cosmwasm/wasm/v1/code?pagination.limit=500&pagination.reverse=true")" || { bad "could not list the stored codes"; codes='{}'; }
+codes="$(curl -fsS -m 10 --retry 12 --retry-all-errors --retry-delay 1 "$R/cosmwasm/wasm/v1/code?pagination.limit=500&pagination.reverse=true")" || { bad "could not list the stored codes"; codes='{}'; }
 for n in anchor delegations treasury; do
   id="$(jq -r ".contracts.$n.code_id" "$dep")"; want="$(jq -r ".contracts.$n.wasm_sha256" "$dep")"
   got="$(jq -r --arg id "$id" '.code_infos[] | select(.code_id==$id) | .data_hash' <<<"$codes" 2>/dev/null | tr 'A-F' 'a-f')"
