@@ -112,8 +112,9 @@ node-mismatched chain id; sends with `--yes`). The live scripts pass `--yes`.
 
 ## Still open (not fixed here)
 - **Closed: approvals carry a signing domain** (see "Approval signing domain" below).
-- **The CosmWasm admin key can migrate a contract to any code**, bypassing every delay: compromising it is total
-  loss. Use the multisig as admin.
+- **Closed on the testnet: the CosmWasm admin is a 2-of-3 multisig** (see docs/me-testnet.md, "Admin handover to a multisig, live").
+  No single key can migrate a contract to other code any more. What remains is who the three members are: they are all keys on one
+  machine today, so for real use they must be different people.
 - **Mobile-money rails have never run against a real provider.** Nothing in code can close that: it needs sandbox credentials and a
   run. M-Pesa has no automatic resolution of a request that timed out (a person resolves it, and there is no staff endpoint for that:
   one would let a person mark a payout failed and free the pool, a double-pay path if they are wrong, so it needs a two-person design
@@ -126,9 +127,9 @@ node-mismatched chain id; sends with `--yes`). The live scripts pass `--yes`.
   conversion of gifts), so such a database computes a smaller pool than its gifts suggest. The API now refuses to start on
   one (`checkPoolCurrency`, naming the currencies and totals) until the operator sets `ACK_NON_USD_DONATIONS=1`.
 - **Closed: the log binds each signer to the record types it may append** (see "Role-to-type binding" below).
-- **Single keys on the testnet** (one address is the CosmWasm admin and the delegations admin of the testnet deployment). Before
-  mainnet the multisig must hold those roles. It is left open on purpose: every testnet key lives on one machine, so a multisig of
-  those keys would be a rehearsal, not a control. It needs members who are different people holding their own keys.
+- **Single keys on the testnet: handed to the multisig** (CosmWasm admin of all three contracts, the treasury's admin, and a seat
+  among the delegations admins). Still true: the delegations admin list also holds the old key, because chainsync registers
+  delegations with it and those admins act immediately; and the multisig's three members are keys on one machine.
 - **Closed: the ingress no longer reaches `POST /v1/entries`.** The log serves a separate read-only listener (`LOG_PUBLIC_ADDR`,
   `PublicRoutes`: no write handler is registered on it), the `log-public` service points at it, the ingress routes only there, and
   the NetworkPolicy lets the ingress controller reach only that port.

@@ -37,7 +37,7 @@ type Account struct{ Number, Sequence uint64 }
 type Tx struct {
 	Hash          string
 	Sender        string
-	Kind          string       // "execute", "store_code", "instantiate", "migrate", "send", "grant_fee" or "revoke_fee"
+	Kind          string       // "execute", "store_code", "instantiate", "migrate", "send", "update_admin", "grant_fee" or "revoke_fee"
 	Expires       int64        // grant_fee: the expiry, unix seconds
 	To            string       // send: the recipient
 	Amount        []chain.Coin // send: what was transferred
@@ -523,6 +523,8 @@ func (n *Node) eventsFor(tx Tx) []event {
 	case "store_code":
 		return []event{{Type: "message", Attributes: []attribute{{"action", "/cosmwasm.wasm.v1.MsgStoreCode"}}},
 			{Type: "store_code", Attributes: []attribute{{"code_checksum", tx.WasmSHA256}, {"code_id", strconv.FormatUint(tx.CodeID, 10)}}}}
+	case "update_admin":
+		return []event{{Type: "message", Attributes: []attribute{{"action", "/cosmwasm.wasm.v1.MsgUpdateAdmin"}}}}
 	case "grant_fee":
 		return []event{{Type: "message", Attributes: []attribute{{"action", "/cosmos.feegrant.v1beta1.MsgGrantAllowance"}}},
 			{Type: "set_feegrant", Attributes: []attribute{{"granter", tx.Sender}, {"grantee", tx.To}}}}
@@ -728,6 +730,14 @@ func (n *Node) verify(raw []byte, simulate bool) (Tx, error) {
 		}
 		if len(tx.Amount) != 1 || tx.To == "" || tx.Amount[0].Denom == "" {
 			return tx, errors.New("MsgSend: needs a recipient and exactly one coin")
+		}
+	case "/cosmwasm.wasm.v1.MsgUpdateAdmin":
+		tx.Kind = "update_admin"
+		na, _ := one(mf, 2)
+		c, _ := one(mf, 3)
+		tx.Admin, tx.Contract = string(na.data), string(c.data)
+		if tx.Admin == "" || tx.Contract == "" {
+			return tx, errors.New("MsgUpdateAdmin: needs a new admin (an empty one would clear it) and a contract")
 		}
 	case "/cosmos.feegrant.v1beta1.MsgGrantAllowance":
 		tx.Kind = "grant_fee"

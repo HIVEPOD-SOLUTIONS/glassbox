@@ -50,6 +50,14 @@ func encodeMsgRevokeAllowance(granter, grantee string) []byte {
 	return appendString(b, 2, grantee)
 }
 
+func (c *Client) checkAddr(addr string) error {
+	hrp, data, err := bech32.DecodeToBase256(strings.TrimSpace(addr))
+	if err != nil || hrp != c.cfg.Bech32Prefix || len(data) == 0 {
+		return fmt.Errorf("must be a valid %s1... address", c.cfg.Bech32Prefix)
+	}
+	return nil
+}
+
 func (c *Client) checkGrantee(grantee string) error {
 	grantee = strings.TrimSpace(grantee)
 	hrp, data, err := bech32.DecodeToBase256(grantee)

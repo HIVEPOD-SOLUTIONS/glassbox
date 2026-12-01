@@ -93,6 +93,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out, er
 		return runAddress(rest, getenv, out)
 	case "migrate":
 		return runMigrate(ctx, rest, getenv, out, errOut)
+	case "update-admin":
+		return runUpdateAdmin(ctx, rest, getenv, out, errOut)
 	case "multisig":
 		return runMultisig(ctx, rest, getenv, out, errOut)
 	case "fund":

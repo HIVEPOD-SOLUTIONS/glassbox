@@ -693,4 +693,22 @@ check again reported a failure although the payment is on chain (the gateway lef
 treasury or chain being refused (it is tested against the contract in `contracts/treasury/src/tests.rs` and the chain simulator). The OLD treasury
 (`me1um9dh…`, code 54 era, 10,000,000 umec, no admin) cannot be paid from by this API any more.
 
+**Admin handover to a multisig, live (2026-12-01).** A 2-of-3 multisig (code 67, store tx `38441D99…`, contract
+`me1j8ru5a5jg3w92heq2efpstlgejm5krdxvjp02qpp9ceprde7zd8qmuj638`, instantiate `9783E242…`; members the admin, operator and deployer
+accounts, weight 1 each, voting period 7 days; it has no CosmWasm admin of its own) now holds:
+- the **CosmWasm admin** (the right to migrate to any code) of the anchor, delegations and treasury contracts, handed over with the new
+  `chainctl update-admin` (`MsgUpdateAdmin`, checked against wasmd's own types; it refuses an empty new admin, which would make a
+  contract immutable);
+- the **treasury's contract admin** (pause, delays, ME ID policy, sweeps), by `treasury propose-admin` and a multisig proposal that
+  executed `accept_admin` (proposal 1);
+- a seat among the **delegations admins**. The old admin key stays one on purpose: `chainsync` and the demo register delegations
+  with it, so removing it would stop payouts. Delegations admins act immediately, so this role is shared, not multisig-only.
+The multisig's authority over a contract was proven before the other two were handed over: proposal 2 migrated the anchor (to its
+own code, a no-op) by vote and execute, and the anchor's history shows the migration. The treasury kept its 80,000,000 umec and settings.
+Consequences: a migration or a treasury admin action now needs two members (`chainctl multisig propose|vote|execute`); the single admin
+key can no longer migrate a contract or pause the treasury; and the live web demo's treasury controls (which sign as the admin key) no
+longer work against this treasury. **Honest limit:** all three member keys are on one machine, so this is the mechanism, rehearsed and in
+force, not yet separation of people. Replace the members with different people's keys (a new multisig and another handover) before
+anything that matters depends on it.
+
 **Not built, on purpose:** `multi_send` batching (it would skip the per-payout replay and cap checks).

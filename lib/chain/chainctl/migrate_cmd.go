@@ -120,3 +120,44 @@ func runMigrate(ctx context.Context, rest []string, getenv func(string) string, 
 	fmt.Fprintln(out, r.Hash)
 	return nil
 }
+
+// runUpdateAdmin implements `chainctl update-admin`: the CosmWasm admin of a contract hands that
+// authority (migrating it to any code, bypassing every delay) to another account, normally the multisig.
+// The signing key must be the CURRENT CosmWasm admin (ME_ADMIN_KMS_KEY or ME_ADMIN_KEY_HEX).
+func runUpdateAdmin(ctx context.Context, rest []string, getenv func(string) string, out, errOut io.Writer) error {
+	fs := flag.NewFlagSet("chainctl update-admin", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	fs.Usage = func() { fmt.Fprint(errOut, usage, settingsUsage) }
+	contract := fs.String("contract", "", "address of the contract whose CosmWasm admin changes")
+	newAdmin := fs.String("new-admin", "", "the new CosmWasm admin (normally the multisig contract); never empty")
+	yes := yesFlag(fs)
+	if err := fs.Parse(rest); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	cfg, err := adminChainConfig(getenv)
+	if err != nil {
+		return err
+	}
+	if err := checkAddress(*contract, cfg.Bech32Prefix); err != nil {
+		return fmt.Errorf("--contract: %w", err)
+	}
+	if err := checkAddress(*newAdmin, cfg.Bech32Prefix); err != nil {
+		return fmt.Errorf("--new-admin: %w", err)
+	}
+	client, err := chain.NewClient(cfg)
+	if err != nil {
+		return fmt.Errorf("chain configuration: %w", err)
+	}
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+*contract, "action:   hand the CosmWasm admin (the right to migrate it to any code) to "+*newAdmin); err != nil {
+		return err
+	}
+	r, err := client.UpdateContractAdmin(ctx, *contract, *newAdmin)
+	if err != nil {
+		return fmt.Errorf("update-admin: %w", err)
+	}
+	fmt.Fprintln(out, r.Hash)
+	return nil
+}
