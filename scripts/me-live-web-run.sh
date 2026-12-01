@@ -7,7 +7,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 : "${SEED_FILE:?}"
 web_port="${WEB_PORT:-3000}"
 R="${ME_REST_URL:-}"; R="${R%/}"
-smart() { printf '%s' "$2" | base64 -w0 | tr '+/' '-_' | xargs -I{} curl -fsS -m 20 "$R/cosmwasm/wasm/v1/contract/$1/smart/{}"; }
+smart() { printf '%s' "$2" | base64 -w0 | tr '+/' '-_' | xargs -I{} curl -fsS -m 20 --retry 4 --retry-all-errors --retry-delay 3 "$R/cosmwasm/wasm/v1/contract/$1/smart/{}"; }
 kids=(); cleanup() { for p in "${kids[@]:-}"; do kill "$p" 2>/dev/null || true; done; }; trap cleanup EXIT INT TERM
 
 if [ "${ME_LIVE_SIM:-}" != 1 ]; then

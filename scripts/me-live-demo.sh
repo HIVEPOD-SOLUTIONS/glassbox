@@ -42,16 +42,19 @@ anchor="$(jq -r .contracts.anchor.address "$dep")"; deleg="$(jq -r .contracts.de
 recipient="${DEMO_PAYOUT_ADDRESS:-$admin_addr}"   # where the demo's payout goes: an address you control, so you can see it arrive
 
 R="${ME_REST_URL%/}"
-smart() { printf '%s' "$2" | base64 -w0 | tr '+/' '-_' | xargs -I{} curl -fsS -m 20 "$R/cosmwasm/wasm/v1/contract/$1/smart/{}"; }
-bal() { curl -fsS -m 20 "$R/cosmos/bank/v1beta1/balances/$1" | jq -r --arg d "$ME_FEE_DENOM" '([.balances[]|select(.denom==$d)|.amount|tonumber]|add) // 0'; }
+smart() { printf '%s' "$2" | base64 -w0 | tr '+/' '-_' | xargs -I{} curl -fsS -m 20 --retry 4 --retry-all-errors --retry-delay 3 "$R/cosmwasm/wasm/v1/contract/$1/smart/{}"; }
+bal() { curl -fsS -m 20 --retry 4 --retry-all-errors --retry-delay 3 "$R/cosmos/bank/v1beta1/balances/$1" | jq -r --arg d "$ME_FEE_DENOM" '([.balances[]|select(.denom==$d)|.amount|tonumber]|add) // 0'; }
 fail=0; ok() { echo "  ok    $*"; }; bad() { echo "  FAIL  $*"; fail=1; }
 
 echo "CHECK (read-only)"
-net="$(curl -fsS -m 20 "$R/cosmos/base/tendermint/v1beta1/node_info" | jq -r .default_node_info.network)"
+net="$(curl -fsS -m 20 --retry 4 --retry-all-errors --retry-delay 3 "$R/cosmos/base/tendermint/v1beta1/node_info" | jq -r .default_node_info.network)"
 [ "$net" = "$ME_EXPECT_CHAIN_ID" ] && ok "node reports chain $net" || bad "node reports $net, expected $ME_EXPECT_CHAIN_ID"
+# The code LIST carries each code's hash without its bytes; /code/<id> returns the whole wasm (200 to 400 KB), which the testnet
+# Hub often cannot deliver inside a short timeout, so the check used to fail on a slow node for no good reason.
+codes="$(curl -fsS -m 30 --retry 3 --retry-delay 3 "$R/cosmwasm/wasm/v1/code?pagination.limit=500&pagination.reverse=true")" || { bad "could not list the stored codes"; codes='{}'; }
 for n in anchor delegations treasury; do
   id="$(jq -r ".contracts.$n.code_id" "$dep")"; want="$(jq -r ".contracts.$n.wasm_sha256" "$dep")"
-  got="$(curl -fsS -m 20 "$R/cosmwasm/wasm/v1/code/$id" | jq -r .code_info.data_hash | tr 'A-F' 'a-f')"
+  got="$(jq -r --arg id "$id" '.code_infos[] | select(.code_id==$id) | .data_hash' <<<"$codes" 2>/dev/null | tr 'A-F' 'a-f')"
   [ "$got" = "$want" ] && ok "$n code $id hash matches the deployment record" || bad "$n code $id hash $got != $want"
 done
 smart "$deleg" '{"config":{}}' | jq -e --arg a "$admin_addr" '.data.admins | index($a)' >/dev/null && ok "admin $admin_addr administers the delegations contract" || bad "$admin_addr does not administer the delegations contract"
@@ -77,7 +80,17 @@ export ME_AGENT_KEY_HEX="$(cat "$keys/agent.hex")" ME_OPERATOR_KEY_HEX="$(cat "$
 export ME_LIVE_ADMIN_KEY_FILE="$keys/admin.hex" ME_LIVE_AGENT_ADDR="$agent_addr" ME_LIVE_RECIPIENT="$recipient"
 # The browser version also serves the dashboard's treasury controls (docs/treasury-controls.md): the API signs as the treasury administrator,
 # which on this deployment is the admin key, and a second administrator (stf_admin2) is added so one can request and the other approve.
-if [ -n "${ME_LIVE_INNER:-}" ]; then export ME_TREASURY_ADMIN_KEY_HEX="$(cat "$keys/admin.hex")" ME_LIVE_EXTRA_ADMIN=1; fi
+if [ -n "${ME_LIVE_INNER:-}" ]; then
+  # The dashboard's treasury controls sign as the admin key, which only works while that key IS the treasury's admin. Once the
+  # admin role has been handed to a multisig (docs/me-testnet.md, "Admin handover to a multisig"), a transaction from this key
+  # would be refused on chain, so the controls are left read-only instead of offering buttons that cannot work.
+  cur_admin=""; for _ in 1 2 3 4; do cur_admin="$(smart "$treasury" '{"config":{}}' 2>/dev/null | jq -r '.data.admin // empty' 2>/dev/null)" || cur_admin=""; [ -n "$cur_admin" ] && break; sleep 3; done
+  if [ "$cur_admin" = "$admin_addr" ]; then
+    export ME_TREASURY_ADMIN_KEY_HEX="$(cat "$keys/admin.hex")" ME_LIVE_EXTRA_ADMIN=1
+  else
+    echo "note: the treasury's admin is ${cur_admin:-unknown (the Hub did not answer)}, not the demo's admin key: the dashboard's treasury controls are read-only here (use chainctl and the multisig)." >&2
+  fi
+fi
 export CHAINCTL="$tmp/chainctl" DEMO_OWED="$owed" DEMO_PAYOUT_ADDRESS="$recipient"
 # ME_LIVE_INNER lets scripts/me-live-web.sh run the browser-driven version of the same stack and chain setup.
 exec "$root/scripts/with-stack.sh" "${ME_LIVE_INNER:-$root/scripts/me-live-run.sh}"

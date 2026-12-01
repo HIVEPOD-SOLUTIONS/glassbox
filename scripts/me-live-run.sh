@@ -5,8 +5,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 : "${CHAINCTL:?}" "${SEED_FILE:?}" "${ME_LIVE_ADMIN_KEY_FILE:?}" "${ME_LIVE_AGENT_ADDR:?}" "${ME_LIVE_RECIPIENT:?}"
 R="${ME_REST_URL%/}"
-smart() { printf '%s' "$2" | base64 -w0 | tr '+/' '-_' | xargs -I{} curl -fsS -m 20 "$R/cosmwasm/wasm/v1/contract/$1/smart/{}"; }
-bal() { curl -fsS -m 20 "$R/cosmos/bank/v1beta1/balances/$1" | jq -r --arg d "$ME_FEE_DENOM" '([.balances[]|select(.denom==$d)|.amount|tonumber]|add) // 0'; }
+smart() { printf '%s' "$2" | base64 -w0 | tr '+/' '-_' | xargs -I{} curl -fsS -m 20 --retry 4 --retry-all-errors --retry-delay 3 "$R/cosmwasm/wasm/v1/contract/$1/smart/{}"; }
+bal() { curl -fsS -m 20 --retry 4 --retry-all-errors --retry-delay 3 "$R/cosmos/bank/v1beta1/balances/$1" | jq -r --arg d "$ME_FEE_DENOM" '([.balances[]|select(.denom==$d)|.amount|tonumber]|add) // 0'; }
 step() { echo; echo "== $*"; }
 
 step "1. register the seed's payout delegation on chain (the gateway pays as the agent account)"
