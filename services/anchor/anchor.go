@@ -135,6 +135,11 @@ type State struct {
 	SeenSize     uint64 `json:"seen_size"` // log size right after our own checkpoint.anchor record
 	TxHash       string `json:"tx_hash"`
 	AnchoredAt   string `json:"anchored_at"`
+	// PendingTx and PendingCP: a checkpoint that IS anchored on chain but whose checkpoint.anchor
+	// record could not be appended to the log yet. It is logged on a later tick; it is never anchored
+	// again (the contract refuses a size that does not grow, and a refused transaction still costs its fee).
+	PendingTx string          `json:"pending_tx,omitempty"`
+	PendingCP *lib.Checkpoint `json:"pending_checkpoint,omitempty"`
 }
 
 type Worker struct {
@@ -153,6 +158,39 @@ type Worker struct {
 	state    State
 	lastTick time.Time
 	lastErr  string
+
+	// Anchoring costs a transaction fee each time it is attempted, and a deterministic refusal (an
+	// operator removed, a log key not yet applied) repeats for ever: failed attempts back off
+	// (30 s doubling to an hour) instead of retrying every poll.
+	failures  int
+	notBefore time.Time
+	now       func() time.Time // time.Now unless a test sets it
+}
+
+func (w *Worker) clock() time.Time {
+	if w.now != nil {
+		return w.now()
+	}
+	return time.Now()
+}
+
+// logAnchor appends the checkpoint.anchor record for an anchor that is already on chain and records
+// the new state. It never anchors.
+func (w *Worker) logAnchor(ctx context.Context, cp lib.Checkpoint, tx string) error {
+	rec := lib.NewRecord("checkpoint.anchor", w.charity, "log_"+cp.LogID, anchorRecordBody(cp, w.anchorer.Chain(), tx))
+	if err := rec.Sign(w.signer); err != nil {
+		return err
+	}
+	res, err := w.log.Append(ctx, rec)
+	if err != nil {
+		return err
+	}
+	w.mu.Lock()
+	w.state = State{AnchoredSize: cp.Size, AnchoredRoot: cp.Root, SeenSize: res.Index + 1, TxHash: tx, AnchoredAt: w.clock().UTC().Format(time.RFC3339)}
+	err = w.save()
+	w.mu.Unlock()
+	log.Printf("anchored log size %d on %s: %s (record %d)", cp.Size, w.anchorer.Chain(), tx, res.Index)
+	return err
 }
 
 func (w *Worker) load() error {
@@ -197,6 +235,20 @@ func (w *Worker) Tick(ctx context.Context, force bool) error {
 	st := w.state
 	w.mu.Unlock()
 
+	// An anchor that landed on chain but could not be logged is finished first, and never repeated.
+	if st.PendingTx != "" && st.PendingCP != nil {
+		if err := w.logAnchor(ctx, *st.PendingCP, st.PendingTx); err != nil {
+			return fmt.Errorf("anchored at %s (%s) but could not log it yet: %w", st.PendingTx, w.anchorer.Chain(), err)
+		}
+		w.mu.Lock()
+		st = w.state
+		w.mu.Unlock()
+	}
+
+	// Nothing to anchor for a head that is already anchored.
+	if cp.Size <= st.AnchoredSize {
+		return nil
+	}
 	// Records added since the last anchor, not counting our own checkpoint.anchor record.
 	if cp.Size <= st.SeenSize {
 		return nil
@@ -231,29 +283,31 @@ func (w *Worker) Tick(ctx context.Context, force bool) error {
 		}
 	}
 
+	if w.clock().Before(w.notBefore) {
+		return nil // backing off after a failed anchor: no new attempt (and so no new fee) yet
+	}
 	tx, err := w.anchorer.Anchor(ctx, cp)
 	if err != nil {
-		return fmt.Errorf("anchor on %s: %w", w.anchorer.Chain(), err)
+		w.failures++
+		delay := 30 * time.Second << min(w.failures-1, 7)
+		if delay > time.Hour {
+			delay = time.Hour
+		}
+		w.notBefore = w.clock().Add(delay)
+		return fmt.Errorf("anchor on %s (attempt %d failed, next try in %s): %w", w.anchorer.Chain(), w.failures, delay, err)
 	}
-	rec := lib.NewRecord("checkpoint.anchor", w.charity, "log_"+cp.LogID, anchorRecordBody(cp, w.anchorer.Chain(), tx))
-	if err := rec.Sign(w.signer); err != nil {
-		return err
-	}
-	res, err := w.log.Append(ctx, rec)
-	if err != nil {
-		// The anchor happened; remember it so we do not anchor the same head again.
+	w.failures, w.notBefore = 0, time.Time{}
+	if err := w.logAnchor(ctx, cp, tx); err != nil {
+		// The anchor happened. Remember it (and the checkpoint) so it is logged later and not anchored
+		// again: a second anchor of the same head would be refused on chain, and still cost a fee.
 		w.mu.Lock()
-		w.state = State{AnchoredSize: cp.Size, AnchoredRoot: cp.Root, SeenSize: st.SeenSize, TxHash: tx, AnchoredAt: time.Now().UTC().Format(time.RFC3339)}
+		pcp := cp
+		w.state = State{AnchoredSize: cp.Size, AnchoredRoot: cp.Root, SeenSize: st.SeenSize, TxHash: tx, AnchoredAt: w.clock().UTC().Format(time.RFC3339), PendingTx: tx, PendingCP: &pcp}
 		_ = w.save()
 		w.mu.Unlock()
 		return fmt.Errorf("anchored at %s (%s) but could not log it: %w", tx, w.anchorer.Chain(), err)
 	}
-	w.mu.Lock()
-	w.state = State{AnchoredSize: cp.Size, AnchoredRoot: cp.Root, SeenSize: res.Index + 1, TxHash: tx, AnchoredAt: time.Now().UTC().Format(time.RFC3339)}
-	err = w.save()
-	w.mu.Unlock()
-	log.Printf("anchored log size %d on %s: %s (record %d)", cp.Size, w.anchorer.Chain(), tx, res.Index)
-	return err
+	return nil
 }
 
 func (w *Worker) getJSON(ctx context.Context, url string, out any) error {

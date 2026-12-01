@@ -234,7 +234,23 @@ spec:
     - host: glassbox.example.org
       http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: web, port: {number: 3000}}}}]}
     - host: api.glassbox.example.org
-      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: api, port: {number: 8080}}}}]}
+      # Only the public API. The service-to-service surface (/internal/*: reserve, complete, delegation status)
+      # is reached inside the cluster and is never routed from the internet, so its token is not the only
+      # thing between a stranger and a payout record.
+      http:
+        paths:
+          - {path: /v1, pathType: Prefix, backend: {service: {name: api, port: {number: 8080}}}}
+          - {path: /track, pathType: Prefix, backend: {service: {name: api, port: {number: 8080}}}}
+          - {path: /healthz, pathType: Exact, backend: {service: {name: api, port: {number: 8080}}}}
     - host: log.glassbox.example.org
-      # The log's public read endpoints. POST /v1/entries needs the internal token, never expose it without one.
-      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: log, port: {number: 8081}}}}]}
+      # The log's public READ paths only (the signed checkpoint, entries, tiles, proofs). Registering a signer
+      # (POST /v1/signers) is not routed from the internet. POST /v1/entries shares a path with the public read,
+      # so it is still reachable and is protected by the internal token alone: add a method filter at your
+      # ingress (only GET/HEAD/OPTIONS from outside) if your controller allows configuration snippets.
+      http:
+        paths:
+          - {path: /checkpoint, pathType: Exact, backend: {service: {name: log, port: {number: 8081}}}}
+          - {path: /v1/entries, pathType: Prefix, backend: {service: {name: log, port: {number: 8081}}}}
+          - {path: /v1/proof, pathType: Prefix, backend: {service: {name: log, port: {number: 8081}}}}
+          - {path: /tile, pathType: Prefix, backend: {service: {name: log, port: {number: 8081}}}}
+          - {path: /healthz, pathType: Exact, backend: {service: {name: log, port: {number: 8081}}}}

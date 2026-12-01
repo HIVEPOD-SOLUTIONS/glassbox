@@ -36,7 +36,7 @@ echo "building the web app (a minute or two)..."
 cd "$root/web"
 export NEXT_PUBLIC_API_URL="$API_URL" NEXT_PUBLIC_LOG_URL="$LOG_URL" NEXT_PUBLIC_ANCHOR_URL="http://localhost:${ANCHOR_ADDR##*:}"
 npm run build >"$(dirname "$SEED_FILE")/web-build.out" 2>&1 || { tail -30 "$(dirname "$SEED_FILE")/web-build.out" >&2; exit 1; }
-"$root/web/node_modules/.bin/next" start -p "$web_port" >"$(dirname "$SEED_FILE")/web.out" 2>&1 & kids+=("$!")
+"$root/web/node_modules/.bin/next" start -H 127.0.0.1 -p "$web_port" >"$(dirname "$SEED_FILE")/web.out" 2>&1 & kids+=("$!")
 for _ in $(seq 1 60); do curl -fs "http://localhost:$web_port/" >/dev/null 2>&1 && break; sleep 1; done
 curl -fs "http://localhost:$web_port/" >/dev/null || { tail -20 "$(dirname "$SEED_FILE")/web.out" >&2; echo "the web app did not start" >&2; exit 1; }
 

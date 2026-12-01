@@ -34,6 +34,8 @@ SQL
 }
 args=(); reset=0; for a in "$@"; do if [ "$a" = "--reset-db" ]; then reset=1; else args+=("$a"); fi; done
 set -- ${args[@]+"${args[@]}"}; mode="${1:-}"
+# --reset-db drops the whole database, so a run that would be refused (no --yes) must not drop it first.
+if [ "$reset" = 1 ] && [ "$mode" = run ]; then case " $* " in *" --yes "*) ;; *) echo "--reset-db with run needs --yes too; nothing changed" >&2; exit 2 ;; esac; fi
 if [ "$reset" = 1 ] && { [ "$mode" = sim ] || [ "$mode" = run ]; }; then reset_db; fi
 case "$mode" in
   check) shift; exec "$root/scripts/me-live-demo.sh" check "$@" ;;

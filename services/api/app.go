@@ -42,6 +42,7 @@ type App struct {
 	meLookup     *MEIDChecker    // nil unless ME_REST_URL is set: shows ME ID status even when not required
 	meCache      meIDCache       // recent ME ID lookups, so staff lists do not re-ask the Hub
 	chainVerify  *chainVerifier  // nil unless ME_REST_URL and ME_TREASURY_CONTRACT are set: completing an ME payout is checked on chain
+	dev          bool            // GLASSBOX_DEV_KEYS=1: development, where the simulated rail and unverified ME settlement are allowed
 	payoutToken  string          // PAYOUT_TOKEN: when set, the endpoints that change payout state need it, not the internal token
 	donationDemo bool            // DONATION_MODE=demo: anyone may record a donation (development and demos only)
 	approvalTT   time.Duration

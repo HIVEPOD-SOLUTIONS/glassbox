@@ -11,6 +11,7 @@ import { API_BASE, get, getRules, type PublishedRule } from "@/lib/api";
 import { staffCall, type StaffMember } from "@/lib/staff";
 import { signRecord } from "@/lib/sign";
 import { formatUsd } from "@/lib/format";
+import { exactDecimal, isExactAmount } from "@/lib/rule-literal";
 
 type Settings = { incomeLimit: string; minArrears: string; maxAward: string; reviewAbove: string; effective: string };
 
@@ -36,8 +37,8 @@ function parseSettings(r: PublishedRule["rule"]): Partial<Settings> {
 }
 
 function buildRule(rule_id: string, version: number, n: Record<string, number>, effective: string, approver: string) {
-  const inc = n.incomeLimit.toFixed(1);
-  const max = n.maxAward.toFixed(1);
+  const inc = exactDecimal(n.incomeLimit);
+  const max = exactDecimal(n.maxAward);
   return {
     rule_id,
     version,
@@ -96,6 +97,7 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
   const nums = { incomeLimit: Number(v.incomeLimit), minArrears: Number(v.minArrears), maxAward: Number(v.maxAward), reviewAbove: Number(v.reviewAbove) };
   const valid =
     Object.values(nums).every((n) => Number.isFinite(n) && n >= 0) &&
+    isExactAmount(nums.incomeLimit) && isExactAmount(nums.maxAward) && isExactAmount(nums.reviewAbove) &&
     v.incomeLimit !== "" && v.maxAward !== "" && Number.isInteger(nums.minArrears) && /^\d{4}-\d{2}-\d{2}$/.test(v.effective);
   const rule = useMemo(
     () => (valid ? buildRule(current?.rule_id ?? "emergency-rent", nextVersion, nums, v.effective, staff.signing_did) : null),

@@ -126,6 +126,9 @@ func AmountLexeme(usd float64) (string, error) {
 	if s == "0" {
 		return "", errors.New("amount is zero")
 	}
+	if usd > lib.MaxUSD {
+		return "", fmt.Errorf("amount %s is above the maximum of $%.0f", s, lib.MaxUSD)
+	}
 	return s, nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -151,5 +152,20 @@ func TestRecipientCommitment(t *testing.T) {
 	// sha256("a" || "b" || "c") = sha256("abc")
 	if got := chain.RecipientCommitment([]byte("a"), "b", "c"); got != "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
 		t.Fatal(got)
+	}
+}
+
+// The amounts the chain accepts, to the cent: the Go side must write exactly what the contract reads.
+func TestAmountLexemeBoundaries(t *testing.T) {
+	ok := map[float64]string{0.01: "0.01", 0.1: "0.1", 0.29: "0.29", 4.35: "4.35", 19.99: "19.99", 100: "100", 499.99: "499.99", 1234.56: "1234.56", 1e9: "1000000000"}
+	for usd, want := range ok {
+		if got, err := chain.AmountLexeme(usd); err != nil || got != want {
+			t.Errorf("%v: %q, %v; want %q", usd, got, err, want)
+		}
+	}
+	for _, usd := range []float64{0, -1, 0.004, 0.001, 1.005, 100.005, 1e9 + 1, 1.9e17, 1e19, 1e21, math.NaN(), math.Inf(1)} {
+		if got, err := chain.AmountLexeme(usd); err == nil {
+			t.Errorf("%v must be refused, got %q", usd, got)
+		}
 	}
 }

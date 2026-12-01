@@ -24,6 +24,15 @@ var currencyRe = regexp.MustCompile(`^[A-Z]{3,5}$`)
 
 // ---- donations and tracking ----
 
+// payoutResumeAfterSecs is how long a pending payout may sit (since it was reserved, or last handed
+// to a resumer) before it is treated as abandoned. It must match the gateway's resumeAfterSecs and
+// the interval in pendingApprovals: a payment call takes about two minutes at most.
+const payoutResumeAfterSecs = 180
+
+// resumableRail: a rail whose payments can be settled by asking again, because the chain is asked
+// first. Mobile-money rails have their own reconciler and are never resumed by age.
+func resumableRail(rail string) bool { return rail == "me-treasury" || rail == "simulated" }
+
 // poolCurrency is the one currency the pool is counted in. Payouts and approvals are in US dollars,
 // so a donation in any other currency is recorded (and shown to its donor) but never counted as money
 // the pool can pay out: adding 1,000 KES to a dollar pool would be wrong in both directions.
@@ -67,8 +76,10 @@ func (a *App) createDonation(w http.ResponseWriter, r *http.Request) error {
 		in.Currency = "USD"
 	}
 	switch {
-	case !(in.Amount > 0) || in.Amount > 1e9 || cents(in.Amount) <= 0:
+	case !(in.Amount > 0) || in.Amount > lib.MaxUSD:
 		return fail(http.StatusBadRequest, "amount must be positive")
+	case func() bool { _, err := lib.WholeCents(in.Amount); return err != nil }():
+		return fail(http.StatusBadRequest, "amount must be a whole number of cents")
 	case !currencyRe.MatchString(in.Currency):
 		return fail(http.StatusBadRequest, "currency must be an upper-case code such as USD")
 	}
@@ -308,6 +319,16 @@ type delegationIn struct {
 	TTLSecs    int64    `json:"ttl_secs"`
 }
 
+// grantsMoneyTool: any tool on the treasury server moves money.
+func grantsMoneyTool(tools []string) bool {
+	for _, t := range tools {
+		if srv, _, ok := strings.Cut(t, "."); ok && srv == "treasury" {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) createDelegation(w http.ResponseWriter, r *http.Request, s Staff) error {
 	var in delegationIn
 	if !lib.ReadJSON(w, r, &in) {
@@ -330,7 +351,23 @@ func (a *App) createDelegation(w http.ResponseWriter, r *http.Request, s Staff) 
 			return fail(http.StatusBadRequest, "a tool name may be at most %d characters", maxToolNameLen)
 		}
 	}
-	caps := delegation.Caps{Tools: in.Tools, PerTxCents: cents(in.PerTxUSD), PerPeriodCents: cents(in.PerPeriod), PeriodSecs: in.PeriodSecs}
+	var perTx, perPeriod int64
+	if in.PerTxUSD != 0 || in.PerPeriod != 0 || grantsMoneyTool(in.Tools) {
+		// A token that moves money carries a cap per payout and per period, and those are what the
+		// gateway enforces with the approval and recipient checks. A zero, sub-cent or oversized cap
+		// would turn into 0 cents or a wrapped number and mint a token with no limits at all.
+		var err error
+		if perTx, err = lib.WholeCents(in.PerTxUSD); err != nil {
+			return fail(http.StatusBadRequest, "per_tx_usd: %v", err)
+		}
+		if perPeriod, err = lib.WholeCents(in.PerPeriod); err != nil {
+			return fail(http.StatusBadRequest, "per_period_usd: %v", err)
+		}
+		if perTx > perPeriod {
+			return fail(http.StatusBadRequest, "per_tx_usd cannot exceed per_period_usd")
+		}
+	}
+	caps := delegation.Caps{Tools: in.Tools, PerTxCents: perTx, PerPeriodCents: perPeriod, PeriodSecs: in.PeriodSecs}
 	expiry := time.Now().Add(time.Duration(in.TTLSecs) * time.Second).UTC().Truncate(time.Second)
 	token, err := delegation.Issue(a.charityKey.Priv, in.AgentDID, caps, expiry)
 	if err != nil {
@@ -485,8 +522,8 @@ func (a *App) payoutContext(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		pc.RecipientVerified = ident == "verified"
-		if err := tx.QueryRow(r.Context(), `SELECT COALESCE(SUM(amount),0)*100 FROM payouts WHERE status IN ('sent','pending') AND created_at > now() - make_interval(secs => $1)`,
-			float64(pc.Caps.PeriodSecs)).Scan(&pc.PeriodTotalCents); err != nil {
+		if err := tx.QueryRow(r.Context(), `SELECT COALESCE(ROUND(SUM(amount)*100),0) FROM payouts WHERE status IN ('sent','pending') AND decision_id <> $2 AND created_at > now() - make_interval(secs => $1)`,
+			float64(pc.Caps.PeriodSecs), decisionID).Scan(&pc.PeriodTotalCents); err != nil {
 			return err
 		}
 		var n int
@@ -606,6 +643,11 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 	if in.CaseID == "" || in.IdempotencyKey == "" || in.Rail == "" {
 		return fail(http.StatusBadRequest, "case_id, idempotency_key and rail are required")
 	}
+	if in.Rail == "simulated" && !a.dev {
+		// The simulated rail is not checked when it is completed (it moves nothing), so it must not be
+		// something a caller can choose in order to get a payout marked sent without any money moving.
+		return fail(http.StatusBadRequest, "the simulated rail is only available in development (GLASSBOX_DEV_KEYS=1)")
+	}
 	out := map[string]any{}
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		ap, decisionID, used, err := a.loadApproval(r.Context(), tx, in.CaseID)
@@ -658,8 +700,11 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 			}
 			return nil
 		}
-		var pendingAge float64
-		err = tx.QueryRow(r.Context(), `SELECT id, status, tx_ref, amount::float8, EXTRACT(EPOCH FROM now()-pending_at)::float8 FROM payouts WHERE decision_id=$1 FOR UPDATE`, decisionID).Scan(&id, &status, &txRef, &amount, &pendingAge)
+		var pendingAge, totalAge float64 // since the last lease (or the start), and since the start of the pending episode
+		var rail string
+		err = tx.QueryRow(r.Context(), `SELECT id, status, tx_ref, amount::float8, rail,
+				EXTRACT(EPOCH FROM now()-GREATEST(pending_at, COALESCE(lease_at, pending_at)))::float8, EXTRACT(EPOCH FROM now()-pending_at)::float8
+			FROM payouts WHERE decision_id=$1 FOR UPDATE`, decisionID).Scan(&id, &status, &txRef, &amount, &rail, &pendingAge, &totalAge)
 		switch {
 		case err == nil:
 			existing := true
@@ -667,15 +712,27 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 				if err := overCap(id); err != nil {
 					return err
 				}
-				if err := pool(); err != nil {
+				// A failed payout holds no money in the pool, so re-arming it needs the pool to hold it
+				// again, unless the treasury already shows this payment as made (a payment wrongly
+				// recorded as failed): that is not a new draw, it is the old one being recorded.
+				if !a.paidOnChain(r.Context(), tx, in.CaseID, rail, ap.AmountUSD) {
+					if err := pool(); err != nil {
+						return err
+					}
+				}
+				if _, err := tx.Exec(r.Context(), `UPDATE payouts SET status='pending', pending_at=now(), lease_at=NULL WHERE id=$1`, id); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(r.Context(), `UPDATE payouts SET status='pending', pending_at=now() WHERE id=$1`, id); err != nil {
+				status, existing, pendingAge, totalAge = "pending", false, 0, 0
+			} else if status == "pending" && resumableRail(rail) && pendingAge >= payoutResumeAfterSecs {
+				// This caller takes the lease: its payment call died long ago and nobody else has been
+				// handed the payout since, so it resumes it. Anyone asking in the next window sees a
+				// payout that is in flight.
+				if _, err := tx.Exec(r.Context(), `UPDATE payouts SET lease_at=now() WHERE id=$1`, id); err != nil {
 					return err
 				}
-				status, existing, pendingAge = "pending", false, 0
 			}
-			out = map[string]any{"payout_id": id, "status": status, "existing": existing, "tx_ref": txRef, "amount_usd": amount, "pending_age_secs": int64(pendingAge)}
+			out = map[string]any{"payout_id": id, "status": status, "existing": existing, "tx_ref": txRef, "amount_usd": amount, "pending_age_secs": int64(pendingAge), "pending_total_secs": int64(totalAge)}
 			return nil
 		case !errors.Is(err, pgx.ErrNoRows):
 			return err
@@ -809,7 +866,7 @@ func (a *App) pendingApprovals(w http.ResponseWriter, r *http.Request) error {
 				-- a pending payout is in flight, unless it is on a rail that can be resumed from the chain
 				-- and has sat pending longer than any payment call can take: its call died, and asking
 				-- again finishes it (the chain is checked before anything is sent)
-				OR (p.status='pending' AND NOT (p.rail IN ('me-treasury','simulated') AND p.pending_at < now() - interval '3 minutes'))))
+				OR (p.status='pending' AND NOT (p.rail IN ('me-treasury','simulated') AND GREATEST(p.pending_at, COALESCE(p.lease_at, p.pending_at)) < now() - interval '3 minutes'))))
 			ORDER BY ap.expires_at LIMIT 100`)
 		if err != nil {
 			return err

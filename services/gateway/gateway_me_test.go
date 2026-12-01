@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -250,6 +251,36 @@ func TestMEPendingPayoutResumesOnlyWhenStale(t *testing.T) {
 	}
 }
 
+// A payout whose every attempt ends "unknown" must not hold its money for ever, but it may only be
+// given up on after a very long time AND when the chain was asked and showed no payment.
+func TestMEUnknownOutcomeIsGivenUpOnlyAfterAVeryLongTimeWithTheChainSayingUnpaid(t *testing.T) {
+	m := newMERig(t, meToken)
+	ap := m.approveFor("case_1", 180, testRecipient, testSalt)
+	m.node.SetNeverInclude(true)
+	if code, out := m.call(m.token, "treasury", payArgs(ap)); code != http.StatusGatewayTimeout {
+		t.Fatalf("first attempt: %d %v", code, out)
+	}
+	// resumed, but only an hour in: still unknown, still pending
+	m.api.pendingAge["case_1"], m.api.pendingTotal["case_1"] = resumeAfterSecs+1, 3600
+	if code, out := m.call(m.token, "treasury", payArgs(ap)); code != http.StatusGatewayTimeout || m.api.payouts["case_1"] != "pending" {
+		t.Fatalf("an hour in: %d %v row=%q", code, out, m.api.payouts["case_1"])
+	}
+	// resumed after 7 hours with the chain answering "no payout": ended as failed
+	m.api.pendingAge["case_1"], m.api.pendingTotal["case_1"] = resumeAfterSecs+1, giveUpAfterSecs+60
+	code, out := m.call(m.token, "treasury", payArgs(ap))
+	m.assertFailed(code, out, "case_1")
+
+	// the same long wait but the chain cannot be asked: no basis to say it failed
+	m2 := newMERig(t, meToken)
+	ap2 := m2.approveFor("case_1", 180, testRecipient, testSalt)
+	m2.node.SetSmart(meContract, func([]byte) ([]byte, error) { return nil, errors.New("node is down") })
+	m2.api.payouts["case_1"] = "pending"
+	m2.api.pendingAge["case_1"], m2.api.pendingTotal["case_1"] = resumeAfterSecs+1, giveUpAfterSecs+60
+	if code, _ := m2.call(m2.token, "treasury", payArgs(ap2)); code != http.StatusGatewayTimeout || m2.api.payouts["case_1"] != "pending" {
+		t.Fatalf("with the chain unreachable the payout must stay pending: %d row=%q", code, m2.api.payouts["case_1"])
+	}
+}
+
 func TestMEAgentCannotChooseRecipientSaltAmountOrApproval(t *testing.T) {
 	m := newMERig(t, meToken)
 	ap := m.approveFor("case_1", 180, testRecipient, testSalt)
@@ -451,7 +482,11 @@ func TestMENeverSubmitsWhenTheChainCannotBeAsked(t *testing.T) {
 	ap := m.approveFor("case_1", 180, testRecipient, testSalt)
 	m.node.SetSmart(meContract, func([]byte) ([]byte, error) { return nil, fmt.Errorf("node is down") })
 	code, out := m.call(m.token, "treasury", payArgs(ap))
-	m.assertFailed(code, out, "case_1")
+	// Nothing is submitted, and it is not "failed" either: with the chain unreachable an earlier
+	// attempt for this case may have landed, and recording a failure would free its money.
+	if code != http.StatusGatewayTimeout || m.api.payouts["case_1"] != "pending" {
+		t.Fatalf("want an unknown outcome and a payout left pending: %d %v row=%q", code, out, m.api.payouts["case_1"])
+	}
 	if len(m.node.Submitted()) != 0 {
 		t.Fatal("submitted without being able to check the chain")
 	}

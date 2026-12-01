@@ -367,7 +367,14 @@ fn go_built_register_and_pay_messages_are_accepted() {
 
     let denom = s(&e.v, &["config", "denom"]).to_string();
     let mut paid = 0u128;
-    for i in 0..2 {
+    let n = e.v["pays"].as_array().unwrap().len();
+    assert!(
+        n >= 9,
+        "the vector file should carry the small and awkward amounts too"
+    );
+    assert_eq!(e.v["pays"][0]["expect_cents"].as_u64().unwrap(), 18050);
+    assert_eq!(e.v["pays"][1]["expect_cents"].as_u64().unwrap(), 24999);
+    for i in 0..n {
         let agent = e.agent.clone();
         let m = pay_msg(&e, i);
         let res = pay(&mut e, &agent, &m).unwrap();
@@ -393,7 +400,16 @@ fn go_built_register_and_pay_messages_are_accepted() {
         assert_eq!(p.recipient, e.recipient);
         paid += p.amount.u128();
     }
-    assert_eq!(paid, (18050 + 24999) * 10_000);
+    let want: u128 = (0..n)
+        .map(|i| {
+            e.v["pays"][i]["expect_units"]
+                .as_str()
+                .unwrap()
+                .parse::<u128>()
+                .unwrap()
+        })
+        .sum();
+    assert_eq!(paid, want);
     let bal = e
         .app
         .wrap()
@@ -403,7 +419,8 @@ fn go_built_register_and_pay_messages_are_accepted() {
 
     // The same Go-built Pay cannot be replayed: the case is paid.
     let agent = e.agent.clone();
-    let m = pay_msg(&e, 0);
+    // (the smallest one: a replay of a large one would hit the period cap, which is checked first)
+    let m = pay_msg(&e, 2);
     assert!(err_text(pay(&mut e, &agent, &m)).contains("already been paid"));
 }
 

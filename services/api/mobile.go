@@ -159,12 +159,23 @@ func (a *App) providerBegin(w http.ResponseWriter, r *http.Request) error {
 		}
 		var attempt int
 		var state string
-		err := tx.QueryRow(r.Context(), `SELECT attempt, state FROM payout_provider_events WHERE payout_id=$1 ORDER BY attempt DESC LIMIT 1`, id).Scan(&attempt, &state)
+		var abandoned bool
+		err := tx.QueryRow(r.Context(), `SELECT attempt, state, (state='initiated' AND wire_ref IS NULL AND created_at < now() - interval '60 seconds')
+			FROM payout_provider_events WHERE payout_id=$1 ORDER BY attempt DESC LIMIT 1`, id).Scan(&attempt, &state, &abandoned)
 		next := 1
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
 			return err
+		case abandoned:
+			// The gateway records the wire reference BEFORE it contacts the provider, so an attempt that
+			// has none, a minute after it began, never reached the provider (its begin response was lost, or
+			// the gateway died between begin and the next step). Nothing was sent: fail it, and this is a
+			// new attempt, instead of reporting an open attempt that nothing will ever settle.
+			if _, err := tx.Exec(r.Context(), `UPDATE payout_provider_events SET state='failed', reason='the provider request was never sent', updated_at=now() WHERE payout_id=$1 AND attempt=$2`, id, attempt); err != nil {
+				return err
+			}
+			next = attempt + 1
 		case state != "failed":
 			existing = true
 			next = attempt

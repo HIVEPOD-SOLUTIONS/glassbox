@@ -44,6 +44,14 @@ func Issue(rootKey ed25519.PrivateKey, agentDID string, caps Caps, expiry time.T
 	if caps.Money() && (caps.PerPeriodCents <= 0 || caps.PeriodSecs <= 0) {
 		return nil, errors.New("a money delegation needs a period cap and period length")
 	}
+	for _, tool := range caps.Tools {
+		if srv, _, ok := strings.Cut(tool, "."); ok && srv == "treasury" && !caps.Money() {
+			// Without caps the token is not a money token, and a non-money token skips the amount cap,
+			// the period cap, the approval check and the recipient check: it would be allowed to try any
+			// payout. A treasury tool must always carry caps.
+			return nil, fmt.Errorf("%s moves money: the delegation needs a per-payout cap above zero", tool)
+		}
+	}
 	b := biscuit.NewBuilder(rootKey)
 	p := parser.New()
 	if err := b.AddAuthorityFact(p.Must().Fact(`agent({a})`, map[string]biscuit.Term{"a": biscuit.String(agentDID)})); err != nil {

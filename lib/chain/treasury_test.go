@@ -323,3 +323,99 @@ func TestPayCaseOutcomeClasses(t *testing.T) {
 		}
 	})
 }
+
+// A refusal at broadcast says nothing about an EARLIER attempt for the same payment that is still
+// waiting in the pool (a resume or a retry makes that likely): "already in cache" and "account
+// sequence mismatch" are exactly what a second attempt sees while the first is pending. Recording
+// the payout as failed then would free its money, and the first attempt can still land.
+func TestPayCaseAmbiguousBroadcastRefusalsAreUncertain(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		code      uint32
+		log       string
+		uncertain bool
+	}{
+		{19, "tx already exists in cache", true},
+		{32, "account sequence mismatch, expected 8, got 7", true},
+		{20, "mempool is full", true},
+		{13, "insufficient fee", false},
+		{5, "insufficient funds", false},
+		{4, "signature verification failed", false},
+	} {
+		t.Run(tc.log, func(t *testing.T) {
+			n, c, _ := setupPay(t)
+			n.BroadcastCode, n.BroadcastLog = tc.code, tc.log
+			_, err := chain.PayCase(ctx, c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+			if err == nil {
+				t.Fatal("a refused payment cannot have succeeded")
+			}
+			var f *chain.TxFailedError
+			isFailed := errors.As(err, &f) && !f.Ambiguous()
+			switch {
+			case tc.uncertain && (!errors.Is(err, chain.ErrPayUncertain) || isFailed):
+				t.Fatalf("code %d is ambiguous and must be uncertain, got %v", tc.code, err)
+			case !tc.uncertain && (errors.Is(err, chain.ErrPayUncertain) || !isFailed):
+				t.Fatalf("code %d is definite and must be a failure, got %v", tc.code, err)
+			}
+		})
+	}
+}
+
+// failingFind makes the transaction search fail while everything else works.
+type failingFind struct{ chain.ChainQuerier }
+
+func (failingFind) FindContractTxs(context.Context, string, string, string, string) ([]*chain.TxResult, error) {
+	return nil, errors.New("search is down")
+}
+func (failingFind) FindTxsByEvent(context.Context, string, string, string, int, int) ([]*chain.TxResult, int, error) {
+	return nil, 0, errors.New("search is down")
+}
+
+// The treasury's own record says the case is paid: that is the end of the question, and not being
+// able to search for the transaction right now must not turn into "failed".
+func TestPayCasePaidButSearchDownIsUncertainNotFailed(t *testing.T) {
+	_, c, answer := setupPay(t)
+	*answer = payoutJSON(18050, tRcpt)
+	_, err := chain.PayCase(context.Background(), failingFind{c}, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	if !errors.Is(err, chain.ErrPayUncertain) {
+		t.Fatalf("a payment known to have happened must never read as failed: %v", err)
+	}
+}
+
+// With the chain unreachable, an earlier attempt may have landed: not submitting is right, and
+// saying "failed" is not.
+func TestPayCaseChainUnreachableBeforeSubmitIsUncertain(t *testing.T) {
+	n, c, _ := setupPay(t)
+	n.SetSmart(tTreasury, func([]byte) ([]byte, error) { return nil, errors.New("node is down") })
+	_, err := chain.PayCase(context.Background(), c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	if !errors.Is(err, chain.ErrPayUncertain) || len(n.Submitted()) != 0 {
+		t.Fatalf("%v txs=%d", err, len(n.Submitted()))
+	}
+}
+
+// ChainUnpaid tells a caller that the chain was asked and showed nothing, which is what lets it
+// stop waiting after a very long time (never sooner than any transaction could land).
+func TestPayCaseUncertainErrorSaysWhetherTheChainWasAsked(t *testing.T) {
+	ctx := context.Background()
+	n, c, _ := setupPay(t)
+	n.SetNeverInclude(true)
+	_, err := chain.PayCase(ctx, c, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	var u *chain.PayUncertainError
+	if !errors.As(err, &u) || !u.ChainUnpaid {
+		t.Fatalf("not included, chain answered 'no payout': want ChainUnpaid, got %+v (%v)", u, err)
+	}
+	n2, c2, _ := setupPay(t)
+	calls := 0
+	n2.SetSmart(tTreasury, func([]byte) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return []byte("null"), nil
+		}
+		return nil, errors.New("node is down")
+	})
+	n2.SetNeverInclude(true)
+	_, err = chain.PayCase(ctx, c2, tTreasury, approval(t, 180.5), tRcpt, salt16, "del_1")
+	if !errors.As(err, &u) || u.ChainUnpaid {
+		t.Fatalf("the chain could not be asked afterwards: ChainUnpaid must be false, got %+v (%v)", u, err)
+	}
+}

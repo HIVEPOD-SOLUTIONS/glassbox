@@ -109,7 +109,12 @@ func (a *App) verifySettlement(ctx context.Context, payoutID string) error {
 		return nil
 	case "me-treasury":
 		if a.chainVerify == nil {
-			return nil
+			if a.dev {
+				return nil
+			}
+			// Outside development an ME payout is not accepted on the caller's word: without a way to
+			// ask the treasury, completing it is refused rather than trusted.
+			return fail(http.StatusServiceUnavailable, "an ME payout cannot be completed: the API cannot ask the treasury (set ME_REST_URL and ME_TREASURY_CONTRACT)")
 		}
 		p, err := a.chainVerify.payout(ctx, caseID)
 		if err != nil {
@@ -154,4 +159,20 @@ func (a *App) payoutWrite(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// paidOnChain reports whether the treasury already shows exactly this payment (right amount, the
+// recipient's address) for the case, on the ME rail with verification configured. It is used only
+// to let a payment that was wrongly recorded as failed be recorded again without drawing the pool a
+// second time; any doubt (no verifier, another rail, the chain not answering, a mismatch) is "no".
+func (a *App) paidOnChain(ctx context.Context, tx pgx.Tx, caseID, rail string, amountUSD float64) bool {
+	if rail != "me-treasury" || a.chainVerify == nil {
+		return false
+	}
+	var addr string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(r.payout_address,'') FROM applications ap JOIN recipients r ON r.id=ap.recipient_id WHERE ap.id=$1`, caseID).Scan(&addr); err != nil || addr == "" {
+		return false
+	}
+	p, err := a.chainVerify.payout(ctx, caseID)
+	return err == nil && p != nil && int64(p.AmountCents) == cents(amountUSD) && p.Recipient == addr
 }

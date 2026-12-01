@@ -2,7 +2,9 @@ package lib
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -64,7 +66,30 @@ func (ap Approval) Verify(rulesDID, caseID string, now time.Time) error {
 	return nil
 }
 
-// Cents converts a dollar amount to integer cents without float drift.
+// MaxUSD is the largest dollar amount the system accepts anywhere an amount comes from a person or
+// a caller. It is far above any real payout or cap and far below where float64 stops being exact to
+// the cent (about 9e13) and int64 cents overflow.
+const MaxUSD = 1e9
+
+// WholeCents converts an amount that arrives from outside (a donation, an appeal outcome, a cap) to
+// cents, and refuses anything that is not exactly a whole number of cents between one cent and
+// MaxUSD: NaN, infinity, zero, negatives, huge values and fractions of a cent. Cents rounds such
+// values to something else (0.285 to 28, 100.005 to 10001) and wraps for huge ones, so every place
+// an amount enters the system must pass through here first.
+func WholeCents(usd float64) (int64, error) {
+	if math.IsNaN(usd) || math.IsInf(usd, 0) || usd < 0.01-1e-9 || usd > MaxUSD {
+		return 0, fmt.Errorf("an amount must be between $0.01 and $%.0f", MaxUSD)
+	}
+	c := math.Round(usd * 100)
+	if math.Abs(usd*100-c) > 1e-6 {
+		return 0, errors.New("an amount must be a whole number of cents")
+	}
+	return int64(c), nil
+}
+
+// Cents converts a dollar amount to integer cents without float drift. It is only right for an
+// amount already known to be whole cents and in range (see WholeCents): it rounds fractions of a
+// cent and wraps for huge values.
 func Cents(usd float64) int64 {
 	if usd < 0 {
 		return -int64(-usd*100 + 0.5)

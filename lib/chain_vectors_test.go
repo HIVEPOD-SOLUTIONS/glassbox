@@ -172,7 +172,9 @@ func buildChainVectors(t *testing.T) chainVectorFile {
 	for _, p := range []struct {
 		caseID string
 		usd    float64
-	}{{"case_42", 180.5}, {"case_43", 249.99}} {
+	}{{"case_42", 180.5}, {"case_43", 249.99},
+		// small, awkward and boundary amounts: the Go and Rust parsers must agree on each, to the cent
+		{"case_44", 0.01}, {"case_45", 0.05}, {"case_46", 0.1}, {"case_47", 0.29}, {"case_48", 4.35}, {"case_49", 19.99}, {"case_50", 499.99}} {
 		salt := sha256.Sum256([]byte("glassbox-chain-vector-salt/" + p.caseID))
 		salt16 := salt[:16]
 		leaf := sha256.Sum256([]byte("glassbox-chain-vector-leaf/" + p.caseID))

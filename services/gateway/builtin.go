@@ -43,6 +43,8 @@ func (g *Gateway) treasuryPay(conn PayoutConnector, payer *lib.Signer) ToolFunc 
 			Existing       bool    `json:"existing"`
 			TxRef          *string `json:"tx_ref"`
 			PendingAgeSecs int64   `json:"pending_age_secs"`
+			// PendingTotalSecs is how long the payout has been pending in all, whatever resumes there were.
+			PendingTotalSecs int64 `json:"pending_total_secs"`
 		}
 		if err := g.post(ctx, "/internal/payouts/reserve", map[string]any{"case_id": a.CaseID, "idempotency_key": key, "rail": conn.Rail(), "daily_cap_cents": g.dailyCapCents}, &res); err != nil {
 			var te toolError
@@ -63,7 +65,7 @@ func (g *Gateway) treasuryPay(conn PayoutConnector, payer *lib.Signer) ToolFunc 
 		txRef, err := conn.Pay(ctx, PayRequest{CaseID: a.CaseID, AmountUSD: a.AmountUSD, RecipientCommitment: a.RecipientCommitment, IdempotencyKey: key,
 			Approval: *ap, DelegationID: c.Verified.DelegationID})
 		if err != nil {
-			if payOutcomeUnknown(ctx, err) {
+			if payOutcomeUnknown(ctx, err) && !gaveUp(ctx, err, res.Existing, res.PendingTotalSecs) {
 				// The payment may still land (or already has): recording it as failed would free the
 				// money in the pool and let the case be paid a second time somewhere else. It stays
 				// pending, and the next attempt asks the chain and settles it either way.
@@ -217,4 +219,15 @@ const resumeAfterSecs = 180
 // chain could not say (chain.ErrPayUncertain), or the call itself was cancelled or ran out of time.
 func payOutcomeUnknown(ctx context.Context, err error) bool {
 	return errors.Is(err, chain.ErrPayUncertain) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil
+}
+
+// giveUpAfterSecs: a payout that has been pending this long (far longer than a transaction can wait
+// in a mempool or a node can be down for a retry to be hopeless) and whose latest attempt asked the
+// chain and found no payment is ended as failed, so a permanent error does not hold its money
+// reserved for ever. If a payment does turn up on chain later, re-arming the payout adopts it.
+const giveUpAfterSecs = 6 * 3600
+
+func gaveUp(ctx context.Context, err error, resumed bool, pendingTotalSecs int64) bool {
+	var pu *chain.PayUncertainError
+	return resumed && ctx.Err() == nil && pendingTotalSecs > giveUpAfterSecs && errors.As(err, &pu) && pu.ChainUnpaid
 }

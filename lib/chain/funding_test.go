@@ -166,14 +166,49 @@ func TestFunderReserveCountsFee(t *testing.T) {
 }
 
 func TestFunderFailedSendDoesNotSpendBudget(t *testing.T) {
-	now := time.Now()
-	f, fb, gw := newFunder(t, t.TempDir(), 5000, &now)
-	fb.fail = errors.New("broadcast rejected")
-	if _, err := f.Fund(context.Background(), gw, big.NewInt(500)); err == nil {
-		t.Fatal("expected an error")
+	for name, err := range map[string]error{
+		"never left (account unreadable)": &chain.NotSentError{Err: errors.New("account does not exist")},
+		"refused for a fee":               &chain.TxFailedError{Rejected: true, Code: 13, Codespace: "sdk", Log: "insufficient fee"},
+		"refused for a signature":         &chain.TxFailedError{Rejected: true, Code: 4, Codespace: "sdk", Log: "signature verification failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Now()
+			f, fb, gw := newFunder(t, t.TempDir(), 5000, &now)
+			fb.fail = err
+			if _, e := f.Fund(context.Background(), gw, big.NewInt(500)); e == nil {
+				t.Fatal("expected an error")
+			}
+			if used, _ := f.Ledger.Used(now); used.Sign() != 0 {
+				t.Fatalf("a send that never reached the chain was counted: %v", used)
+			}
+		})
 	}
-	if used, _ := f.Ledger.Used(now); used.Sign() != 0 {
-		t.Fatalf("a send that never reached the chain was counted: %v", used)
+}
+
+// An error with no hash does not prove the node never took the transaction. Each ambiguous error
+// stays counted, so a run of them cannot spend past the budget by each looking like nothing happened.
+func TestFunderAmbiguousErrorsStayCountedAgainstTheBudget(t *testing.T) {
+	for name, err := range map[string]error{
+		"a timeout or dropped connection": errors.New("broadcast: context deadline exceeded"),
+		"already in the node's cache":     &chain.TxFailedError{Rejected: true, Code: 19, Codespace: "sdk", Log: "tx already exists in cache"},
+		"a sequence mismatch":             &chain.TxFailedError{Rejected: true, Code: 32, Codespace: "sdk", Log: "account sequence mismatch"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Now()
+			f, fb, gw := newFunder(t, t.TempDir(), 5000, &now) // budget 1200, 500 per send
+			fb.fail = err
+			for i := 0; i < 2; i++ {
+				if _, e := f.Fund(context.Background(), gw, big.NewInt(500)); e == nil {
+					t.Fatal("expected an error")
+				}
+			}
+			if used, _ := f.Ledger.Used(now); used.Int64() != 1000 {
+				t.Fatalf("two ambiguous errors must stay counted (1000), used %v", used)
+			}
+			if _, e := f.Fund(context.Background(), gw, big.NewInt(500)); !errors.Is(e, chain.ErrBudgetExceeded) {
+				t.Fatalf("the third send would pass the budget and must be refused: %v", e)
+			}
+		})
 	}
 }
 

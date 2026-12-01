@@ -921,8 +921,12 @@ func (a *App) resolveAppeal(w http.ResponseWriter, r *http.Request, s Staff) err
 	if in.Outcome != "upheld" && in.Outcome != "overturned" {
 		return fail(http.StatusBadRequest, "outcome must be upheld or overturned")
 	}
-	if in.Outcome == "overturned" && in.AmountUSD <= 0 {
-		return fail(http.StatusBadRequest, "amount_usd is required to overturn")
+	if in.Outcome == "overturned" {
+		// The outcome becomes a signed approval. A fraction of a cent or a huge value would be paid
+		// differently by different rails, so it must be a real, whole-cent amount.
+		if _, err := lib.WholeCents(in.AmountUSD); err != nil {
+			return fail(http.StatusBadRequest, "amount_usd: %v", err)
+		}
 	}
 	var idx uint64
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {

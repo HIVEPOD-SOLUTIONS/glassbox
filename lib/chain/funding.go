@@ -434,9 +434,16 @@ func (f *Funder) Fund(ctx context.Context, to string, amount *big.Int) (*TxResul
 		_ = f.Ledger.settle(f.now(), id, res.Hash)
 		f.logf("funded %s with %s%s from %s, tx %s", to, amount, f.Policy.Denom, f.Client.Address(), res.Hash)
 		return res, nil
-	case res == nil && !errors.As(err, &notIncluded):
+	case res == nil && !errors.As(err, &notIncluded) && isDefinitelyNotSent(err):
 		// nothing reached the chain: the budget is not spent
 		_ = f.Ledger.release(f.now(), id)
+		return nil, err
+	case res == nil && !errors.As(err, &notIncluded):
+		// An error with no hash is not proof that the node never took the transaction: a timeout or a
+		// dropped connection after the node accepted it looks exactly like this. The send stays counted
+		// against the budget (the reservation is kept), so repeated ambiguous errors cannot spend more
+		// than the budget by each looking like "nothing happened".
+		f.logf("funding %s with %s%s: outcome unknown, counted against the budget: %v", to, amount, f.Policy.Denom, err)
 		return nil, err
 	default:
 		// a hash exists (failed in a block, or not seen in time): keep it counted
@@ -446,4 +453,16 @@ func (f *Funder) Fund(ctx context.Context, to string, amount *big.Int) (*TxResul
 		f.logf("funding %s with %s%s: tx %s not confirmed: %v", to, amount, f.Policy.Denom, hashOf(res), err)
 		return res, err
 	}
+}
+
+// isDefinitelyNotSent: the error says the transaction never left (the account could not be read or
+// the transaction not built) or was refused at broadcast for a reason that does not mean a copy is
+// already waiting (a fee or signature problem, not "already in cache" or a sequence mismatch).
+func isDefinitelyNotSent(err error) bool {
+	var notSent *NotSentError
+	if errors.As(err, &notSent) {
+		return true
+	}
+	var failed *TxFailedError
+	return errors.As(err, &failed) && failed.Rejected && !failed.Ambiguous()
 }

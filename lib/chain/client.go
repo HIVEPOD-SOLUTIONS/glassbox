@@ -318,6 +318,22 @@ type TxFailedError struct {
 	Log       string
 }
 
+// Ambiguous reports a refusal that does not say this transaction is out of the pool: the node
+// already has it ("tx already exists in cache", SDK code 19), the mempool is full (20), or the
+// sequence is behind a transaction still waiting there (32, "account sequence mismatch"). In each
+// case an EARLIER attempt for the same payment may be pending and may still land, so it proves
+// nothing about whether the payment will happen.
+func (e *TxFailedError) Ambiguous() bool {
+	if !e.Rejected {
+		return false
+	}
+	switch e.Code {
+	case 19, 20, 32:
+		return e.Codespace == "sdk" || e.Codespace == ""
+	}
+	return false
+}
+
 func (e *TxFailedError) Error() string {
 	if e.Rejected {
 		return fmt.Sprintf("broadcast rejected (code %d, codespace %q): %s", e.Code, e.Codespace, e.Log)

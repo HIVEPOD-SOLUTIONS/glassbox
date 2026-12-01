@@ -18,17 +18,18 @@ import (
 
 // fakeAPI plays the case API: it holds the trusted facts the gateway relies on.
 type fakeAPI struct {
-	mu          sync.Mutex
-	charity     *lib.Signer
-	rules       *lib.Signer
-	approvals   map[string]lib.Approval // by case
-	delegations map[string]*delState    // by token hash
-	verified    map[string]bool
-	periodSpent int64
-	payouts     map[string]string // case -> status
-	pendingAge  map[string]int64  // case -> seconds a pending payout has been pending (the real API reports it)
-	log         []lib.Record
-	audits      int
+	mu           sync.Mutex
+	charity      *lib.Signer
+	rules        *lib.Signer
+	approvals    map[string]lib.Approval // by case
+	delegations  map[string]*delState    // by token hash
+	verified     map[string]bool
+	periodSpent  int64
+	payouts      map[string]string // case -> status
+	pendingAge   map[string]int64  // case -> seconds a pending payout has been pending (the real API reports it)
+	pendingTotal map[string]int64  // case -> seconds since the pending episode began (never reset by a resume)
+	log          []lib.Record
+	audits       int
 
 	recipients map[string]chainRec // case -> what GET /internal/payouts/chain-recipient reveals
 	chainToken string              // the bearer the endpoint requires; "" disables the check
@@ -86,7 +87,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/internal/payouts/reserve":
 		c := str("case_id")
 		if st := f.payouts[c]; st != "" {
-			lib.WriteJSON(w, 200, map[string]any{"payout_id": "pay_" + c, "status": st, "existing": true, "tx_ref": "TX-OLD", "pending_age_secs": f.pendingAge[c]})
+			lib.WriteJSON(w, 200, map[string]any{"payout_id": "pay_" + c, "status": st, "existing": true, "tx_ref": "TX-OLD", "pending_age_secs": f.pendingAge[c], "pending_total_secs": f.pendingTotal[c]})
 			return
 		}
 		f.payouts[c] = "pending"
@@ -154,7 +155,7 @@ func newRig(t *testing.T, caps delegation.Caps) *rig {
 func newRigConn(t *testing.T, caps delegation.Caps, mk func(apiURL string) PayoutConnector) *rig {
 	t.Helper()
 	api := &fakeAPI{recipients: map[string]chainRec{}, charity: lib.DevSigner("charity"), rules: lib.DevSigner("rules"), approvals: map[string]lib.Approval{},
-		delegations: map[string]*delState{}, verified: map[string]bool{}, payouts: map[string]string{}, pendingAge: map[string]int64{}}
+		delegations: map[string]*delState{}, verified: map[string]bool{}, payouts: map[string]string{}, pendingAge: map[string]int64{}, pendingTotal: map[string]int64{}}
 	as := httptest.NewServer(api)
 	t.Cleanup(as.Close)
 	manifests, err := LoadManifests("tools")

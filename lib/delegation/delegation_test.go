@@ -1,6 +1,7 @@
 package delegation
 
 import (
+	"crypto/ed25519"
 	"testing"
 	"time"
 )
@@ -54,5 +55,27 @@ func TestNonMoneyToken(t *testing.T) {
 	}
 	if v := Authorize(pub, tok, Request{Tool: "treasury.pay", Now: time.Now(), ApprovalValid: true, RecipientVerified: true, AmountCents: i64(1), PeriodTotalCents: i64(1)}); v.Err == nil {
 		t.Fatal("intake token must not be able to pay")
+	}
+}
+
+// A token that names a treasury tool but carries no caps is not a money token, and a non-money
+// token skips the amount cap, the approval check and the recipient check. It must never be issued.
+func TestATreasuryToolAlwaysNeedsCaps(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(nil)
+	exp := time.Now().Add(time.Hour)
+	for _, caps := range []Caps{
+		{Tools: []string{"treasury.pay"}},
+		{Tools: []string{"treasury.pay"}, PerTxCents: 0, PerPeriodCents: 5000, PeriodSecs: 3600},
+		{Tools: []string{"sms.send", "treasury.other"}},
+	} {
+		if _, err := Issue(priv, "did:key:z6Mk", caps, exp); err == nil {
+			t.Errorf("a treasury tool without a per-payout cap was issued: %+v", caps)
+		}
+	}
+	if _, err := Issue(priv, "did:key:z6Mk", Caps{Tools: []string{"treasury.pay"}, PerTxCents: 100, PerPeriodCents: 5000, PeriodSecs: 3600}, exp); err != nil {
+		t.Errorf("a proper money token: %v", err)
+	}
+	if _, err := Issue(priv, "did:key:z6Mk", Caps{Tools: []string{"sms.send"}}, exp); err != nil {
+		t.Errorf("a token that moves no money: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -69,6 +70,10 @@ var ErrPayUncertain = errors.New("the outcome of the payment is not known")
 type PayUncertainError struct {
 	Err      error // why submitting did not give an answer
 	QueryErr error // why the chain could not be asked afterwards, if that is the case
+	// ChainUnpaid: the chain WAS asked just now and the treasury shows no payout for the case. The
+	// outcome is still unknown (a transaction may be waiting to land), but a caller that has waited
+	// far longer than any transaction can wait may treat that as the end.
+	ChainUnpaid bool
 }
 
 func (e *PayUncertainError) Error() string {
@@ -109,6 +114,9 @@ func lexemeCents(s string) (uint64, error) {
 	f, err := strconv.ParseUint(frac, 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("amount %q is not a decimal", s)
+	}
+	if w > (math.MaxUint64-99)/100 {
+		return 0, fmt.Errorf("amount %q is too large", s)
 	}
 	return w*100 + f, nil
 }
@@ -222,7 +230,9 @@ func PayCase(ctx context.Context, q ChainQuerier, treasury string, ap lib.Approv
 		}
 		txs, err := FindPayoutTxs(ctx, q, treasury, ap.CaseID)
 		if err != nil {
-			return PayResult{}, fmt.Errorf("case %s is paid on chain, but searching for its transaction failed: %w", ap.CaseID, err)
+			// The money HAS moved (the treasury's record says so). Not being able to search for the
+			// transaction right now is no reason to call the payment failed: ask again later.
+			return PayResult{}, &PayUncertainError{Err: fmt.Errorf("case %s is paid on chain, but searching for its transaction failed: %w", ap.CaseID, err)}
 		}
 		if len(txs) == 0 {
 			return PayResult{Adopted: true, TxUnknown: true}, nil
@@ -238,7 +248,9 @@ func PayCase(ctx context.Context, q ChainQuerier, treasury string, ap lib.Approv
 
 	existing, err := QueryPayout(ctx, q, treasury, ap.CaseID)
 	if err != nil {
-		return PayResult{}, fmt.Errorf("cannot check the chain for an existing payout, not submitting: %w", err)
+		// Nothing is submitted, but an earlier attempt for this case may have landed: without being
+		// able to ask, "not paid" cannot be said.
+		return PayResult{}, &PayUncertainError{Err: fmt.Errorf("cannot check the chain for an existing payout, not submitting: %w", err)}
 	}
 	if existing != nil {
 		return adopt(existing, "")
@@ -260,12 +272,15 @@ func PayCase(ctx context.Context, q ChainQuerier, treasury string, ap lib.Approv
 	}
 	// Anything else (not included in time, node or network trouble, a cancelled call, the chain
 	// not answering) cannot tell paid from unpaid: the transaction may still land.
-	return PayResult{}, &PayUncertainError{Err: execErr, QueryErr: qerr}
+	return PayResult{}, &PayUncertainError{Err: execErr, QueryErr: qerr, ChainUnpaid: qerr == nil && after == nil}
 }
 
 // isDefinitelyNotPaid: the error says THIS transaction cannot have paid the case.
 func isDefinitelyNotPaid(err error) bool {
 	var failed *TxFailedError
 	var notSent *NotSentError
-	return errors.As(err, &failed) || errors.As(err, &notSent)
+	if errors.As(err, &failed) {
+		return !failed.Ambiguous()
+	}
+	return errors.As(err, &notSent)
 }

@@ -19,7 +19,9 @@ trap cleanup EXIT
 export DONATION_MODE=demo   # the demo funds its pool through the public donate endpoint; the API default (verified) refuses that
 export GLASSBOX_DEV_KEYS=1 INTERNAL_TOKEN="${INTERNAL_TOKEN:-dev-internal-token}" STAFF_TOKEN="${STAFF_TOKEN:-dev-staff-token}"
 export SPECS_DIR="$root/specs" TOOLS_DIR="$root/services/gateway/tools"
-export LOG_ADDR="${LOG_ADDR:-:8081}" API_ADDR="${API_ADDR:-:8080}" GATEWAY_ADDR="${GATEWAY_ADDR:-:8082}" ANCHOR_ADDR="${ANCHOR_ADDR:-:8083}"
+# The dev stack runs on public dev tokens (and, in the live-testnet scripts, real testnet keys): it listens on the loopback only,
+# so nobody else on the network can reach it. Set the *_ADDR variables yourself to expose it (for example :8080 in a container).
+export LOG_ADDR="${LOG_ADDR:-127.0.0.1:8081}" API_ADDR="${API_ADDR:-127.0.0.1:8080}" GATEWAY_ADDR="${GATEWAY_ADDR:-127.0.0.1:8082}" ANCHOR_ADDR="${ANCHOR_ADDR:-127.0.0.1:8083}"
 export LOG_URL="${LOG_URL:-http://localhost:8081}" API_URL="${API_URL:-http://localhost:8080}" GATEWAY_URL="${GATEWAY_URL:-http://localhost:8082}"
 export LOG_DATA_DIR="$work/log" ANCHOR_DATA_DIR="$work/anchor" ANCHOR_EVERY_RECORDS=5 ANCHOR_POLL_SECONDS=1
 

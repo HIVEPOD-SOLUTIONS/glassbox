@@ -125,6 +125,7 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if a.meID != nil {
 		log.Printf("api: ME ID check on (%s, minimum KYC %q)", a.meID.RESTURL, a.meID.MinKYC)
 	}
+	a.dev = os.Getenv("GLASSBOX_DEV_KEYS") == "1"
 	if a.chainVerify, err = chainVerifierFromEnv(os.Getenv); err != nil {
 		return nil, err
 	}

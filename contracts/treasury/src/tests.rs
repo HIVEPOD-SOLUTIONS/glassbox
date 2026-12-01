@@ -587,5 +587,6 @@ fn deposit_requires_exactly_the_configured_denom() {
 }
 
 mod admin_tests;
+mod invariant_tests;
 mod me_id_tests;
 mod settings_tests;

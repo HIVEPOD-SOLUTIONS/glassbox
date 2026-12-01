@@ -57,6 +57,44 @@ appears in it. `MPESA_CALLBACK_IPS` is required when `MPESA_ENV=production`.
 - `chainctl deploy` refuses an administered treasury with zero `delay_secs` or `sweep_delay_secs` unless
   `treasury.allow_zero_delays` is set.
 
+## Second review (2026-12-01): fixes to the fixes, and more
+An adversarial review of the first round's own changes, plus reviews of the other contracts, the arithmetic and
+the operational code, found more. Fixed, with tests (each mutation-checked where noted):
+
+- **A refused broadcast is not proof of "not paid".** A second attempt for the same payment, made while the first is
+  still waiting in the node, is refused with "already in cache" (SDK code 19) or "sequence mismatch" (32), and the
+  mempool-full refusal (20) says nothing either. Those are now uncertain (`TxFailedError.Ambiguous`); only a fee,
+  funds or signature refusal, an in-block failure or "never sent" is a definite failure. A payment known to be on
+  chain whose transaction search failed, and a chain that cannot be asked before submitting, are uncertain too.
+- **Resume has a lease.** Handing a stale pending payout to a resumer resets its resume clock (`lease_at`), so only one
+  caller per 3-minute window resumes it (the payout loop and a manual call, or two gateways, no longer run the same
+  payment at once). The total pending time is kept (`pending_at`) for the next item.
+- **A payout cannot be pending for ever.** After 6 hours pending, a resume whose attempt asked the chain and found no
+  payment is ended as failed; if a payment turns up later, re-arming adopts it, and re-arming no longer needs pool
+  room when the treasury already shows exactly that payment.
+- **The simulated rail is development-only** at reserve (the caller chooses the rail, and it is not checked when
+  completed), and completing an ME payout without a way to ask the treasury is refused outside development.
+- **An abandoned mobile attempt is replaced.** The wire reference is recorded before the provider is contacted, so an
+  attempt with none a minute after it began never reached the provider and is failed.
+- **Delegation caps can no longer vanish.** `POST /v1/delegations` with `treasury.pay` and a zero, sub-cent or huge
+  `per_tx_usd` used to mint a token with no caps and none of the approval or recipient checks; it is refused, as is
+  any treasury tool without caps at the token issuer.
+- **Whole-cent validation at every entry** (`lib.WholeCents`): donations, appeal outcomes and caps. `lib.Cents` rounds
+  fractions and wraps for huge values and is only for amounts already validated. The period total no longer counts
+  the payout being checked, and the lexeme parser no longer wraps.
+- **The rule builder wrote a different cap than the one typed** (`toFixed(1)` turned 250.25 into 250.3, a 5-cent
+  over-payment on every case); it now writes the exact decimal or refuses.
+- **The anchor service could burn its fee every poll.** After a successful on-chain anchor whose log append failed, it
+  anchored the same head again each tick (refused in the block, fee charged). The pending record is now logged
+  without re-anchoring, a head already anchored is skipped, and failed attempts back off (30 s doubling to 1 h).
+- **The funding budget counts an ambiguous broadcast error** (a timeout after the node may have taken the
+  transaction) instead of releasing it.
+- **Dev stack on the loopback only**; the k8s ingress no longer routes `/internal/*` or the log's signer
+  registration; `--reset-db` no longer runs before the `--yes` gate.
+- **Tests that prove it:** a seeded random run against the real contract (deposits, payments, replays, tampering)
+  checks conservation after every step (mutation-checked: pays one unit too many, replay protection removed, spend not
+  recorded all fail it); more Go/Rust amount vectors (0.01 to 499.99); and the failure cases above.
+
 ## Still open (not fixed here)
 - **Approvals have no domain separation** (no treasury address or chain id in the signed bytes): a rules key shared
   by two treasuries lets an approval be replayed on the other. The testnet's old treasury shares the new one's rules
@@ -69,5 +107,19 @@ appears in it. `MPESA_CALLBACK_IPS` is required when `MPESA_ENV=production`.
   unconfirmed; a lookup that misses could re-send after the grace period.
 - **The API role holds both the rules key and the treasury admin key** in the Terraform; the two-person rule is
   enforced in the API, not by KMS or the chain.
-- Smaller: the funding ledger can under-count after some broadcast errors; payout-provider secrets are not in the
-  Terraform; sub-cent amounts round differently on the mobile and chain paths.
+- **A pending payout whose approval expires before it resumes** (24 hours) cannot be completed by the gateway, which
+  re-verifies the approval, even if the payment landed; an identity (ME ID) lapse between attempt and resume can
+  refuse the resume the same way. Both need a person.
+- **A database that already holds non-USD donations that funded payouts** computes a smaller pool after the currency
+  fix (donations in other currencies are recorded but not counted; there is no FX conversion of gifts).
+- **The log accepts any record type from any allowed signer**, and `INTERNAL_TOKEN` can register a signer. The public
+  figures the API serves do not read the log, and the browser's recomputation flags a difference, but the explorer
+  views can be poisoned. A role-to-type binding would fix it.
+- **Raw `chainctl` commands send immediately** (no `--yes`, no chain-id check except through the signature): a wrong
+  `ME_*` variable signs on whatever network it names. `deploy`, `store-code` and the live scripts do gate.
+- **Single keys on the testnet** (one address is the CosmWasm admin and the delegations admin of the testnet
+  deployment). Before mainnet the multisig must hold those roles.
+- **The ingress still reaches `POST /v1/entries`** (same path as the public read; token-protected).
+- Smaller: payout-provider secrets are not in the Terraform; the rules engine rounds with a float product
+  (`math.Round(amt*100)/100`, identical in the browser preview) rather than decimal half-up; Paystack confirmation
+  does not require a currency.
