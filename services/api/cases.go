@@ -490,7 +490,7 @@ func (a *App) evaluate(w http.ResponseWriter, r *http.Request) error {
 		d = decisionRow{ID: lib.NewID("dec"), AppID: appID, RuleVersionID: ruleRow, Outcome: out.Outcome, Amount: out.Amount,
 			ReasonCode: out.ReasonCode, ReasonText: out.ReasonText, NeedsHuman: out.NeedsHuman}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO decisions (id, charity_id, application_id, rule_version_id, outcome, amount, reason_code, reason_text, needs_human)
-			VALUES ($1,$2,$3,$4,$5,NULLIF($6,0),$7,$8,$9)`, d.ID, a.charityID, appID, ruleRow, d.Outcome, d.Amount, d.ReasonCode, d.ReasonText, d.NeedsHuman); err != nil {
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6::numeric,0),$7,$8,$9)`, d.ID, a.charityID, appID, ruleRow, d.Outcome, d.Amount, d.ReasonCode, d.ReasonText, d.NeedsHuman); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), `UPDATE applications SET status='decided' WHERE id=$1`, appID); err != nil {
@@ -718,7 +718,7 @@ func (a *App) reviewDecision(w http.ResponseWriter, r *http.Request, s Staff) er
 			d.Outcome, d.ReasonCode, d.ReasonText = "denied", "human_review_declined", "A staff member reviewed this case and declined the payment."
 			d.Amount = 0
 		}
-		if _, err := tx.Exec(r.Context(), `UPDATE decisions SET outcome=$2, reason_code=$3, reason_text=$4, amount=NULLIF($5,0), reviewed_by=$6, reviewed_at=now(), log_index=NULL WHERE id=$1`,
+		if _, err := tx.Exec(r.Context(), `UPDATE decisions SET outcome=$2, reason_code=$3, reason_text=$4, amount=NULLIF($5::numeric,0), reviewed_by=$6, reviewed_at=now(), log_index=NULL WHERE id=$1`,
 			d.ID, d.Outcome, d.ReasonCode, d.ReasonText, d.Amount, s.ID); err != nil {
 			return err
 		}
