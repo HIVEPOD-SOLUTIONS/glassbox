@@ -52,6 +52,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := app.checkPoolCurrency(ctx, os.Getenv); err != nil {
+		log.Fatal(err)
+	}
 	res.Start(ctx)
 	log.Printf("api: charity %s (%s), rules signer %s", app.charityID, app.charityDID, app.rulesKey.DID)
 	lib.Serve("api", lib.EnvOr("API_ADDR", ":8080"), lib.CORS(app.Routes()))

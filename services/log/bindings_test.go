@@ -178,3 +178,43 @@ func TestRoleTypeTableCoversRecordTypes(t *testing.T) {
 		}
 	}
 }
+
+// The internet-facing listener serves the read routes and nothing else: no write handler exists on it,
+// so a POST cannot append or register a signer whatever token it carries.
+func TestPublicRoutesHaveNoWriteHandlers(t *testing.T) {
+	srv, _ := newTestServer(t, t.TempDir())
+	pub := httptest.NewServer(srv.PublicRoutes())
+	defer pub.Close()
+	full := httptest.NewServer(srv.Routes())
+	defer full.Close()
+
+	for _, path := range []string{"/healthz", "/checkpoint", "/v1/entries"} {
+		resp, err := http.Get(pub.URL + path)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("public GET %s: %v %v", path, resp, err)
+		}
+		resp.Body.Close()
+	}
+	for _, path := range []string{"/v1/entries", "/v1/signers"} {
+		req, _ := http.NewRequest(http.MethodPost, pub.URL+path, strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+srv.appendTk)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusMethodNotAllowed && resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("POST %s on the public listener answered %d: a write handler is reachable", path, resp.StatusCode)
+		}
+	}
+	// and the full listener still has them (a request without the token is refused, not missing)
+	req, _ := http.NewRequest(http.MethodPost, full.URL+"/v1/entries", strings.NewReader(`{}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("the full listener must still guard POST /v1/entries: %d", resp.StatusCode)
+	}
+}

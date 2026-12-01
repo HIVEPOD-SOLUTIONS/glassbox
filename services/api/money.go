@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"sort"
@@ -1001,4 +1003,39 @@ func (a *App) listActions(w http.ResponseWriter, r *http.Request, _ Staff) error
 	})
 	lib.WriteJSON(w, http.StatusOK, out)
 	return err
+}
+
+// checkPoolCurrency refuses to start on a database that holds donations in a currency other than
+// poolCurrency, until the operator says they know. The pool is USD only: a gift in another currency is
+// recorded but not counted (there is no FX conversion of gifts), so a database whose payouts were
+// once funded by such gifts would now compute a smaller pool and refuse payouts it used to allow.
+// Doing that silently is the problem; ACK_NON_USD_DONATIONS=1 is the operator's acknowledgement.
+func (a *App) checkPoolCurrency(ctx context.Context, getenv func(string) string) error {
+	rows, err := a.db.Query(ctx, `SELECT currency, COUNT(*), SUM(amount)::float8 FROM donations WHERE currency <> $1 GROUP BY currency ORDER BY currency`, poolCurrency)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var found []string
+	for rows.Next() {
+		var cur string
+		var n int
+		var sum float64
+		if err := rows.Scan(&cur, &n, &sum); err != nil {
+			return err
+		}
+		found = append(found, fmt.Sprintf("%d gift(s) in %s totalling %.2f", n, cur, sum))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	msg := strings.Join(found, "; ")
+	if getenv("ACK_NON_USD_DONATIONS") == "1" {
+		log.Printf("api: WARNING: this database holds donations the %s pool does not count (%s); acknowledged by ACK_NON_USD_DONATIONS=1", poolCurrency, msg)
+		return nil
+	}
+	return fmt.Errorf("this database holds donations the %s pool does not count (%s). They are recorded but not counted, so the pool, and every payout check against it, is smaller than the gifts suggest. Review it, then start with ACK_NON_USD_DONATIONS=1", poolCurrency, msg)
 }

@@ -140,9 +140,11 @@ func (p *Paystack) Status(ctx context.Context, q StatusQuery) StatusResult {
 	switch strings.ToLower(d.Status) {
 	case "success":
 		res.State = StConfirmed
-		if n, err := strconv.ParseInt(d.Amount.String(), 10, 64); err == nil {
+		if n, err := strconv.ParseInt(d.Amount.String(), 10, 64); err == nil && d.Currency != "" {
 			res.HasAmount, res.AmountMinor = true, n
 		} else {
+			// an amount with no currency says nothing about what was paid (the gateway compares the
+			// currency only when the provider names one), and an unreadable amount says nothing either
 			res.State = StUnknown
 		}
 	case "failed", "reversed", "rejected", "blocked":

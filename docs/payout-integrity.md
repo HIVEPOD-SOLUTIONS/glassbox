@@ -121,15 +121,19 @@ node-mismatched chain id; sends with `--yes`). The live scripts pass `--yes`.
   enforced in the API, not by KMS or the chain.
 - **A pending payout whose approval expires before it resumes** is now renewed by the API (see "Approval signing domain"
   below). What still needs a person: an identity (ME ID) lapse between attempt and resume refuses the resume.
-- **A database that already holds non-USD donations that funded payouts** computes a smaller pool after the currency
-  fix (donations in other currencies are recorded but not counted; there is no FX conversion of gifts).
+- **Closed: a database that holds non-USD donations no longer starts silently.** The pool counts USD gifts only (no FX
+  conversion of gifts), so such a database computes a smaller pool than its gifts suggest. The API now refuses to start on
+  one (`checkPoolCurrency`, naming the currencies and totals) until the operator sets `ACK_NON_USD_DONATIONS=1`.
 - **Closed: the log binds each signer to the record types it may append** (see "Role-to-type binding" below).
 - **Single keys on the testnet** (one address is the CosmWasm admin and the delegations admin of the testnet
   deployment). Before mainnet the multisig must hold those roles.
-- **The ingress still reaches `POST /v1/entries`** (same path as the public read; token-protected).
-- Smaller: payout-provider secrets are not in the Terraform; the rules engine rounds with a float product
-  (`math.Round(amt*100)/100`, identical in the browser preview) rather than decimal half-up; Paystack confirmation
-  does not require a currency.
+- **Closed: the ingress no longer reaches `POST /v1/entries`.** The log serves a separate read-only listener (`LOG_PUBLIC_ADDR`,
+  `PublicRoutes`: no write handler is registered on it), the `log-public` service points at it, the ingress routes only there, and
+  the NetworkPolicy lets the ingress controller reach only that port.
+- Smaller, still open: payout-provider secrets are not in the Terraform; the rules engine rounds with a float product
+  (`math.Round(amt*100)/100`, identical in the browser preview) rather than decimal half-up. Every amount is a whole number of
+  cents after it, so this is a rounding convention, not a way to lose funds, and the signed decision records the rounded amount.
+- Closed: a Paystack confirmation that carries an amount but no currency is no longer treated as confirmed.
 
 ## Role-to-type binding in the log (closed)
 Before, the log accepted any record type from any allowed signer, and `INTERNAL_TOKEN` could register a signer, so a

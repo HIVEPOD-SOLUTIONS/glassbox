@@ -51,12 +51,14 @@ spec:
       containers:
         - name: log
           image: ghcr.io/glassbox/log:latest
-          ports: [{containerPort: 8081}]
+          ports: [{containerPort: 8081}, {containerPort: 8084}]
           envFrom:
             - configMapRef: {name: glassbox-config}
             - secretRef: {name: glassbox-secrets}
             - secretRef: {name: glassbox-attest, optional: true}
-          env: [{name: LOG_DATA_DIR, value: /data}]
+          # 8081 is the full API (appends, signers), reached inside the cluster only. 8084 serves the public READ routes and
+          # nothing else (no write handler exists on it); the ingress goes there.
+          env: [{name: LOG_DATA_DIR, value: /data}, {name: LOG_PUBLIC_ADDR, value: ":8084"}]
           readinessProbe: {httpGet: {path: /healthz, port: 8081}, periodSeconds: 5}
           livenessProbe: {httpGet: {path: /healthz, port: 8081}, periodSeconds: 20, failureThreshold: 3}
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
@@ -72,6 +74,13 @@ metadata: {name: log}
 spec:
   selector: {app: log}
   ports: [{port: 8081, targetPort: 8081}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: log-public}
+spec:
+  selector: {app: log}
+  ports: [{port: 8084, targetPort: 8084}]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -243,14 +252,13 @@ spec:
           - {path: /track, pathType: Prefix, backend: {service: {name: api, port: {number: 8080}}}}
           - {path: /healthz, pathType: Exact, backend: {service: {name: api, port: {number: 8080}}}}
     - host: log.glassbox.example.org
-      # The log's public READ paths only (the signed checkpoint, entries, tiles, proofs). Registering a signer
-      # (POST /v1/signers) is not routed from the internet. POST /v1/entries shares a path with the public read,
-      # so it is still reachable and is protected by the internal token alone: add a method filter at your
-      # ingress (only GET/HEAD/OPTIONS from outside) if your controller allows configuration snippets.
+      # The log's public READ paths, served by the `log-public` service: a listener that has no write handler at all, so
+      # POST /v1/entries and POST /v1/signers cannot be reached from the internet whatever the method or the token, and no
+      # controller snippet is needed. (The full API stays on the in-cluster `log` service, port 8081.)
       http:
         paths:
-          - {path: /checkpoint, pathType: Exact, backend: {service: {name: log, port: {number: 8081}}}}
-          - {path: /v1/entries, pathType: Prefix, backend: {service: {name: log, port: {number: 8081}}}}
-          - {path: /v1/proof, pathType: Prefix, backend: {service: {name: log, port: {number: 8081}}}}
-          - {path: /tile, pathType: Prefix, backend: {service: {name: log, port: {number: 8081}}}}
-          - {path: /healthz, pathType: Exact, backend: {service: {name: log, port: {number: 8081}}}}
+          - {path: /checkpoint, pathType: Exact, backend: {service: {name: log-public, port: {number: 8084}}}}
+          - {path: /v1/entries, pathType: Prefix, backend: {service: {name: log-public, port: {number: 8084}}}}
+          - {path: /v1/proof, pathType: Prefix, backend: {service: {name: log-public, port: {number: 8084}}}}
+          - {path: /tile, pathType: Prefix, backend: {service: {name: log-public, port: {number: 8084}}}}
+          - {path: /healthz, pathType: Exact, backend: {service: {name: log-public, port: {number: 8084}}}}

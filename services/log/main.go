@@ -55,6 +55,10 @@ func main() {
 
 	srv := &Server{log: l, allowed: allowed, fixed: fixed, dev: os.Getenv("GLASSBOX_DEV_KEYS") == "1", appendTk: appendTk.Value(), appendSrc: appendTk, signers: signersFile, attestedTk: os.Getenv("LOG_ATTESTED_TOKEN")}
 	log.Printf("log %q signer %s size %d", lib.EnvOr("LOG_ID", "glassbox"), signer.DID, l.Size())
+	if pub := strings.TrimSpace(os.Getenv("LOG_PUBLIC_ADDR")); pub != "" {
+		// the internet-facing, read-only listener (see PublicRoutes): route the ingress here, never to LOG_ADDR
+		go lib.Serve("log public (read-only)", pub, srv.PublicRoutes())
+	}
 	lib.Serve("log service", lib.EnvOr("LOG_ADDR", ":8081"), srv.Routes())
 }
 

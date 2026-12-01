@@ -108,8 +108,9 @@ spec:
         - podSelector: {matchLabels: {app: anchor}}
         - podSelector: {matchLabels: {app: chainsync}}
       ports: [{port: 8081}]
+    # The Ingress controller reaches only the read-only public listener (8084), never the full API on 8081.
     - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]   # the Ingress controller's namespace
-      ports: [{port: 8081}]
+      ports: [{port: 8084}]
   egress:
     # HTTPS to anything outside the private ranges: AWS APIs (KMS, STS, Secrets Manager, SNS) and the chain REST node.
     # If ME_REST_URL is not on port 443, add its port here.

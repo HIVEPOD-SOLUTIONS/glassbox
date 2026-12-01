@@ -118,20 +118,31 @@ func (s *Server) handleSigners(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
-
 	// Internal: append a signed record; returns index + leaf hash.
 	mux.HandleFunc("POST /v1/entries", s.auth(s.handleAppend))
 	mux.HandleFunc("POST /v1/signers", s.auth(s.handleSigners))
+	s.publicRoutes(mux)
+	return lib.CORS(mux)
+}
 
-	// Public, read-only.
+// PublicRoutes is the read-only surface and nothing else: no handler for a write is registered, so a
+// request to it cannot append or register a signer whatever its method or token. It is what the
+// internet-facing listener serves (LOG_PUBLIC_ADDR); the full Routes stay on LOG_ADDR, inside the
+// cluster.
+func (s *Server) PublicRoutes() http.Handler {
+	mux := http.NewServeMux()
+	s.publicRoutes(mux)
+	return lib.CORS(mux)
+}
+
+func (s *Server) publicRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /checkpoint", s.handleCheckpoint)
 	mux.HandleFunc("GET /v1/entries", s.handleList)
 	mux.HandleFunc("GET /v1/entries/{index}", s.handleGet)
 	mux.HandleFunc("GET /tile/{level}/{index}", s.handleTile)
 	mux.HandleFunc("GET /v1/proof/inclusion", s.handleInclusion)
 	mux.HandleFunc("GET /v1/proof/consistency", s.handleConsistency)
-	return lib.CORS(mux)
 }
 
 func (s *Server) handleAppend(w http.ResponseWriter, r *http.Request) {

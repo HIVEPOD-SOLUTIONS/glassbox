@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -403,5 +404,24 @@ func TestPeriodTotalExcludesThePayoutBeingChecked(t *testing.T) {
 	}
 	if got := ctx(b)["period_total_cents"]; got != float64(12000) {
 		t.Fatalf("B's period total must be A alone (12000), got %v", got)
+	}
+}
+
+func TestStartupRefusesADatabaseWithDonationsThePoolDoesNotCount(t *testing.T) {
+	e := setup(t)
+	e.publishRent()
+	e.donateUSD(100)
+	get := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if err := e.app.checkPoolCurrency(context.Background(), get(nil)); err != nil {
+		t.Fatalf("only USD gifts: %v", err)
+	}
+	code, out := e.call("POST", "/v1/donations", nil, map[string]any{"program": "emergency-rent", "amount": 40, "currency": "EUR"})
+	e.expect(201, code, out, "a EUR gift is recorded")
+	err := e.app.checkPoolCurrency(context.Background(), get(nil))
+	if err == nil || !strings.Contains(err.Error(), "EUR") || !strings.Contains(err.Error(), "ACK_NON_USD_DONATIONS") {
+		t.Fatalf("must refuse and say how to acknowledge: %v", err)
+	}
+	if err := e.app.checkPoolCurrency(context.Background(), get(map[string]string{"ACK_NON_USD_DONATIONS": "1"})); err != nil {
+		t.Fatalf("acknowledged: %v", err)
 	}
 }
