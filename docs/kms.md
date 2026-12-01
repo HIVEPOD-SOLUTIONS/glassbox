@@ -425,6 +425,7 @@ a recipient's payout address has an active ME ID of a minimum KYC level. It is *
 |---|---|
 | `ME_ID_REQUIRED` | `1` turns the check on; `0` or unset is off; any other value is a startup error (a typo must not leave it off) |
 | `ME_REST_URL` | the ME REST endpoint. Required when on, no default |
+| `ME_ID_REGIONS` | optional comma list of Hub region ids (case-insensitive); an ME ID of another region is refused. The API checks it when an address is entered; the treasury contract does not. Set without the check on is an error |
 | `ME_ID_MIN_KYC` | optional minimum, one of `KYC_LEVEL_NONE`, `KYC_LEVEL_ONE`, `KYC_LEVEL_TWO`, `KYC_LEVEL_THREE`, `KYC_LEVEL_FOUR`, `KYC_LEVEL_FIVE`. Unset means an active ME ID is enough. A minimum while the check is off is an error |
 
 The level names and numbers are the Hub's published enum (`proto/metaearth/did/did.proto` in `github.com/openmetaearth/me-hub`): NONE=0, ONE=1, TWO=2, THREE=3, FOUR=4, FIVE=5; the status enum is `DID_STATUS_INACTIVE`=0 and `DID_STATUS_ACTIVE`=1. Only `KYC_LEVEL_TWO` and `DID_STATUS_ACTIVE` were seen on the live node; an unknown name fails closed.

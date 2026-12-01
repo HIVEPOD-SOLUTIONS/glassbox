@@ -18,7 +18,7 @@ Treasury settings that used to be fixed at deploy (same admin key rules and envi
   chainctl treasury propose-delays --delay-secs N --sweep-delay-secs N
                                                                 (shortening a delay waits the current longer delay; lengthening waits delay_secs)
   chainctl treasury apply-delays | cancel-delays
-  chainctl treasury propose-me-id-policy --require true|false --min-kyc N     (N: 0 to 5; effective after delay_secs)
+  chainctl treasury propose-me-id-policy --require true|false --min-kyc N [--regions a,b]   (N: 0 to 5; effective after delay_secs)
   chainctl treasury apply-me-id-policy | cancel-me-id-policy
 
 Upgrading a contract (signs with the admin key; the sender must be the CosmWasm admin set when it was instantiated,
@@ -66,6 +66,7 @@ func init() {
 	add("propose-me-id-policy", func(fs *flag.FlagSet) func(string) ([]byte, error) {
 		req := fs.String("require", "", "true: Pay requires the recipient's ME ID; false: it does not (required)")
 		kyc := fs.String("min-kyc", "", "minimum KYC level 0 to 5 (required)")
+		regions := fs.String("regions", "", "comma-separated Hub region ids the treasury pays (e.g. me_earth,kenya); omit for any region. Proposing without it clears the current list")
 		return func(string) ([]byte, error) {
 			var r bool
 			switch *req {
@@ -82,7 +83,11 @@ func init() {
 			if err != nil || k > chain.MaxKYC {
 				return nil, fmt.Errorf("--min-kyc must be a whole number from 0 to %d", chain.MaxKYC)
 			}
-			return chain.ProposeMeIDPolicyMsg(r, uint8(k))
+			rs, err := chain.ParseRegions(*regions)
+			if err != nil {
+				return nil, fmt.Errorf("--regions: %w", err)
+			}
+			return chain.ProposeMeIDPolicyRegionsMsg(r, uint8(k), rs)
 		}
 	})
 	add("apply-me-id-policy", none(chain.ApplyMeIDPolicyMsg))

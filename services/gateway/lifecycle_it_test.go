@@ -68,7 +68,7 @@ func startStack(t *testing.T) *stack {
 	}
 	logAddr, apiAddr := freeAddr(t), freeAddr(t)
 	st := &stack{t: t, api: "http://" + apiAddr, logURL: "http://" + logAddr, staffH: map[string]string{"Authorization": "Bearer stf", "X-Staff-Id": "stf_reviewer"}}
-	env := append(os.Environ(), "GLASSBOX_DEV_KEYS=1", "INTERNAL_TOKEN=int", "STAFF_TOKEN=stf", "SPECS_DIR="+filepath.Join(root, "specs"), "TOOLS_DIR="+filepath.Join(root, "services/gateway/tools"),
+	env := append(os.Environ(), "GLASSBOX_DEV_KEYS=1", "DONATION_MODE=demo", "INTERNAL_TOKEN=int", "STAFF_TOKEN=stf", "SPECS_DIR="+filepath.Join(root, "specs"), "TOOLS_DIR="+filepath.Join(root, "services/gateway/tools"),
 		"LOG_ADDR="+logAddr, "API_ADDR="+apiAddr, "LOG_URL="+st.logURL, "API_URL="+st.api, "LOG_DATA_DIR="+filepath.Join(work, "logdata"), "DATABASE_URL="+dbURL)
 	start := func(name string, dir string) {
 		c := exec.Command(filepath.Join(work, name))

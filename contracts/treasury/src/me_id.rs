@@ -57,6 +57,8 @@ pub struct DidInfo {
     pub address: String,
     pub status: u64,
     pub kyc_level: u64,
+    /// The ME region the ID belongs to (the Hub's `regionId`, e.g. "me_earth"); empty when absent.
+    pub region_id: String,
 }
 
 /// Why a response was refused. Never a partial success.
@@ -207,8 +209,9 @@ fn parse_info(buf: &[u8], info: &mut DidInfo) -> Result<(), DecodeError> {
             | (4 | 6, Value::Bytes(_) | Value::Other) => {
                 return Err(DecodeError::WrongWireType { field })
             }
-            // pubkey (3), regionId (5), sub_account (7) are not needed; their bytes are length-checked above
-            (3 | 5 | 7, Value::Bytes(_)) => {}
+            (5, Value::Bytes(b)) => info.region_id = utf8(5, b)?,
+            // pubkey (3) and sub_account (7) are not needed; their bytes are length-checked above
+            (3 | 7, Value::Bytes(_)) => {}
             // unknown fields are skipped (a newer Hub may add some)
             _ => {}
         }
@@ -234,6 +237,8 @@ struct JsonInfo {
     status: String,
     #[serde(rename = "kycLevel")]
     kyc_level: String,
+    #[serde(rename = "regionId", alias = "region_id")]
+    region_id: String,
 }
 
 fn status_from_name(name: &str) -> Result<u64, DecodeError> {
@@ -264,6 +269,7 @@ fn decode_json(buf: &[u8]) -> Result<DidInfo, DecodeError> {
         address: info.address,
         status: status_from_name(&info.status)?,
         kyc_level: kyc_from_name(&info.kyc_level)?,
+        region_id: info.region_id,
     })
 }
 
@@ -316,6 +322,7 @@ pub fn check(
     querier: &QuerierWrapper<Empty>,
     recipient: &str,
     min_kyc: u8,
+    regions: &[String],
 ) -> Result<DidInfo, ContractError> {
     let raw = stargate_request(&encode_query(recipient));
     let bytes = match querier.raw_query(&raw) {
@@ -323,11 +330,22 @@ pub fn check(
         SystemResult::Ok(ContractResult::Err(e)) => return Err(query_failure(e)),
         SystemResult::Ok(ContractResult::Ok(b)) => b,
     };
-    verify(&bytes, recipient, min_kyc)
+    verify_in(&bytes, recipient, min_kyc, regions)
 }
 
 /// The decision, separated from the query so it can be tested on bytes alone.
 pub fn verify(bytes: &[u8], recipient: &str, min_kyc: u8) -> Result<DidInfo, ContractError> {
+    verify_in(bytes, recipient, min_kyc, &[])
+}
+
+/// `verify`, and the ME ID's region must be one of `regions` (compared without regard to case)
+/// when the list is not empty. An ID with no region is not in any list.
+pub fn verify_in(
+    bytes: &[u8],
+    recipient: &str,
+    min_kyc: u8,
+    regions: &[String],
+) -> Result<DidInfo, ContractError> {
     let info = decode_response(bytes).map_err(|e| match e {
         DecodeError::NoInfo => ContractError::MeIdNotFound,
         other => ContractError::MeIdMalformed(other.to_string()),
@@ -345,6 +363,15 @@ pub fn verify(bytes: &[u8], recipient: &str, min_kyc: u8) -> Result<DidInfo, Con
         return Err(ContractError::MeIdKycTooLow {
             level: info.kyc_level,
             required: min_kyc,
+        });
+    }
+    if !regions.is_empty()
+        && !regions
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(&info.region_id))
+    {
+        return Err(ContractError::MeIdRegionNotAllowed {
+            region: info.region_id,
         });
     }
     Ok(info)
@@ -509,6 +536,50 @@ mod tests {
     }
 
     #[test]
+    fn the_region_list_limits_who_is_paid() {
+        let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // the live Hub's answer is in region me_earth
+        let live = LIVE_JSON.as_bytes();
+        assert_eq!(decode_response(live).unwrap().region_id, "me_earth");
+        assert!(
+            verify_in(live, LIVE_ADDR, 1, &[]).is_ok(),
+            "no list: any region"
+        );
+        assert!(verify_in(live, LIVE_ADDR, 1, &list(&["kenya", "me_earth"])).is_ok());
+        assert!(
+            verify_in(live, LIVE_ADDR, 1, &list(&["ME_EARTH"])).is_ok(),
+            "case is not significant"
+        );
+        for other in [&["kenya"][..], &["me_earth2"], &["me_eart"]] {
+            assert_eq!(
+                verify_in(live, LIVE_ADDR, 1, &list(other)),
+                Err(ContractError::MeIdRegionNotAllowed {
+                    region: "me_earth".into()
+                }),
+                "{other:?}"
+            );
+        }
+        // an ID with no region is in no list
+        let none = LIVE_JSON.replace(r#""regionId":"me_earth","#, "");
+        assert_eq!(
+            verify_in(none.as_bytes(), LIVE_ADDR, 1, &list(&["me_earth"])),
+            Err(ContractError::MeIdRegionNotAllowed {
+                region: String::new()
+            })
+        );
+        assert!(verify_in(none.as_bytes(), LIVE_ADDR, 1, &[]).is_ok());
+        // the other checks still come first
+        assert!(matches!(
+            verify_in(live, LIVE_ADDR, 3, &list(&["me_earth"])),
+            Err(ContractError::MeIdKycTooLow { .. })
+        ));
+        // protobuf answers carry the region too
+        let a = "me1recipient";
+        assert!(verify_in(&response(&info(a, 1, 1)), a, 1, &list(&["region"])).is_ok());
+        assert!(verify_in(&response(&info(a, 1, 1)), a, 1, &list(&["other"])).is_err());
+    }
+
+    #[test]
     fn query_encoding() {
         assert_eq!(encode_query("me1"), vec![0x0a, 3, b'm', b'e', b'1']);
         let long = "x".repeat(200); // a two-byte length varint
@@ -547,6 +618,7 @@ mod tests {
             address: a.into(),
             status: 1,
             kyc_level: 3,
+            region_id: "region".into(),
         };
         assert_eq!(decode_response(&response(&info(a, 1, 3))), Ok(want.clone()));
         // reversed field order inside DidInfo
@@ -554,6 +626,7 @@ mod tests {
         rev.extend(field_varint(4, 1));
         rev.extend(field_bytes(2, a.as_bytes()));
         rev.extend(field_bytes(1, b"did:me:abc"));
+        rev.extend(field_bytes(5, b"region"));
         assert_eq!(decode_response(&response(&rev)), Ok(want));
     }
 

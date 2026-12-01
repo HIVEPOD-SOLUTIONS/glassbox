@@ -37,6 +37,7 @@ func TestSettingsCommandsSendTheExactMessages(t *testing.T) {
 		{[]string{"treasury", "propose-me-id-policy", "--require", "true", "--min-kyc", "2"}, m(chain.ProposeMeIDPolicyMsg(true, 2))},
 		{[]string{"treasury", "propose-me-id-policy", "--require", "false", "--min-kyc", "0"}, m(chain.ProposeMeIDPolicyMsg(false, 0))},
 		{[]string{"treasury", "propose-me-id-policy", "--require", "true", "--min-kyc", "5"}, m(chain.ProposeMeIDPolicyMsg(true, 5))},
+		{[]string{"treasury", "propose-me-id-policy", "--require", "true", "--min-kyc", "1", "--regions", "me_earth, kenya"}, m(chain.ProposeMeIDPolicyRegionsMsg(true, 1, []string{"me_earth", "kenya"}))},
 		{[]string{"treasury", "apply-me-id-policy"}, m(chain.ApplyMeIDPolicyMsg())},
 		{[]string{"treasury", "cancel-me-id-policy"}, m(chain.CancelMeIDPolicyMsg())},
 	}
@@ -78,6 +79,9 @@ func TestSettingsCommandsRefuseBadInputWithoutSending(t *testing.T) {
 		"policy missing kyc":    {"treasury", "propose-me-id-policy", "--require", "true"},
 		"policy kyc above five": {"treasury", "propose-me-id-policy", "--require", "true", "--min-kyc", "6"},
 		"policy kyc negative":   {"treasury", "propose-me-id-policy", "--require", "true", "--min-kyc", "-1"},
+		"policy region caps":    {"treasury", "propose-me-id-policy", "--require", "true", "--min-kyc", "1", "--regions", "Kenya"},
+		"policy region empty":   {"treasury", "propose-me-id-policy", "--require", "true", "--min-kyc", "1", "--regions", "a,,b"},
+		"policy region twice":   {"treasury", "propose-me-id-policy", "--require", "true", "--min-kyc", "1", "--regions", "a,a"},
 	}
 	for name, args := range cases {
 		if _, _, err := r.run(args...); err == nil {

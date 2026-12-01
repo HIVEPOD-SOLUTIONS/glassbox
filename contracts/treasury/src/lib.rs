@@ -97,6 +97,10 @@ pub enum ContractError {
     MeIdNotActive,
     #[error("ME ID check failed: KYC level {level} is below the required {required}")]
     MeIdKycTooLow { level: u64, required: u8 },
+    #[error(
+        "ME ID check failed: the recipient's ME ID region {region:?} is not one this treasury pays"
+    )]
+    MeIdRegionNotAllowed { region: String },
     #[error("rate change from {current} to {proposed} exceeds the allowed {max_bps} basis points")]
     RateChangeTooLarge {
         max_bps: u32,
@@ -241,9 +245,13 @@ pub enum ExecuteMsg {
     ApplyDelays {},
     CancelDelays {},
     /// Whether `Pay` requires the recipient's ME ID, and the minimum KYC level; after `delay_secs`.
+    /// `allowed_regions`, when not empty, limits payments to ME IDs of those Hub regions
+    /// (lower-case ids, at most 16). Omitted means any region.
     ProposeMeIdPolicy {
         require: bool,
         min_kyc: u8,
+        #[serde(default)]
+        allowed_regions: Vec<String>,
     },
     /// Anyone, once the delay has passed.
     ApplyMeIdPolicy {},
@@ -299,6 +307,7 @@ pub struct ConfigResponse {
     pub max_rate_change_bps: u32,
     pub require_me_id: bool,
     pub min_kyc: u8,
+    pub allowed_regions: Vec<String>,
     pub paused: bool,
     pub pending_reserve: Option<admin::PendingReserve>,
     pub pending_delays: Option<admin::PendingDelays>,
@@ -583,7 +592,12 @@ fn pay(
     // 6. The recipient's ME ID, when the policy requires it. Last, because it is the one check
     // that calls into the chain; any failure refuses the payment (see me_id.rs).
     if admin_state.require_me_id {
-        me_id::check(&deps.querier, to.as_str(), admin_state.min_kyc)?;
+        me_id::check(
+            &deps.querier,
+            to.as_str(),
+            admin_state.min_kyc,
+            &admin_state.allowed_regions,
+        )?;
     }
 
     entries.push((secs, cents));
@@ -657,6 +671,7 @@ pub fn query(deps: Deps, env: Env, msg: QueryMsg) -> StdResult<Binary> {
                 max_rate_change_bps: st.max_rate_change_bps,
                 require_me_id: st.require_me_id,
                 min_kyc: st.min_kyc,
+                allowed_regions: st.allowed_regions,
                 paused: st.paused,
                 pending_reserve: st.pending_reserve,
                 pending_delays: st.pending_delays,

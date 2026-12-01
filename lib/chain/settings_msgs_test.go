@@ -3,6 +3,7 @@ package chain
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -158,5 +159,45 @@ func TestMultisigMessages(t *testing.T) {
 	}
 	if v := m(MultisigCloseMsg(3)); v != `{"close":{"proposal_id":3}}` {
 		t.Fatal(v)
+	}
+}
+
+func TestProposeMeIDPolicyRegions(t *testing.T) {
+	m := func(b []byte, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	// no list: the field is left out, so a contract that predates regions still understands it
+	if got := m(ProposeMeIDPolicyRegionsMsg(true, 1, nil)); got != `{"propose_me_id_policy":{"require":true,"min_kyc":1}}` {
+		t.Fatal(got)
+	}
+	if got := m(ProposeMeIDPolicyRegionsMsg(true, 1, []string{"me_earth", "kenya-2"})); got != `{"propose_me_id_policy":{"require":true,"min_kyc":1,"allowed_regions":["me_earth","kenya-2"]}}` {
+		t.Fatal(got)
+	}
+	many := make([]string, MaxRegions+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("r%d", i)
+	}
+	for _, bad := range [][]string{{""}, {"Kenya"}, {"me earth"}, {strings.Repeat("x", 65)}, {"a", "a"}, many, {"é"}} {
+		if _, err := ProposeMeIDPolicyRegionsMsg(true, 1, bad); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+	if _, err := ProposeMeIDPolicyRegionsMsg(true, MaxKYC+1, nil); err == nil {
+		t.Error("kyc above the maximum must be refused")
+	}
+	for in, want := range map[string][]string{"": nil, "  ": nil, "a": {"a"}, " a , b ": {"a", "b"}} {
+		got, err := ParseRegions(in)
+		if err != nil || strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("%q: %v %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"a,", ",a", "a,,b"} {
+		if _, err := ParseRegions(bad); err == nil {
+			t.Errorf("%q must be an error", bad)
+		}
 	}
 }

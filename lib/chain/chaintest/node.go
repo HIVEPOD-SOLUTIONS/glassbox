@@ -37,7 +37,8 @@ type Account struct{ Number, Sequence uint64 }
 type Tx struct {
 	Hash          string
 	Sender        string
-	Kind          string       // "execute", "store_code", "instantiate", "migrate" or "send"
+	Kind          string       // "execute", "store_code", "instantiate", "migrate", "send", "grant_fee" or "revoke_fee"
+	Expires       int64        // grant_fee: the expiry, unix seconds
 	To            string       // send: the recipient
 	Amount        []chain.Coin // send: what was transferred
 	Contract      string       // execute: the contract; instantiate: the new contract's address
@@ -522,6 +523,12 @@ func (n *Node) eventsFor(tx Tx) []event {
 	case "store_code":
 		return []event{{Type: "message", Attributes: []attribute{{"action", "/cosmwasm.wasm.v1.MsgStoreCode"}}},
 			{Type: "store_code", Attributes: []attribute{{"code_checksum", tx.WasmSHA256}, {"code_id", strconv.FormatUint(tx.CodeID, 10)}}}}
+	case "grant_fee":
+		return []event{{Type: "message", Attributes: []attribute{{"action", "/cosmos.feegrant.v1beta1.MsgGrantAllowance"}}},
+			{Type: "set_feegrant", Attributes: []attribute{{"granter", tx.Sender}, {"grantee", tx.To}}}}
+	case "revoke_fee":
+		return []event{{Type: "message", Attributes: []attribute{{"action", "/cosmos.feegrant.v1beta1.MsgRevokeAllowance"}}},
+			{Type: "revoke_feegrant", Attributes: []attribute{{"granter", tx.Sender}, {"grantee", tx.To}}}}
 	case "send":
 		return []event{{Type: "message", Attributes: []attribute{{"action", "/cosmos.bank.v1beta1.MsgSend"}}},
 			{Type: "transfer", Attributes: []attribute{{"recipient", tx.To}, {"sender", tx.Sender}, {"amount", tx.Amount[0].Amount + tx.Amount[0].Denom}}}}
@@ -722,6 +729,39 @@ func (n *Node) verify(raw []byte, simulate bool) (Tx, error) {
 		if len(tx.Amount) != 1 || tx.To == "" || tx.Amount[0].Denom == "" {
 			return tx, errors.New("MsgSend: needs a recipient and exactly one coin")
 		}
+	case "/cosmos.feegrant.v1beta1.MsgGrantAllowance":
+		tx.Kind = "grant_fee"
+		g, _ := one(mf, 2)
+		tx.To = string(g.data)
+		a, _ := one(mf, 3)
+		at, av, err := readAny(a.data)
+		if err != nil || at != "/cosmos.feegrant.v1beta1.BasicAllowance" {
+			return tx, errors.New("MsgGrantAllowance: the allowance must be a BasicAllowance")
+		}
+		af, err := readFields(av)
+		if err != nil {
+			return tx, err
+		}
+		if tx.Amount, err = coins(all(af, 1)); err != nil {
+			return tx, err
+		}
+		if len(tx.Amount) != 1 || tx.To == "" {
+			return tx, errors.New("MsgGrantAllowance: needs a grantee and a spend limit (without one the grant is unlimited)")
+		}
+		ts, ok := one(af, 2)
+		if !ok {
+			return tx, errors.New("MsgGrantAllowance: needs an expiration")
+		}
+		tf, err := readFields(ts.data)
+		if err != nil {
+			return tx, err
+		}
+		sec, _ := one(tf, 1)
+		tx.Expires = int64(sec.v)
+	case "/cosmos.feegrant.v1beta1.MsgRevokeAllowance":
+		tx.Kind = "revoke_fee"
+		g, _ := one(mf, 2)
+		tx.To = string(g.data)
 	case "/cosmwasm.wasm.v1.MsgStoreCode":
 		tx.Kind = "store_code"
 		w, _ := one(mf, 2)

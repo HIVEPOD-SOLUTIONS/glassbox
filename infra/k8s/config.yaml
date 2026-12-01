@@ -41,6 +41,7 @@ data:
   # ME ID check before chain payouts (off unless ME_ID_REQUIRED is "1"; API-side, not on chain). ME_REST_URL has no default.
   # ME_ID_REQUIRED: "1"
   # ME_ID_MIN_KYC: KYC_LEVEL_ONE
+  # ME_ID_REGIONS: me_earth
   ANCHOR_EVERY_SECONDS: "300"
   ANCHOR_EVERY_RECORDS: "100"
   CORS_ORIGIN: https://glassbox.example.org

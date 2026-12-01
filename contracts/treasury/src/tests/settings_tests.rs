@@ -44,6 +44,7 @@ fn without_an_admin_the_new_settings_are_immutable() {
         ExecuteMsg::ProposeMeIdPolicy {
             require: true,
             min_kyc: 1,
+            allowed_regions: vec![],
         },
         ExecuteMsg::CancelMeIdPolicy {},
     ];
@@ -81,6 +82,7 @@ fn every_new_message_is_admin_only_where_it_proposes_or_cancels() {
         ExecuteMsg::ProposeMeIdPolicy {
             require: true,
             min_kyc: 1,
+            allowed_regions: vec![],
         },
         ExecuteMsg::CancelMeIdPolicy {},
     ];
@@ -730,6 +732,7 @@ fn me_id_policy_changes_after_the_standard_delay() {
         ExecuteMsg::ProposeMeIdPolicy {
             require: true,
             min_kyc: 2,
+            allowed_regions: vec![],
         },
         "only the admin",
     );
@@ -739,6 +742,7 @@ fn me_id_policy_changes_after_the_standard_delay() {
         ExecuteMsg::ProposeMeIdPolicy {
             require: true,
             min_kyc: 6,
+            allowed_regions: vec![],
         },
         "min_kyc must be 0 to 5",
     );
@@ -755,6 +759,7 @@ fn me_id_policy_changes_after_the_standard_delay() {
         ExecuteMsg::ProposeMeIdPolicy {
             require: true,
             min_kyc: 2,
+            allowed_regions: vec![],
         },
     );
     assert_eq!(attr(&ev, "action"), "propose_me_id_policy");
@@ -767,6 +772,7 @@ fn me_id_policy_changes_after_the_standard_delay() {
         ExecuteMsg::ProposeMeIdPolicy {
             require: false,
             min_kyc: 0,
+            allowed_regions: vec![],
         },
         "already pending",
     );
@@ -793,6 +799,7 @@ fn me_id_policy_changes_after_the_standard_delay() {
         ExecuteMsg::ProposeMeIdPolicy {
             require: false,
             min_kyc: 2,
+            allowed_regions: vec![],
         },
     );
     assert!(cfg_of(&t).require_me_id);
@@ -839,4 +846,19 @@ fn admin_state_saved_before_the_new_fields_reads_as_off() {
     assert_eq!(AdminState::default().min_kyc, DEFAULT_MIN_KYC);
     // and the state of an instance with no admin state at all is the default
     assert_eq!(AdminState::default().admin, None);
+}
+
+/// State written by the contract before regions existed (the stored admin state and a pending ME ID
+/// policy proposed under it) must still load after `migrate`, as "any region".
+#[test]
+fn state_saved_before_regions_loads_as_any_region() {
+    let old = r#"{"admin":"admin","pausers":[],"reserve":null,"delay_secs":600,"sweep_delay_secs":1800,
+        "global_cap_cents":null,"global_window_secs":0,"max_rate_change_bps":0,"paused":false,
+        "pending_rules_key":null,"pending_sweep":null,"pending_global_cap":null,"pending_rate":null,
+        "pending_admin":null,"require_me_id":true,"min_kyc":1,"pending_reserve":null,"pending_delays":null,
+        "pending_me_id_policy":{"require":true,"min_kyc":2,"effective_at":99}}"#;
+    let st: AdminState = serde_json::from_str(old).unwrap();
+    assert!(st.allowed_regions.is_empty());
+    let p = st.pending_me_id_policy.unwrap();
+    assert!(p.allowed_regions.is_empty() && p.min_kyc == 2);
 }

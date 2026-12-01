@@ -457,3 +457,42 @@ func TestMEIDStatusEndpointForASubAccount(t *testing.T) {
 		t.Errorf("required: %v", o)
 	}
 }
+
+func TestMEIDRegionAllowList(t *testing.T) {
+	get := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	base := map[string]string{"ME_ID_REQUIRED": "1", "ME_REST_URL": "http://x"}
+	with := func(regions string) map[string]string {
+		m := map[string]string{"ME_ID_REGIONS": regions}
+		for k, v := range base {
+			m[k] = v
+		}
+		return m
+	}
+	c, err := MEIDFromEnv(get(with(" ME_Earth , kenya ")))
+	if err != nil || len(c.Regions) != 2 || c.Regions[0] != "me_earth" || c.Regions[1] != "kenya" {
+		t.Fatalf("%v %+v", err, c)
+	}
+	ok := MEIDInfo{HasID: true, Active: true, KYCLevel: "KYC_LEVEL_ONE", RegionID: "ME_Earth"}
+	if e := c.judge(ok); e != nil {
+		t.Fatalf("a listed region (any case) must pass: %v", e)
+	}
+	for _, region := range []string{"", "usa", "me_earth2"} {
+		bad := ok
+		bad.RegionID = region
+		if e := c.judge(bad); e == nil || e.outcome != meIDRefused {
+			t.Errorf("region %q must be refused, got %v", region, e)
+		}
+	}
+	// no list: any region passes
+	open, _ := MEIDFromEnv(get(base))
+	if e := open.judge(MEIDInfo{HasID: true, Active: true, RegionID: ""}); e != nil {
+		t.Fatal(e)
+	}
+	// a stray comma or the list without the check on must not silently turn it off
+	if _, err := MEIDFromEnv(get(with("me_earth,"))); err == nil {
+		t.Error("an empty entry must be an error")
+	}
+	if c, err := MEIDFromEnv(get(map[string]string{"ME_ID_REGIONS": "me_earth"})); err == nil || c != nil {
+		t.Error("ME_ID_REGIONS with the check off must be an error")
+	}
+}

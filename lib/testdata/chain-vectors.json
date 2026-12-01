@@ -304,6 +304,7 @@
    "propose_delays_shorter": "{\"propose_delays\":{\"delay_secs\":3600,\"sweep_delay_secs\":604800}}",
    "propose_me_id_policy": "{\"propose_me_id_policy\":{\"require\":true,\"min_kyc\":2}}",
    "propose_me_id_policy_off": "{\"propose_me_id_policy\":{\"require\":false,\"min_kyc\":1}}",
+   "propose_me_id_policy_regions": "{\"propose_me_id_policy\":{\"require\":true,\"min_kyc\":1,\"allowed_regions\":[\"me_earth\",\"kenya\"]}}",
    "propose_reserve": "{\"propose_reserve\":{\"address\":\"cosmwasm1tzcz3maampjd9k5659uhk88w69ltwaw4yy6cme\"}}",
    "update_pausers": "{\"update_pausers\":{\"add\":[\"cosmwasm16nn3gc7h82ederld69rhmg3wwjtg4yvduj4qzu\"],\"remove\":[]}}",
    "update_pausers_remove": "{\"update_pausers\":{\"add\":[],\"remove\":[\"cosmwasm16nn3gc7h82ederld69rhmg3wwjtg4yvduj4qzu\"]}}"

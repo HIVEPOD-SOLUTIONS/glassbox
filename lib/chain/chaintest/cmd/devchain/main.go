@@ -35,7 +35,7 @@ func newState(admin string) *state {
 	return &state{bal: "50000000", cfg: map[string]any{
 		"denom": "umec", "delegations": "me1delegationsdevchain", "units_per_cent": "10000", "rules_pubkey": "", "admin": admin, "pausers": []string{},
 		"reserve": nil, "delay_secs": 86400, "sweep_delay_secs": 259200, "global_cap_cents": nil, "global_window_secs": 0, "max_rate_change_bps": 2000,
-		"require_me_id": false, "min_kyc": 1, "paused": false,
+		"require_me_id": false, "min_kyc": 1, "allowed_regions": []any{}, "paused": false,
 		"pending_reserve": nil, "pending_delays": nil, "pending_me_id_policy": nil, "pending_rules_key": nil, "pending_sweep": nil,
 		"pending_global_cap": nil, "pending_rate": nil, "pending_admin": nil,
 	}}
@@ -113,6 +113,11 @@ func (s *state) apply(sender string, raw []byte) {
 		case "apply_me_id_policy":
 			if pp, ok := s.cfg["pending_me_id_policy"].(map[string]any); ok {
 				s.cfg["require_me_id"], s.cfg["min_kyc"] = pp["require"], pp["min_kyc"]
+				regions, _ := pp["allowed_regions"].([]any)
+				if regions == nil {
+					regions = []any{}
+				}
+				s.cfg["allowed_regions"] = regions
 			}
 			s.cfg["pending_me_id_policy"] = nil
 		case "cancel_me_id_policy":

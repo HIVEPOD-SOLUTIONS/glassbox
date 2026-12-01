@@ -190,19 +190,20 @@ func buildSettingsVectors(t *testing.T, newPauser, newReserve string) cvSettings
 	s.Addresses.NewPauser, s.Addresses.NewReserve = newPauser, newReserve
 	s.Migrate = string(chain.MigrateMsgBytes())
 	s.Treasury = map[string]string{
-		"update_pausers":           m(chain.TreasuryUpdatePausersMsg([]string{newPauser}, []string{})),
-		"update_pausers_remove":    m(chain.TreasuryUpdatePausersMsg(nil, []string{newPauser})),
-		"propose_reserve":          m(chain.ProposeReserveMsg(newReserve)),
-		"apply_reserve":            m(chain.ApplyReserveMsg()),
-		"cancel_reserve":           m(chain.CancelReserveMsg()),
-		"propose_delays_shorter":   m(chain.ProposeDelaysMsg(3600, 7*86400)),
-		"propose_delays_longer":    m(chain.ProposeDelaysMsg(2*86400, 14*86400)),
-		"apply_delays":             m(chain.ApplyDelaysMsg()),
-		"cancel_delays":            m(chain.CancelDelaysMsg()),
-		"propose_me_id_policy":     m(chain.ProposeMeIDPolicyMsg(true, 2)),
-		"propose_me_id_policy_off": m(chain.ProposeMeIDPolicyMsg(false, 1)),
-		"apply_me_id_policy":       m(chain.ApplyMeIDPolicyMsg()),
-		"cancel_me_id_policy":      m(chain.CancelMeIDPolicyMsg()),
+		"update_pausers":               m(chain.TreasuryUpdatePausersMsg([]string{newPauser}, []string{})),
+		"update_pausers_remove":        m(chain.TreasuryUpdatePausersMsg(nil, []string{newPauser})),
+		"propose_reserve":              m(chain.ProposeReserveMsg(newReserve)),
+		"apply_reserve":                m(chain.ApplyReserveMsg()),
+		"cancel_reserve":               m(chain.CancelReserveMsg()),
+		"propose_delays_shorter":       m(chain.ProposeDelaysMsg(3600, 7*86400)),
+		"propose_delays_longer":        m(chain.ProposeDelaysMsg(2*86400, 14*86400)),
+		"apply_delays":                 m(chain.ApplyDelaysMsg()),
+		"cancel_delays":                m(chain.CancelDelaysMsg()),
+		"propose_me_id_policy":         m(chain.ProposeMeIDPolicyMsg(true, 2)),
+		"propose_me_id_policy_off":     m(chain.ProposeMeIDPolicyMsg(false, 1)),
+		"propose_me_id_policy_regions": m(chain.ProposeMeIDPolicyRegionsMsg(true, 1, []string{"me_earth", "kenya"})),
+		"apply_me_id_policy":           m(chain.ApplyMeIDPolicyMsg()),
+		"cancel_me_id_policy":          m(chain.CancelMeIDPolicyMsg()),
 	}
 	return s
 }

@@ -3,6 +3,7 @@ package chain
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // ---- treasury settings that were fixed at instantiate (contracts/treasury, admin.rs) ----
@@ -56,6 +57,60 @@ func ProposeMeIDPolicyMsg(require bool, minKYC uint8) ([]byte, error) {
 		Require bool  `json:"require"`
 		MinKYC  uint8 `json:"min_kyc"`
 	}{require, minKYC})
+}
+
+// MaxRegions is the most regions a policy may list (the contract refuses more).
+const MaxRegions = 16
+
+// ProposeMeIDPolicyRegionsMsg is ProposeMeIDPolicyMsg plus a list of Hub region ids: Pay then
+// refuses a recipient whose ME ID belongs to any other region. The ids are lower case, 1 to 64 of
+// a-z 0-9 _ -, with no duplicates (the contract refuses anything else; this says so earlier). An
+// empty list leaves the field out, so the message is what a contract without regions understands;
+// note that proposing with no list CLEARS any list the treasury has now.
+func ProposeMeIDPolicyRegionsMsg(require bool, minKYC uint8, regions []string) ([]byte, error) {
+	if minKYC > MaxKYC {
+		return nil, fmt.Errorf("min_kyc must be 0 to %d", MaxKYC)
+	}
+	if len(regions) > MaxRegions {
+		return nil, fmt.Errorf("at most %d regions", MaxRegions)
+	}
+	seen := map[string]bool{}
+	for _, r := range regions {
+		if r == "" || len(r) > 64 {
+			return nil, fmt.Errorf("region %q must be 1 to 64 characters of a-z, 0-9, _ or -", r)
+		}
+		for _, c := range r {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+				return nil, fmt.Errorf("region %q must be 1 to 64 characters of a-z, 0-9, _ or -", r)
+			}
+		}
+		if seen[r] {
+			return nil, fmt.Errorf("region %q is listed twice", r)
+		}
+		seen[r] = true
+	}
+	return variant("propose_me_id_policy", struct {
+		Require bool     `json:"require"`
+		MinKYC  uint8    `json:"min_kyc"`
+		Regions []string `json:"allowed_regions,omitempty"`
+	}{require, minKYC, regions})
+}
+
+// ParseRegions reads a comma-separated region list as typed by a person: spaces around entries are
+// ignored, an empty string is no list, an empty entry is an error.
+func ParseRegions(s string) ([]string, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	var out []string
+	for _, r := range strings.Split(s, ",") {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			return nil, errors.New("the region list has an empty entry")
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 func ApplyMeIDPolicyMsg() ([]byte, error)  { return unit("apply_me_id_policy") }

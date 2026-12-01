@@ -216,11 +216,22 @@ func TreasuryActions() []TreasuryAction {
 			Params: []ActionParam{
 				{"require", "Require an ME ID", "bool", "When on, the treasury refuses to pay an address with no active ME ID."},
 				{"min_kyc", "Minimum KYC level (0 to 5)", "uint", "0 is none; 5 is the highest."},
+				{"regions", "Allowed ME regions (optional)", "text", "Comma-separated Hub region ids, e.g. me_earth,kenya. Empty means any region, and clears the list the treasury has now."},
 			},
 			Description: "Changes whether recipients need an ME ID on chain and at what KYC level. It waits the treasury's delay.", Timing: "Applies after the delay, by 'Apply ME ID policy'.",
 			Build: func(p map[string]any, _ string) ([]byte, error) {
-				if err := only(p, "require", "min_kyc"); err != nil {
+				if err := only(p, "require", "min_kyc", "regions"); err != nil {
 					return nil, err
+				}
+				var regions []string
+				if _, given := p["regions"]; given {
+					raw, err := stringParam(p, "regions")
+					if err != nil {
+						return nil, err
+					}
+					if regions, err = ParseRegions(raw); err != nil {
+						return nil, err
+					}
 				}
 				req, err := boolParam(p, "require")
 				if err != nil {
@@ -233,7 +244,7 @@ func TreasuryActions() []TreasuryAction {
 				if k > 5 {
 					return nil, errors.New("min_kyc must be between 0 and 5")
 				}
-				return ProposeMeIDPolicyMsg(req, uint8(k))
+				return ProposeMeIDPolicyRegionsMsg(req, uint8(k), regions)
 			}},
 		{Name: "apply-me-id-policy", Label: "Apply the pending ME ID policy", Description: "Puts the proposed policy into force once its delay has passed.", Timing: "Fails on chain until the delay has passed.", Build: none(ApplyMeIDPolicyMsg)},
 		{Name: "cancel-me-id-policy", Label: "Cancel the pending ME ID policy", Immediate: true, Description: "Drops a proposed policy change.", Timing: "Takes effect immediately.", Build: none(CancelMeIDPolicyMsg)},

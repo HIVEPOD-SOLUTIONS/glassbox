@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"cosmossdk.io/x/feegrant"
 	cosmossigning "cosmossdk.io/x/tx/signing"
 	wasmtypes "github.com/CosmWasm/wasmd/x/wasm/types"
 	"github.com/btcsuite/btcd/btcutil/bech32"
@@ -315,6 +316,7 @@ func verifyEnvelope(t *testing.T, txBytes []byte, c *chain.Client) *codectypes.A
 	cryptocodec.RegisterInterfaces(registry)
 	wasmtypes.RegisterInterfaces(registry)
 	banktypes.RegisterInterfaces(registry)
+	feegrant.RegisterInterfaces(registry)
 	if _, err := authtx.DefaultTxDecoder(codec.NewProtoCodec(registry))(txBytes); err != nil {
 		t.Fatalf("official TxDecoder: %v", err)
 	}

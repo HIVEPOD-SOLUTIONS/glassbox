@@ -530,7 +530,11 @@ fn the_policy_can_be_switched_on_through_the_delayed_admin_path() {
             .execute_contract(
                 Addr::unchecked("admin"),
                 m.treasury.clone(),
-                &ExecuteMsg::ProposeMeIdPolicy { require, min_kyc },
+                &ExecuteMsg::ProposeMeIdPolicy {
+                    require,
+                    min_kyc,
+                    allowed_regions: vec![],
+                },
                 &[],
             )
             .unwrap();
@@ -574,10 +578,94 @@ fn policy_proposals_are_admin_only() {
                 ExecuteMsg::ProposeMeIdPolicy {
                     require: false,
                     min_kyc: 0,
+                    allowed_regions: vec![],
                 },
             ),
             "only the admin",
         );
     }
     let _ = cfg_of(&t);
+}
+
+// ---- the region list ----
+
+fn json_did(addr: &str, region: &str) -> Vec<u8> {
+    format!(
+        r#"{{"info":{{"did":"1","address":"{addr}","pubkey":"","status":"DID_STATUS_ACTIVE","regionId":"{region}","kycLevel":"KYC_LEVEL_ONE","sub_account":""}}}}"#
+    )
+    .into_bytes()
+}
+
+fn set_policy(m: &mut M, regions: &[&str]) -> Result<(), String> {
+    m.app
+        .execute_contract(
+            Addr::unchecked("admin"),
+            m.treasury.clone(),
+            &ExecuteMsg::ProposeMeIdPolicy {
+                require: true,
+                min_kyc: 1,
+                allowed_regions: regions.iter().map(|s| s.to_string()).collect(),
+            },
+            &[],
+        )
+        .map_err(|e| format!("{e:#}"))?;
+    m.app.update_block(|b| b.time = b.time.plus_seconds(DAY));
+    m.app
+        .execute_contract(
+            Addr::unchecked("anyone"),
+            m.treasury.clone(),
+            &ExecuteMsg::ApplyMeIdPolicy {},
+            &[],
+        )
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(())
+}
+
+#[test]
+fn a_region_list_refuses_other_regions_and_the_refusal_leaves_the_case_payable() {
+    let mut m = build(false, None);
+    let ok = cases()
+        .into_iter()
+        .find(|c| c.name == "active_kyc3_min1")
+        .unwrap();
+    set_policy(&mut m, &["kenya"]).unwrap();
+    assert_eq!(cfg_of_m(&m).allowed_regions, vec!["kenya".to_string()]);
+
+    m.hub
+        .set(&ok.address, Reply::Bytes(json_did(&ok.address, "me_earth")));
+    expect_refused(&mut m, "case_1", "is not one this treasury pays");
+    // no money moved and the case was not spent
+    m.hub
+        .set(&ok.address, Reply::Bytes(json_did(&ok.address, "kenya")));
+    pay_case(&mut m, "case_1").unwrap();
+
+    // a new list replaces the old one; an empty list means any region again
+    set_policy(&mut m, &["me_earth"]).unwrap();
+    m.hub
+        .set(&ok.address, Reply::Bytes(json_did(&ok.address, "kenya")));
+    expect_refused(&mut m, "case_2", "is not one this treasury pays");
+    set_policy(&mut m, &[]).unwrap();
+    assert!(cfg_of_m(&m).allowed_regions.is_empty());
+    pay_case(&mut m, "case_2").unwrap();
+}
+
+#[test]
+fn a_malformed_region_list_is_refused_at_the_proposal() {
+    let mut m = build(false, None);
+    let many: Vec<String> = (0..17).map(|i| format!("r{i}")).collect();
+    let many_refs: Vec<&str> = many.iter().map(|s| s.as_str()).collect();
+    let long = "x".repeat(65);
+    for (list, why) in [
+        (vec![""], "1 to 64"),
+        (vec!["Kenya"], "1 to 64"),
+        (vec!["me earth"], "1 to 64"),
+        (vec![long.as_str()], "1 to 64"),
+        (vec!["kenya", "kenya"], "listed twice"),
+        (many_refs, "at most 16"),
+    ] {
+        let e = set_policy(&mut m, &list).unwrap_err();
+        assert!(e.contains(why), "{list:?}: {e}");
+    }
+    // nothing was left pending by the refusals
+    assert!(cfg_of_m(&m).pending_me_id_policy.is_none());
 }

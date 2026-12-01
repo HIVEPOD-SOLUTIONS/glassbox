@@ -76,6 +76,8 @@ pub struct PendingDelays {
 pub struct PendingMeIdPolicy {
     pub require: bool,
     pub min_kyc: u8,
+    #[serde(default)]
+    pub allowed_regions: Vec<String>,
     pub effective_at: u64,
 }
 
@@ -100,6 +102,8 @@ pub struct AdminState {
     pub require_me_id: bool,
     #[serde(default = "default_min_kyc")]
     pub min_kyc: u8,
+    #[serde(default)]
+    pub allowed_regions: Vec<String>,
     #[serde(default)]
     pub pending_reserve: Option<PendingReserve>,
     #[serde(default)]
@@ -127,6 +131,7 @@ impl Default for AdminState {
             pending_admin: None,
             require_me_id: false,
             min_kyc: DEFAULT_MIN_KYC,
+            allowed_regions: vec![],
             pending_reserve: None,
             pending_delays: None,
             pending_me_id_policy: None,
@@ -228,6 +233,47 @@ fn list_or_none(l: &[String]) -> String {
     } else {
         l.join(",")
     }
+}
+
+/// Region ids as the Hub writes them: lower case, no spaces. A list that is too long, has an empty,
+/// over-long or duplicate entry, or has anything but `a-z 0-9 _ -`, is refused rather than trimmed
+/// into something the admin did not write.
+/// An event attribute cannot be empty, so "no list" is written as "any".
+fn regions_attr(regions: &[String]) -> String {
+    if regions.is_empty() {
+        "any".to_string()
+    } else {
+        regions.join(",")
+    }
+}
+
+pub const MAX_REGIONS: usize = 16;
+
+fn normalize_regions(regions: Vec<String>) -> Result<Vec<String>, ContractError> {
+    if regions.len() > MAX_REGIONS {
+        return Err(ContractError::InvalidConfig(format!(
+            "at most {MAX_REGIONS} regions"
+        )));
+    }
+    let mut out: Vec<String> = Vec::with_capacity(regions.len());
+    for r in regions {
+        let ok = !r.is_empty()
+            && r.len() <= 64
+            && r.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
+        if !ok {
+            return Err(ContractError::InvalidConfig(format!(
+                "region {r:?} must be 1 to 64 characters of a-z, 0-9, _ or -"
+            )));
+        }
+        if out.contains(&r) {
+            return Err(ContractError::InvalidConfig(format!(
+                "region {r:?} is listed twice"
+            )));
+        }
+        out.push(r);
+    }
+    Ok(out)
 }
 
 fn check_kyc(min_kyc: u8) -> Result<(), ContractError> {
@@ -650,9 +696,14 @@ pub fn execute(
                 .add_attribute("delay_secs", p.delay_secs.to_string())
                 .add_attribute("sweep_delay_secs", p.sweep_delay_secs.to_string());
         }
-        AdminMsg::ProposeMeIdPolicy { require, min_kyc } => {
+        AdminMsg::ProposeMeIdPolicy {
+            require,
+            min_kyc,
+            allowed_regions,
+        } => {
             require_admin(&st, &info)?;
             check_kyc(min_kyc)?;
+            let allowed_regions = normalize_regions(allowed_regions)?;
             if st.pending_me_id_policy.is_some() {
                 return Err(ContractError::PendingExists("ME ID policy".into()));
             }
@@ -660,10 +711,12 @@ pub fn execute(
             ev = event("propose_me_id_policy", &info.sender)
                 .add_attribute("require", require.to_string())
                 .add_attribute("min_kyc", min_kyc.to_string())
+                .add_attribute("allowed_regions", regions_attr(&allowed_regions))
                 .add_attribute("effective_at", at.to_string());
             st.pending_me_id_policy = Some(PendingMeIdPolicy {
                 require,
                 min_kyc,
+                allowed_regions,
                 effective_at: at,
             });
         }
@@ -682,10 +735,12 @@ pub fn execute(
             due(&env, p.effective_at)?;
             st.require_me_id = p.require;
             st.min_kyc = p.min_kyc;
+            st.allowed_regions = p.allowed_regions.clone();
             st.pending_me_id_policy = None;
             ev = event("apply_me_id_policy", &info.sender)
                 .add_attribute("require", p.require.to_string())
-                .add_attribute("min_kyc", p.min_kyc.to_string());
+                .add_attribute("min_kyc", p.min_kyc.to_string())
+                .add_attribute("allowed_regions", regions_attr(&p.allowed_regions));
         }
         // Deposit and Pay are routed by lib.rs and never reach here.
         AdminMsg::Deposit { .. } | AdminMsg::Pay { .. } => {

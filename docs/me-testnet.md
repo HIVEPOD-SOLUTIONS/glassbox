@@ -420,7 +420,7 @@ remove an anchor operator: propose `chain.UpdateOperatorsMsg` (immediate once ex
 `propose_reserve` event is the notice; it applies after `sweep_delay_secs`, when anyone sends `chainctl treasury apply-reserve`; `cancel-reserve`
 (admin) abandons it. A sweep proposed meanwhile still pays whichever reserve is current when it is executed.
 
-**Change the delays or the ME ID policy.** `propose-delays` / `propose-me-id-policy` as above; check `treasury status` for
+**Change the delays or the ME ID policy.** `propose-delays` / `propose-me-id-policy [--regions a,b]` as above; check `treasury status` for
 `pending_delays` / `pending_me_id_policy` and their `effective_at`.
 
 Fund the treasury with the contract's `Deposit` message (funds in `umec`): the treasury pays only from its own balance.
@@ -624,3 +624,60 @@ signed `treasury.admin` records. Two things only the real chain showed:
   the log record in: expires. Nothing was changed.` My live scripts had registered it with a 30-day expiry against the grant's 24 hours;
   they now use the grant's own expiry (`payout.expires_at` in the seed file). Register delegations with exactly what the grant says, or
   let `chainsync` do it.
+
+## What the Meta Earth docs and the `me-hub` source say we can use (read 2026-12-01)
+
+Read from docs.mec.me (26 pages) and the `openmetaearth/me-hub` source on GitHub. The source was read through a summarising
+fetch, so field lists and paths are reliable but behaviour descriptions are not verified against the Go. https://api-docs.mechain.io
+could not be reached. Where the docs and the live Hub disagreed, the live Hub won (units are 10^8 umec per MEC, not 10^6).
+
+**"ME Earth" is not a product.** The docs use Meta Earth (ME) for the chain and ecosystem. The product list is ME ID, ME Network,
+ME Pass and Meta Earth. Nothing about land, maps or a metaverse is documented.
+
+**ME ID**
+- Enums: `KycLevel` NONE..FIVE (0 to 5) and `DidStatus` INACTIVE or ACTIVE. No level has a documented meaning. The only use in the Hub
+  code is that level TWO or higher pays the inviter a reward, so `min_kyc` is whatever the issuer decided a level means.
+- There is no expiry field. Revocation is `kyc.Msg/Remove`, which sets the status to INACTIVE and clears the level and region; the
+  treasury already refuses anything but ACTIVE.
+- The DID `regionId` is marked unused in the proto, yet the live Hub fills it (`me_earth`). Regions are created on chain by a global
+  DAO member, and the id is the lower-cased name. The API's `ME_ID_REGIONS` list can restrict a programme to some regions; the
+  contract does not check it.
+- Issuing needs an issuer address with an active DID on the KYC service (`kyc.Msg/Approve`). Nothing in the docs lets a charity issue
+  IDs itself.
+
+**What a contract may ask the Hub** (`app/keepers/wasm_me_query.go`): exactly `/metaearth.did.Query/Did`, `/metaearth.wstaking.Query/Region`
+and `/metaearth.wstaking.Query/FixedDeposit`. DID by ME ID number, every `kyc` query (so sub-accounts) and bank or staking queries are
+not allowed. The only custom message is `multi_send` (one tx paying many addresses). There are no custom queries.
+
+**Gas paid by someone else.** The `feegrant` module is implemented and the fee handler uses it, so a grant from a charity account would let
+a recipient move funds without holding MEC. A DAO-managed free-gas account list also exists. The docs' "treasury-paid gas for
+contracts" is not implemented. For a single contract execute, 40% of the fee goes to the contract's creator.
+
+**ME Pass.** The docs and repos list no SDK, deep link, QR or connect protocol, WalletConnect, Keplr chain suggestion, or sign-in with
+ME ID. The wallet signs with Cosmos or Ethermint (EIP-712) keys. A sign-in or wallet connection needs the protocol from Meta Earth
+(support@mechain.io appears in their node guides).
+
+**Built from this (2026-12-01):**
+- **Regions in the treasury** (code 65). `propose-me-id-policy` takes `--regions a,b`: `Pay` then refuses a recipient whose ME ID belongs to
+  any other Hub region (`ME ID check failed: the recipient's ME ID region "x" is not one this treasury pays`). The list is part of the
+  delayed policy (same `delay_secs`, applied with `apply-me-id-policy`), at most 16 lower-case ids, and **proposing without `--regions`
+  clears the list**. The region comes from the same Hub answer as the status and level; an ID with no region is in no list.
+  `treasury status` shows `allowed_regions`. The API's `ME_ID_REGIONS` applies the same rule earlier, when an address is entered.
+- **Fee grants** (`chainctl feegrant grant|revoke`, `lib/chain/feegrant.go`). A grant from the funder account lets a recipient's
+  transactions be paid from it, up to a limit and until a date, without moving anything now: `--limit N` (at most `FEEGRANT_MAX_UMEC`,
+  which must be set) and `--expires-in` (at most 366 days), and nothing is sent without `--yes`. The Hub refuses a second grant to the
+  same grantee until the first is revoked. The message bytes are checked against the official feegrant types
+  (`lib/chain/interop/feegrant_test.go`). Whether a wallet, ME Pass included, lets its user name a fee granter is not documented.
+
+**Run live on the testnet (2026-12-01).** Code 65 was stored (tx `B434AE04…`, wasm sha256 `4e48c95c…`, 41.4M gas, 900,000 umec fee) and the
+treasury migrated to it (`5F4E1754…`); the balance (84,000,000 umec), the policy (`require_me_id`, `min_kyc` 1), the delays and the admin
+were unchanged and `allowed_regions` read as empty. Then: a policy listing only `kenya` was proposed and applied after the delay; a $2 payment
+to an address whose ME ID is in `me_earth` was **refused on chain** (`C71BD1A9…`: "the recipient's ME ID region "me_earth" is not one this
+treasury pays") and the treasury balance did not move. A policy listing `me_earth` was applied and the same $2 payment **succeeded**
+(`8048341090…`, 2,000,000 umec to the recipient), which shows the contract reads the real `regionId` from the Hub's JSON answer. The demo
+script's own "paid" check then failed (the gateway left the payout pending, the designed answer when it did not see inclusion in time); the
+chain shows the payment. The list was then cleared again with a third proposal. A fee grant of 100,000 umec from the deployer to the agent
+account was accepted (`2C56F037…`), read back from `/cosmos/feegrant/v1beta1/allowance/...` with the right limit and expiry, and revoked
+(`879D3757…`). Not tested: a transaction that actually uses the grant (our client does not set a fee granter, and no wallet's support is documented).
+
+**Not built, on purpose:** `multi_send` batching (it would skip the per-payout replay and cap checks).

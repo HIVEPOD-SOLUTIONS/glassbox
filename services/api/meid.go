@@ -25,6 +25,7 @@ import (
 //
 // The check is configuration, off unless ME_ID_REQUIRED=1:
 //
+//	ME_ID_REGIONS=a,b       only accept ME IDs of these Hub regions (the API checks it; the contract does not)
 //	ME_ID_REQUIRED=1        turn the check on (any other value than 1 or 0/empty is a startup error)
 //	ME_REST_URL             the ME REST endpoint; required when on, no default
 //	ME_ID_MIN_KYC           optional minimum, e.g. KYC_LEVEL_ONE; unset means "an active ME ID is enough"
@@ -63,6 +64,7 @@ type MEIDChecker struct {
 	RESTURL string
 	MinKYC  string // "" = no minimum beyond an active ME ID
 	minRank int
+	Regions []string // empty = any region; else the ME ID's region must be one of these (lower case)
 	HTTP    *http.Client
 }
 
@@ -86,8 +88,10 @@ func (e *meIDError) Error() string { return e.msg }
 func MEIDFromEnv(getenv func(string) string) (*MEIDChecker, error) {
 	switch strings.TrimSpace(getenv("ME_ID_REQUIRED")) {
 	case "", "0":
-		if getenv("ME_ID_MIN_KYC") != "" {
-			return nil, errors.New("ME_ID_MIN_KYC is set but ME_ID_REQUIRED is not 1: refusing to ignore it (the ME ID check would silently be off)")
+		for _, k := range []string{"ME_ID_MIN_KYC", "ME_ID_REGIONS"} {
+			if getenv(k) != "" {
+				return nil, fmt.Errorf("%s is set but ME_ID_REQUIRED is not 1: refusing to ignore it (the ME ID check would silently be off)", k)
+			}
 		}
 		return nil, nil
 	case "1":
@@ -109,6 +113,15 @@ func MEIDFromEnv(getenv func(string) string) (*MEIDChecker, error) {
 			return nil, fmt.Errorf("ME_ID_MIN_KYC %q is not a known level (known: KYC_LEVEL_NONE, KYC_LEVEL_ONE, KYC_LEVEL_TWO, KYC_LEVEL_THREE, KYC_LEVEL_FOUR, KYC_LEVEL_FIVE)", min)
 		}
 		c.MinKYC, c.minRank = min, rank
+	}
+	if raw := strings.TrimSpace(getenv("ME_ID_REGIONS")); raw != "" {
+		for _, r := range strings.Split(raw, ",") {
+			r = strings.ToLower(strings.TrimSpace(r))
+			if r == "" {
+				return nil, errors.New("ME_ID_REGIONS has an empty entry (a stray comma would leave a region unchecked)")
+			}
+			c.Regions = append(c.Regions, r)
+		}
 	}
 	return c, nil
 }
@@ -263,6 +276,17 @@ func (c *MEIDChecker) judge(info MEIDInfo) *meIDError {
 		}
 		if rank < c.minRank {
 			return &meIDError{meIDRefused, "The ME ID for this address has not completed enough identity verification to receive a payout. Complete your ME identity verification, then enter the address again."}
+		}
+	}
+	if len(c.Regions) > 0 {
+		ok := false
+		for _, r := range c.Regions {
+			if strings.EqualFold(info.RegionID, r) {
+				ok = true
+			}
+		}
+		if !ok {
+			return &meIDError{meIDRefused, "The ME ID for this address belongs to a region this programme does not serve."}
 		}
 	}
 	return nil

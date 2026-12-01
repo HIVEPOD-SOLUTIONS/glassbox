@@ -74,7 +74,7 @@ var tokenHashRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // run executes one subcommand. Everything it needs comes in as arguments; it writes the result to out.
 func run(ctx context.Context, args []string, getenv func(string) string, out, errOut io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Fprint(errOut, usage, adminUsage, deployUsage, fundUsage)
+		fmt.Fprint(errOut, usage, adminUsage, deployUsage, fundUsage, feegrantUsage)
 		if len(args) == 0 {
 			return errors.New("a subcommand is required")
 		}
@@ -92,6 +92,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out, er
 		return runMultisig(ctx, rest, getenv, out, errOut)
 	case "fund":
 		return runFund(ctx, rest, getenv, out, errOut)
+	case "feegrant":
+		return runFeegrant(ctx, rest, getenv, out, errOut)
 	case "treasury", "anchor", "delegations":
 		return runAdmin(ctx, cmd, rest, getenv, out, errOut)
 	}

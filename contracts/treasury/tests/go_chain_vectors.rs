@@ -956,6 +956,17 @@ fn go_built_pausers_reserve_delays_and_me_id_policy_messages() {
         "cancel_me_id_policy"
     ));
     assert!(tconfig(&e).require_me_id);
+    // the same policy with a region list, written by Go
+    assert!(tconfig(&e).allowed_regions.is_empty());
+    sexec(&mut e, &admin, "propose_me_id_policy_regions").unwrap();
+    advance(&mut e, 3600);
+    sexec(&mut e, &attacker, "apply_me_id_policy").unwrap();
+    let c = tconfig(&e);
+    assert_eq!(
+        c.allowed_regions,
+        vec!["me_earth".to_string(), "kenya".to_string()]
+    );
+    assert_eq!(c.min_kyc, 1);
 }
 
 #[test]
