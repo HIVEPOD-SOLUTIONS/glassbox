@@ -178,7 +178,7 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 		for rows.Next() {
 			var did string
 			if rows.Scan(&did) == nil {
-				if err := a.ledger.RegisterSigner(ctx, did); err != nil {
+				if err := a.ledger.RegisterSigner(ctx, did, []string{"rule.publish"}); err != nil {
 					log.Printf("could not register staff signer with the log: %v", err)
 				}
 			}

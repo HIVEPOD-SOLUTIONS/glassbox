@@ -106,9 +106,10 @@ func (c *LogClient) do(ctx context.Context, method, path string, in, out any) er
 	return nil
 }
 
-// RegisterSigner allows a DID (for example a staff member's) to sign records on the log.
-func (c *LogClient) RegisterSigner(ctx context.Context, did string) error {
-	return c.do(ctx, http.MethodPost, "/v1/signers", map[string]string{"did": did}, nil)
+// RegisterSigner allows a DID (for example a staff member's) to sign records of the given types on the
+// log, and only those. The types are required: the log refuses a registration that names none.
+func (c *LogClient) RegisterSigner(ctx context.Context, did string, types []string) error {
+	return c.do(ctx, http.MethodPost, "/v1/signers", map[string]any{"did": did, "types": types}, nil)
 }
 
 // Entries lists entries from index `from`, optionally filtered.

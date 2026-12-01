@@ -67,7 +67,7 @@ func main() {
 
 	// The log must accept the lead's key before the lead signs a rule.
 	lc := lib.NewLogClient(lib.EnvOr("LOG_URL", "http://localhost:8081"), internal)
-	check(lc.RegisterSigner(ctx, lead.DID))
+	check(lc.RegisterSigner(ctx, lead.DID, []string{"rule.publish"}))
 
 	// Draft and publish the rule, signed by the programme lead's own key.
 	raw, err := os.ReadFile(filepath.Join(lib.EnvOr("SPECS_DIR", "../../specs"), "rules", "emergency-rent-v3.json"))

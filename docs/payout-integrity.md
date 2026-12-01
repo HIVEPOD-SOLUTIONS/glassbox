@@ -112,9 +112,7 @@ the operational code, found more. Fixed, with tests (each mutation-checked where
   refuse the resume the same way. Both need a person.
 - **A database that already holds non-USD donations that funded payouts** computes a smaller pool after the currency
   fix (donations in other currencies are recorded but not counted; there is no FX conversion of gifts).
-- **The log accepts any record type from any allowed signer**, and `INTERNAL_TOKEN` can register a signer. The public
-  figures the API serves do not read the log, and the browser's recomputation flags a difference, but the explorer
-  views can be poisoned. A role-to-type binding would fix it.
+- **Closed: the log binds each signer to the record types it may append** (see "Role-to-type binding" below).
 - **Raw `chainctl` commands send immediately** (no `--yes`, no chain-id check except through the signature): a wrong
   `ME_*` variable signs on whatever network it names. `deploy`, `store-code` and the live scripts do gate.
 - **Single keys on the testnet** (one address is the CosmWasm admin and the delegations admin of the testnet
@@ -123,3 +121,18 @@ the operational code, found more. Fixed, with tests (each mutation-checked where
 - Smaller: payout-provider secrets are not in the Terraform; the rules engine rounds with a float product
   (`math.Round(amt*100)/100`, identical in the browser preview) rather than decimal half-up; Paystack confirmation
   does not require a currency.
+
+## Role-to-type binding in the log (closed)
+Before, the log accepted any record type from any allowed signer, and `INTERNAL_TOKEN` could register a signer, so a
+compromised service key or token could put a forged `payout.sent` or `donation.received` in the explorer views.
+Now (`services/log/signers.go`, `lib.RoleRecordTypes`, docs/kms.md "Which signers the log accepts"):
+- Every allowed signer carries a set of record types (`LOG_ALLOWED_SIGNERS=did=type|type,...`; the dev keys get their
+  role's types). An append of another type is refused with 403, nothing is appended, and the refusal is logged.
+  api: donation/appeal records; rules: `case.decision`; gateway: `agent.action`, `gateway.block`; payout: `payout.sent`;
+  anchor: `checkpoint.anchor`; chainsync: `treasury.admin`; charity root: delegations; staff: `rule.publish`.
+- `POST /v1/signers` requires `types`. The internal token can grant only `rule.publish` at runtime, so it can not mint a
+  `payout.sent` signer, and it can not widen a signer bound by configuration (409).
+- No default of "any type": a bare DID in `LOG_ALLOWED_SIGNERS` stops the service; a bare DID in an old `signers.txt`
+  is a signer bound to no types. `*` (any type) exists only as a dev opt-out and is refused unless `GLASSBOX_DEV_KEYS=1`.
+- Still true: a holder of a signer's own key can write that signer's types (the key is the authority), and the
+  API's public figures still do not read the log.

@@ -53,7 +53,7 @@ Do each step to completion before the next; each one has a place to stop and che
    block). Scan results are in ECR; decide what severity blocks a release.
 6. **Kubernetes** (`infra/k8s`). `aws eks update-kubeconfig`, create the namespace, install an Ingress controller (the manifest
    assumes ingress-nginx in namespace `ingress-nginx`) and cert handling, fill `config.yaml` from the `service_env` output, the
-   `did:key` values (`LOG_ALLOWED_SIGNERS`, `LOG_SIGNER_DID`), the wrapped ciphertexts, annotate each service account with its
+   `did:key` values (`LOG_ALLOWED_SIGNERS` as `did=type|type` bindings from the `log_allowed_signer_types` output, `LOG_SIGNER_DID`), the wrapped ciphertexts, annotate each service account with its
    `service_role_arns` entry (chainsync's ServiceAccount is already in `chainsync.yaml`; the other four are commented in
    `glassbox.yaml`: uncomment them and each `serviceAccountName`). Create `glassbox-secrets` from `secrets.example.yaml`'s
    instructions. Set the Postgres CIDR in `networkpolicy.yaml` to your `vpc_cidr`. `kubectl apply -k infra/k8s`. Leave

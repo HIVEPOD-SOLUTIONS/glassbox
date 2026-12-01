@@ -57,11 +57,26 @@ output "wrap_once_policy_arn" {
 }
 
 output "keyctl_did_commands" {
-  description = "Run these once (AWS_REGION set, an identity allowed kms:GetPublicKey) to get each Ed25519 key's did:key: the log's LOG_ALLOWED_SIGNERS and the anchor's LOG_SIGNER_DID come from them. The charity key is left out: CHARITY_DID is printed by keyctl wrap-charity-seed."
+  description = "Run these once (AWS_REGION set, an identity allowed kms:GetPublicKey) to get each Ed25519 key's did:key: the DIDs for the log's LOG_ALLOWED_SIGNERS (bind each to its record types: see the log_allowed_signer_types output) and the anchor's LOG_SIGNER_DID come from them. The charity key is left out: CHARITY_DID is printed by keyctl wrap-charity-seed."
   value = [
     for k in sort(keys(local.ed25519_keys)) :
     "go run glassbox/lib/kms/cmd/keyctl did --key ${aws_kms_alias.signing[k].name}" if k != "charity"
   ]
+}
+
+output "log_allowed_signer_types" {
+  description = "The record types each signing key may append. Write LOG_ALLOWED_SIGNERS as comma-separated <did>=<types joined by |> entries from this table (the DID from keyctl_did_commands; the charity DID from wrap-charity-seed). The log refuses any other type from that key, and refuses a bare DID."
+  value = {
+    api       = ["donation.received", "appeal.opened", "appeal.resolved"]
+    rules     = ["case.decision"]
+    gateway   = ["agent.action", "gateway.block"]
+    payout    = ["payout.sent"]
+    anchor    = ["checkpoint.anchor"]
+    chainsync = ["treasury.admin"]
+    inference = ["inference.receipt"]
+    publisher = ["model.manifest"]
+    charity   = ["delegation.grant", "delegation.revoke"]
+  }
 }
 
 output "keyctl_address_commands" {

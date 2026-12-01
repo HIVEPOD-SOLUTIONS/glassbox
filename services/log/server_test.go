@@ -18,7 +18,7 @@ func newTestServer(t *testing.T, dir string) (*Server, *lib.Signer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Server{log: l, allowed: map[string]bool{api.DID: true}, appendTk: "tok"}, api
+	return &Server{log: l, allowed: signerSet{api.DID: {"donation.received": true, "inference.receipt": true}}, appendTk: "tok"}, api
 }
 
 func post(t *testing.T, h http.Handler, rec lib.Record, token string) *httptest.ResponseRecorder {

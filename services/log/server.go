@@ -7,7 +7,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"glassbox/lib"
@@ -17,7 +19,9 @@ import (
 type Server struct {
 	log      *Log
 	mu       sync.RWMutex
-	allowed  map[string]bool // signer DIDs allowed to append
+	allowed  signerSet       // signer DID -> the record types it may append
+	fixed    map[string]bool // DIDs bound by configuration: runtime registration can not widen them
+	dev      bool            // GLASSBOX_DEV_KEYS=1: the "*" (any type) binding is accepted
 	appendTk string
 	// attestedTk is the credential only the API holds. An aws-nitro inference.receipt is appended
 	// only with it, because only the API can check the attestation document (the log never sees it).
@@ -29,16 +33,27 @@ type Server struct {
 	signers   string // file persisting signers registered at runtime ("" = memory only)
 }
 
-func (s *Server) isAllowed(did string) bool {
+// permits reports whether the signer is bound to the record type.
+func (s *Server) permits(did, typ string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.allowed[did]
+	return s.allowed.permits(did, typ)
 }
 
-// handleSigners lets the API register staff DIDs, so a named human can sign rule.publish records.
+func (s *Server) known(did string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.allowed[did]
+	return ok
+}
+
+// handleSigners lets the API register staff DIDs, so a named human can sign rule.publish records. The
+// request must name the record types the signer may append; none is refused, and only the types in
+// registrableTypes (rule.publish) can be granted at runtime. "*" is dev-only.
 func (s *Server) handleSigners(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		DID string `json:"did"`
+		DID   string   `json:"did"`
+		Types []string `json:"types"`
 	}
 	if !lib.ReadJSON(w, r, &in) {
 		return
@@ -47,10 +62,41 @@ func (s *Server) handleSigners(w http.ResponseWriter, r *http.Request) {
 		lib.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	types, err := parseTypes(in.Types, s.dev)
+	if err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, errDevOnly) {
+			code = http.StatusForbidden
+		}
+		log.Printf("log: refused to register signer %s: %v", in.DID, err)
+		lib.WriteError(w, code, err.Error())
+		return
+	}
+	if len(types) == 0 {
+		log.Printf("log: refused to register signer %s: no record types", in.DID)
+		lib.WriteError(w, http.StatusBadRequest, "types is required: name the record types this signer may append")
+		return
+	}
+	for t := range types {
+		if t != lib.AnyRecordType && !registrableTypes[t] && !s.dev {
+			log.Printf("log: refused to register signer %s for %s: not registrable at runtime", in.DID, t)
+			lib.WriteError(w, http.StatusForbidden, "record type "+t+" can not be granted by registration; bind it in LOG_ALLOWED_SIGNERS")
+			return
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.allowed[in.DID] {
-		s.allowed[in.DID] = true
+	if s.allowed == nil {
+		s.allowed = signerSet{}
+	}
+	switch {
+	case s.allowed.covers(in.DID, types):
+		// Already bound to at least these types: nothing to change.
+	case s.fixed[in.DID]:
+		log.Printf("log: refused to widen configured signer %s", in.DID)
+		lib.WriteError(w, http.StatusConflict, "this signer is bound by configuration to: "+typeList(s.allowed[in.DID])+"; registration can not widen it")
+		return
+	default:
 		if s.signers != "" {
 			f, err := os.OpenFile(s.signers, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 			if err != nil {
@@ -58,10 +104,16 @@ func (s *Server) handleSigners(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer f.Close()
-			fmt.Fprintln(f, in.DID)
+			var l []string
+			for t := range types {
+				l = append(l, t)
+			}
+			sort.Strings(l)
+			fmt.Fprintf(f, "%s=%s\n", in.DID, strings.Join(l, "|"))
 		}
+		s.allowed.add(in.DID, types)
 	}
-	lib.WriteJSON(w, http.StatusOK, map[string]string{"did": in.DID})
+	lib.WriteJSON(w, http.StatusOK, map[string]any{"did": in.DID, "types": strings.Split(typeList(s.allowed[in.DID]), ", ")})
 }
 
 func (s *Server) Routes() http.Handler {
@@ -87,8 +139,18 @@ func (s *Server) handleAppend(w http.ResponseWriter, r *http.Request) {
 	if !lib.ReadJSON(w, r, &rec) {
 		return
 	}
-	if !s.isAllowed(rec.Signer) {
+	if !s.known(rec.Signer) {
+		log.Printf("log: refused %s from unknown signer %s", rec.Type, rec.Signer)
 		lib.WriteError(w, http.StatusForbidden, "signer is not allowed to append to this log")
+		return
+	}
+	// An unknown type is not a binding question: Append rejects it as a bad record (400).
+	if lib.RecordTypes[rec.Type] && !s.permits(rec.Signer, rec.Type) {
+		s.mu.RLock()
+		bound := typeList(s.allowed[rec.Signer])
+		s.mu.RUnlock()
+		log.Printf("log: refused %s from signer %s: bound to %s", rec.Type, rec.Signer, bound)
+		lib.WriteError(w, http.StatusForbidden, "signer is not bound to record type "+rec.Type+" (allowed: "+bound+")")
 		return
 	}
 	if err := s.checkAttested(r, rec); err != nil {
