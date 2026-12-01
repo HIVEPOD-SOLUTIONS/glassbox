@@ -10,6 +10,7 @@ import { formatUsd, splitUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon, ClockIcon, InfoIcon } from "@/components/icons";
 import { DecisionAudit } from "@/components/decision-audit";
 import { RuleAudit } from "@/components/rule-audit";
+import { MeIdStatusLine, WalletHelp } from "./me-wallet";
 import { clearPrefill, loadPrefill, programFields, readAnswer, ruleFor, type FactField } from "@/lib/fact-fields";
 
 type Step = "describe" | "confirm" | "result";
@@ -211,6 +212,8 @@ export default function ApplyPage() {
                     Only if you want to be paid on chain. It is locked once your payment is approved, so check it carefully.
                   </span>
                 )}
+                <MeIdStatusLine address={wallet} />
+                <WalletHelp onUse={setWallet} />
               </label>
             )}
           </div>

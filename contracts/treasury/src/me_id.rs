@@ -16,15 +16,30 @@
 //! A contract reaches it with `QueryRequest::Stargate { path, data }` (sent here as hand-written
 //! JSON, see `stargate_request`). The Hub is said (by a
 //! third-party project, not by the Hub's documentation) to whitelist that path for contracts.
-//! The wire format below is checked against the published proto with the real protobuf library
-//! (see `lib/chain_vectors_test.go`, which writes the bytes `tests` consume) but has NOT been
-//! checked against the live Hub: nobody has called this query from a contract on the live chain.
+//! The protobuf wire format below is checked against the published proto with the real protobuf
+//! library (see `lib/chain_vectors_test.go`, which writes the bytes `tests` consume).
+//!
+//! **Observed on the live testnet Hub (2026-12-01):** the Hub does let a contract make this query,
+//! but wasmd returns a Stargate answer as JSON, not protobuf. The first live payment was refused
+//! with `unreadable DID answer: unsupported wire type 3`: the first byte, `{`, reads as protobuf
+//! field 15, wire type 3. `decode_response` therefore reads both: an answer starting with `{` is
+//! the JSON of `QueryDidResponse` (enums by name, as the Hub's REST endpoint shows), anything else
+//! is protobuf. The JSON reading is checked against the Hub's REST answer for a real ME ID; it has
+//! not yet been run from a contract on the chain (the deployed treasury still has the old parser).
+//!
+//! **Sub-accounts are not checked on chain.** An ETH-derived address can be bound to someone's ME ID
+//! (`MsgCreateSubAccount`) and has no ME ID of its own, so the query below says "DID not found" and
+//! the payment is refused. The Hub's `/metaearth.kyc.Query/SubAccountDid` would answer for it, but the
+//! live Hub does not allow contracts to call that path ("Unsupported query type", observed on the
+//! testnet 2026-12-01), so there is no way to verify a sub-account from inside the contract. A
+//! recipient with such a wallet needs to give their main ME address.
 //!
 //! Everything here FAILS CLOSED. The encoder and the parser are hand-written (no dependency, no
 //! allocation tricks), the parser never panics and never reads out of bounds, and any answer that
 //! is not exactly an active DID for exactly this address at or above the required level is an
 //! error that refuses the payment.
 
+use cosmwasm_schema::serde::Deserialize;
 use cosmwasm_std::{Binary, ContractResult, Empty, QuerierWrapper, SystemResult};
 
 use crate::ContractError;
@@ -55,6 +70,8 @@ pub enum DecodeError {
     BadUtf8 { field: u32 },
     EnumOutOfRange { field: u32 },
     NoInfo,
+    BadJson,
+    UnknownEnumName { field: u32 },
 }
 
 impl core::fmt::Display for DecodeError {
@@ -72,6 +89,13 @@ impl core::fmt::Display for DecodeError {
                 write!(f, "enum field {field} is out of range")
             }
             DecodeError::NoInfo => write!(f, "the response carries no DidInfo"),
+            DecodeError::BadJson => write!(f, "the JSON answer could not be read"),
+            DecodeError::UnknownEnumName { field } => {
+                write!(
+                    f,
+                    "enum field {field} has a name this contract does not know"
+                )
+            }
         }
     }
 }
@@ -192,8 +216,63 @@ fn parse_info(buf: &[u8], info: &mut DidInfo) -> Result<(), DecodeError> {
     Ok(())
 }
 
-/// `QueryDidResponse { info = 1 }`. Empty input, or a message without field 1, is `NoInfo`.
+/// The JSON of `QueryDidResponse`, as the Hub's wasm keeper returns a Stargate answer. Only the
+/// fields the contract uses are read (unknown ones are skipped). The enums are the proto3 JSON
+/// names; a missing field is the zero value, as in protobuf; a name or a shape not known here is
+/// refused, never guessed at.
+#[derive(Deserialize)]
+#[serde(crate = "cosmwasm_schema::serde")]
+struct JsonResponse {
+    info: Option<JsonInfo>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(crate = "cosmwasm_schema::serde", default)]
+struct JsonInfo {
+    did: String,
+    address: String,
+    status: String,
+    #[serde(rename = "kycLevel")]
+    kyc_level: String,
+}
+
+fn status_from_name(name: &str) -> Result<u64, DecodeError> {
+    match name {
+        "" | "DID_STATUS_INACTIVE" => Ok(0),
+        "DID_STATUS_ACTIVE" => Ok(STATUS_ACTIVE),
+        _ => Err(DecodeError::UnknownEnumName { field: 4 }),
+    }
+}
+
+fn kyc_from_name(name: &str) -> Result<u64, DecodeError> {
+    match name {
+        "" | "KYC_LEVEL_NONE" => Ok(0),
+        "KYC_LEVEL_ONE" => Ok(1),
+        "KYC_LEVEL_TWO" => Ok(2),
+        "KYC_LEVEL_THREE" => Ok(3),
+        "KYC_LEVEL_FOUR" => Ok(4),
+        "KYC_LEVEL_FIVE" => Ok(5),
+        _ => Err(DecodeError::UnknownEnumName { field: 6 }),
+    }
+}
+
+fn decode_json(buf: &[u8]) -> Result<DidInfo, DecodeError> {
+    let resp: JsonResponse = cosmwasm_std::from_json(buf).map_err(|_| DecodeError::BadJson)?;
+    let info = resp.info.ok_or(DecodeError::NoInfo)?;
+    Ok(DidInfo {
+        did: info.did,
+        address: info.address,
+        status: status_from_name(&info.status)?,
+        kyc_level: kyc_from_name(&info.kyc_level)?,
+    })
+}
+
+/// `QueryDidResponse { info = 1 }`, as JSON when the answer starts with `{` (what the live Hub
+/// sends) and as protobuf otherwise. Empty input, or a message without `info`, is `NoInfo`.
 pub fn decode_response(buf: &[u8]) -> Result<DidInfo, DecodeError> {
+    if buf.first() == Some(&b'{') {
+        return decode_json(buf);
+    }
     let mut pos = 0;
     let mut info = DidInfo::default();
     let mut seen = false;
@@ -240,8 +319,8 @@ pub fn check(
 ) -> Result<DidInfo, ContractError> {
     let raw = stargate_request(&encode_query(recipient));
     let bytes = match querier.raw_query(&raw) {
-        SystemResult::Err(e) => return Err(ContractError::MeIdQueryFailed(e.to_string())),
-        SystemResult::Ok(ContractResult::Err(e)) => return Err(ContractError::MeIdQueryFailed(e)),
+        SystemResult::Err(e) => return Err(query_failure(e.to_string())),
+        SystemResult::Ok(ContractResult::Err(e)) => return Err(query_failure(e)),
         SystemResult::Ok(ContractResult::Ok(b)) => b,
     };
     verify(&bytes, recipient, min_kyc)
@@ -271,9 +350,136 @@ pub fn verify(bytes: &[u8], recipient: &str, min_kyc: u8) -> Result<DidInfo, Con
     Ok(info)
 }
 
+/// The Hub's DID module reports an address with no ME ID as a query error, not as an empty answer:
+/// `codespace: did, code: 111` ("DID not found"; observed on the live testnet 2026-12-01). That is
+/// the answer "no ME ID", so it is refused as such; every other query failure stays a failed query.
+/// Either way the payment is refused.
+fn query_failure(msg: String) -> ContractError {
+    if msg.contains("codespace: did, code: 111") {
+        ContractError::MeIdNotFound
+    } else {
+        ContractError::MeIdQueryFailed(msg)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_did_is_no_me_id_and_every_other_query_error_is_a_failed_query() {
+        // the live Hub's wording, as the contract saw it in the first live refusal
+        assert!(matches!(
+            query_failure("codespace: did, code: 111: execute wasm contract failed".into()),
+            ContractError::MeIdNotFound
+        ));
+        assert!(matches!(
+            query_failure("Unsupported query type: Stargate queries are disabled".into()),
+            ContractError::MeIdQueryFailed(_)
+        ));
+        // another code in the same module is not "not found"
+        assert!(matches!(
+            query_failure("codespace: did, code: 112".into()),
+            ContractError::MeIdQueryFailed(_)
+        ));
+        assert!(matches!(
+            query_failure("codespace: kyc, code: 111".into()),
+            ContractError::MeIdQueryFailed(_)
+        ));
+    }
+
+    // The Hub's REST answer for a real ME ID (2026-12-01, read-only), which has the same JSON shape
+    // as the Stargate answer: this is the answer the first live payment could not read.
+    const LIVE_JSON: &str = r#"{"info":{"did":"2611255912050","address":"me1r7ssfwrhreafc8fvctqewntmgf42djdk7ldhuq","pubkey":"{\"@type\":\"/cosmos.crypto.secp256k1.PubKey\",\"key\":\"A9E0wO8B8qDvymhjRdzUnC8daZjn0DbfUzrhGjTnVcgu\"}","status":"DID_STATUS_ACTIVE","regionId":"me_earth","kycLevel":"KYC_LEVEL_TWO","sub_account":""}}"#;
+    const LIVE_ADDR: &str = "me1r7ssfwrhreafc8fvctqewntmgf42djdk7ldhuq";
+
+    #[test]
+    fn the_live_hubs_json_answer_is_read() {
+        let d = decode_response(LIVE_JSON.as_bytes()).unwrap();
+        assert_eq!(d.did, "2611255912050");
+        assert_eq!(d.address, LIVE_ADDR);
+        assert_eq!((d.status, d.kyc_level), (1, 2));
+        assert!(verify(LIVE_JSON.as_bytes(), LIVE_ADDR, 1).is_ok());
+        assert!(verify(LIVE_JSON.as_bytes(), LIVE_ADDR, 2).is_ok());
+    }
+
+    #[test]
+    fn json_answers_are_refused_for_the_same_reasons_as_protobuf_ones() {
+        let swap = |from: &str, to: &str| LIVE_JSON.replace(from, to);
+        // level below the minimum
+        assert!(matches!(
+            verify(LIVE_JSON.as_bytes(), LIVE_ADDR, 3),
+            Err(ContractError::MeIdKycTooLow {
+                level: 2,
+                required: 3
+            })
+        ));
+        // inactive
+        let inactive = swap("DID_STATUS_ACTIVE", "DID_STATUS_INACTIVE");
+        assert!(matches!(
+            verify(inactive.as_bytes(), LIVE_ADDR, 1),
+            Err(ContractError::MeIdNotActive)
+        ));
+        // an answer about some other address
+        assert!(matches!(
+            verify(LIVE_JSON.as_bytes(), "me1someoneelse", 1),
+            Err(ContractError::MeIdAddressMismatch { .. })
+        ));
+        // no info, null info
+        assert!(matches!(
+            verify(b"{}", LIVE_ADDR, 1),
+            Err(ContractError::MeIdNotFound)
+        ));
+        assert!(matches!(
+            verify(br#"{"info":null}"#, LIVE_ADDR, 1),
+            Err(ContractError::MeIdNotFound)
+        ));
+        // a name this contract does not know is never guessed at
+        for bad in [
+            swap("KYC_LEVEL_TWO", "KYC_LEVEL_NINE"),
+            swap("DID_STATUS_ACTIVE", "DID_STATUS_FROZEN"),
+            swap("KYC_LEVEL_TWO", "kyc_level_two"),
+        ] {
+            assert!(
+                matches!(
+                    verify(bad.as_bytes(), LIVE_ADDR, 1),
+                    Err(ContractError::MeIdMalformed(_))
+                ),
+                "{bad}"
+            );
+        }
+        // an enum sent as a number, truncated or garbled JSON, and trailing garbage
+        let numeric = swap(r#""kycLevel":"KYC_LEVEL_TWO""#, r#""kycLevel":2"#);
+        assert!(matches!(
+            verify(numeric.as_bytes(), LIVE_ADDR, 1),
+            Err(ContractError::MeIdMalformed(_))
+        ));
+        for cut in [1, 10, 40, LIVE_JSON.len() - 1] {
+            assert!(
+                verify(&LIVE_JSON.as_bytes()[..cut], LIVE_ADDR, 1).is_err(),
+                "cut at {cut}"
+            );
+        }
+        assert!(verify(b"{not json", LIVE_ADDR, 1).is_err());
+    }
+
+    #[test]
+    fn a_missing_status_or_level_reads_as_zero_and_is_refused() {
+        let no_status = r#"{"info":{"did":"1","address":"me1x"}}"#;
+        assert!(matches!(
+            verify(no_status.as_bytes(), "me1x", 1),
+            Err(ContractError::MeIdNotActive)
+        ));
+        let no_level = r#"{"info":{"did":"1","address":"me1x","status":"DID_STATUS_ACTIVE"}}"#;
+        assert!(matches!(
+            verify(no_level.as_bytes(), "me1x", 1),
+            Err(ContractError::MeIdKycTooLow {
+                level: 0,
+                required: 1
+            })
+        ));
+        assert!(verify(no_level.as_bytes(), "me1x", 0).is_ok());
+    }
 
     fn field_bytes(num: u32, v: &[u8]) -> Vec<u8> {
         let mut o = Vec::new();

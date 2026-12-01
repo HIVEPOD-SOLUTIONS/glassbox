@@ -123,6 +123,12 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if a.meID != nil {
 		log.Printf("api: ME ID check on (%s, minimum KYC %q)", a.meID.RESTURL, a.meID.MinKYC)
 	}
+	if a.meLookup, err = MEIDLookupFromEnv(os.Getenv); err != nil {
+		return nil, err
+	}
+	if a.meLookup != nil {
+		log.Printf("api: ME ID status lookup on (%s)", a.meLookup.RESTURL)
+	}
 	if err := a.initAttest(os.Getenv); err != nil {
 		return nil, err
 	}
@@ -171,6 +177,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/programs", h(a.programs))
 	mux.HandleFunc("GET /v1/rules", h(a.listRules))
 	mux.HandleFunc("GET /v1/treasury", h(a.treasury))
+	mux.HandleFunc("GET /v1/me-id/{address}", h(a.meIDStatus))
 	mux.HandleFunc("GET /track/{token}", h(a.track))
 	mux.HandleFunc("POST /v1/donations", h(a.createDonation))
 

@@ -180,6 +180,26 @@ the multisig is instantiated and there is no message to change them. The multisi
 fixed). `deployment.json` records it as `contracts.multisig`, `admin`, and `ME_MULTISIG_CONTRACT` in `env`. Members must be
 accounts that exist on chain (an address that has never been funded can still vote once it has been, but check each one).
 
+### ME ID in the app (API and apply page), and ME Pass
+
+Separate from the treasury's own check. With `ME_REST_URL` set, the API serves `GET /v1/me-id/{address}`: the status, KYC level and
+region of an address's ME ID, from the Hub's DID query, never the ID number or key. The apply page uses it to say, under the wallet
+field, whether the address has an ME ID ("ME ID found: active, level 2, region me_earth"). `ME_ID_REQUIRED=1` additionally refuses
+chain payouts to an address without one, as before.
+
+**Checked live against the testnet Hub (2026-12-01, read-only):** an address with an ME ID answers `200` with `status`, `kycLevel`
+and `regionId` (`me_earth`, the Hub's region id). An address with none answers **HTTP 500** with
+`{"code":2,"message":"codespace did code 111: DID not found"}`, not 404; the API treats exactly that body as "no ME ID" and any other
+error as "could not check" (fail closed). The first version of the check would have shown a person with no ME ID as "unavailable".
+The hub also refused a connection once during testing; the lookup then says it could not check and accepts nothing.
+
+**ME Pass** is Meta Earth's own wallet and ME ID app. Its public documentation lists no SDK, deep link or sign-in protocol, so there
+is no integration beyond a link to it (docs.mec.me names https://www.mec.me/en-US/me-pass as the download) and the standard account
+format below. **Wallets made in the browser** (apply page, "Make a wallet here") use that standard: BIP39 phrase, BIP44 path
+`m/44'/118'/0'/0/0`, secp256k1, bech32 `me`. The phrase is made in the browser and never sent anywhere. The derivation is pinned to
+an independent Go implementation (`lib/chain/wallet_vector_test.go` and `web/src/lib/wallet.test.ts` share vectors). Not checked:
+that ME Pass restores the same address from the same phrase.
+
 ### ME ID (`treasury.require_me_id`)
 
 With `require_me_id` true, `Pay` asks the Hub's DID module whether the recipient has an ME ID before it sends anything:
@@ -189,12 +209,50 @@ a `DidInfo` for exactly that address with `status` ACTIVE and `kycLevel` at leas
 contracts, an empty or unparsable answer, an address mismatch, a missing `DidInfo`, an inactive DID, a level below the minimum.
 The policy can be changed after deployment with `propose-me-id-policy` (after `delay_secs`).
 
+**First live run (2026-12-01): the Hub answers the contract's query, in JSON.** The policy was proposed (tx `C960F2F9…`), applied
+(`335C2AE5…`) and a $2 payment to an address with an ME ID was sent through the gateway. The treasury refused it on chain
+(tx `6CE94C0A…`): `ME ID check failed: unreadable DID answer: unsupported wire type 3`. So the Hub does let a contract make the
+query, but wasmd returns a Stargate answer as JSON, and the deployed contract's parser only read protobuf (the first byte, `{`, is
+protobuf field 15, wire type 3). No payment was made; the policy was proposed off again (`B3F37D47…`) and applied after the delay.
+The source now reads both (`contracts/treasury/src/me_id.rs`, with the Hub's real REST answer as a test vector and a payment
+through the policy in `tests/me_id_tests.rs`).
+
+**Second live run, after the upgrade (2026-12-01): it works.** The new wasm (sha256 `d8648b2f…`) was stored as code 61 (tx `7B044EB8…`)
+and the treasury migrated 54 -> 61 (`B5A8DC3F…`) with its balance and settings unchanged. With the policy on (`5618982C…` proposed,
+`6D43C720…` applied), a $2 payment to an address with an ME ID (level 2) was **paid on chain** (`2902DF77…`, treasury
+90,000,000 -> 88,000,000 umec), and a $2 payment to an address with no ME ID was **refused by the contract** (`0F261974…`:
+`ME ID check failed: the DID query was refused or failed: codespace: did, code: 111`), the balance unmoved. That refusal says "query
+failed" rather than "no ME ID" because the Hub reports a missing DID as a query error (code 111). The policy was then proposed off
+again (`428F9349…`) and applied (`68A9C23A…`) after the delay. Not done: leaving it on (the values are testnet values, not ratified).
+
+**Third live run, after a second upgrade (2026-12-01).** The contract now refuses an address the Hub reports as `codespace: did, code: 111`
+as "the recipient has no ME ID" instead of a generic failed query. New wasm `14a9e372…` stored as code 62 (`F9B7603E…`), treasury migrated
+61 -> 62 (`411D9D3F…`). The policy was proposed on (`C7AF339F…`) and applied (`66A8F1D8…`) and **left on** at `min_kyc` 1 (testnet value, not
+ratified; it can be proposed off again, which waits `delay_secs`). Checked live on code 62 with the policy on: a payment to an address with no
+ME ID was refused with `ME ID check failed: the recipient has no ME ID` (`82EE766C…`), and a $2 payment to an ME ID holder was paid
+(`8D795A9F…`, treasury 88,000,000 -> 86,000,000 umec).
+
+The staff cases table shows each case's wallet state ("ME ID active, level 2, me_earth", "No ME ID", "No wallet") from the API's
+`wallet` field, which the API fills from the Hub (concurrently, cached for 60 s). The address itself is never sent to the staff page; a Hub
+that cannot be reached shows "ME ID could not be checked", never "No ME ID".
+
+**Sub-accounts (2026-12-01).** An ETH-derived address can be bound to someone's ME ID (`MsgCreateSubAccount`); it has no ME ID of
+its own, so the Hub's DID query by address says "DID not found". The Hub's REST has a separate lookup
+(`/metaearth/kyc/QuerySubAccountDidResponse?sub_account=`, answer: `address` = the MAIN account, `sub_account` = the one asked about;
+"not a sub-account" is HTTP 500 `failed to get DID by sub-account`, both shapes checked live and against the Meta Earth JS SDK's source),
+and the API uses it when the main lookup finds nothing: the apply page and the staff table say "linked sub-account". **A positive answer
+was not checked live** (no sub-account bound to an ME ID was available). **The contract cannot do the same**: I added the sub-account
+query to the treasury (`/metaearth.kyc.Query/SubAccountDid`, code 63) and a live payment showed the Hub refuses it for contracts
+(`Unsupported query type: '/metaearth.kyc.Query/SubAccountDid' path is not ...`, tx `63F11EAE…`), so that change was taken out again
+(code 64, the final source, same behaviour as 62: checked live, a payment to an address with no ME ID refused with "the recipient has no ME ID" (`072F1D86…`), a $2 payment to an ME ID holder paid (`A7AACA64…`, treasury 86,000,000 -> 84,000,000)). A sub-account is therefore refused for payouts at both layers, with the API telling the
+recipient to use their main ME address, instead of being accepted by the API and failing on chain.
+
 **What is and is not verified.** The protobuf encoding and the hand-written parser are checked against bytes produced by the
 real Go protobuf runtime from the published definitions (`github.com/openmetaearth/me-hub`, `proto/metaearth/did/query.proto`
 and `did.proto`, retrieved 2026-11-27), including the proto3 rule that a zero field is absent on the wire, unknown
-fields, truncation and garbage. **It is NOT verified against the live Hub.** That the Hub whitelists
-`/metaearth.did.Query/Did` for contracts is stated by a third-party project (leash-id), not by anything this repository
-could check, and nobody has called that query from a contract on the live chain. On the in-process chain (stock wasmd, no
+fields, truncation and garbage. **The protobuf reading is not what the live Hub sends (see above).** That the Hub whitelists
+`/metaearth.did.Query/Did` for contracts was first stated by a third-party project (leash-id); the live run above confirms the Hub
+answers it from a contract. On the in-process chain (stock wasmd, no
 DID module) a treasury that requires an ME ID refuses every payment with `Unsupported query type: Stargate queries are disabled`
 and a treasury that does not require it pays as before. **Before switching it on in a real deployment, deploy with it off, then
 propose the policy on a testnet treasury and send one payment to a recipient with an ME ID.** If the Hub refuses the query, every

@@ -13,6 +13,7 @@ import type { LogEntry } from "@/lib/demo-data";
 import { getRules, getTreasury, recentEntries, type PublishedRule, type Treasury } from "@/lib/api";
 import { staffCall, type StaffMember } from "@/lib/staff";
 import { formatTs, formatUsd } from "@/lib/format";
+import { walletLabel } from "@/lib/me";
 import { LogAudit } from "@/components/log-audit";
 import { StaffAudit } from "@/components/staff-audit";
 
@@ -171,7 +172,7 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>Case</th><th>Status</th><th>Decision</th><th>Identity</th><th /></tr>
+                <tr><th>Case</th><th>Status</th><th>Decision</th><th>Identity</th><th>Wallet</th><th /></tr>
               </thead>
               <tbody>
                 {cases.map((c) => (
@@ -180,6 +181,7 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
                     <td>{c.status}</td>
                     <td>{c.outcome ? `${c.outcome}${c.amount ? ` ${formatUsd(c.amount)}` : ""}` : "none yet"}</td>
                     <td>{c.identity_status}</td>
+                    <td className={`small ${walletLabel(c).tone === "warn" ? "status-warn" : walletLabel(c).tone === "ok" ? "status-ok" : ""}`}>{walletLabel(c).text}</td>
                     <td>
                       {c.identity_status !== "verified" && c.outcome === "approved" && can(staff, "reviewer", "program_lead", "admin") && (
                         <button className="btn btn-secondary btn-compact" onClick={() => act(() => staffCall(`/v1/applications/${c.case_id}/verify-identity`, "POST"))}>

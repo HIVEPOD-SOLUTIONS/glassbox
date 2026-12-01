@@ -762,9 +762,10 @@ func (a *App) reviewQueue(w http.ResponseWriter, r *http.Request, _ Staff) error
 
 func (a *App) listCases(w http.ResponseWriter, r *http.Request, _ Staff) error {
 	out := []map[string]any{}
+	var addrs []string // the payout address of out[i], "" for none; used only to look up ME IDs
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `SELECT ap.id, ap.program, ap.channel, ap.status, ap.created_at, r.identity_status,
-			COALESCE(d.outcome,''), COALESCE(d.amount,0)::float8, COALESCE(d.reason_code,'')
+			COALESCE(d.outcome,''), COALESCE(d.amount,0)::float8, COALESCE(d.reason_code,''), COALESCE(r.payout_address,'')
 			FROM applications ap JOIN recipients r ON r.id=ap.recipient_id LEFT JOIN decisions d ON d.application_id=ap.id
 			ORDER BY ap.created_at DESC LIMIT 200`)
 		if err != nil {
@@ -772,17 +773,35 @@ func (a *App) listCases(w http.ResponseWriter, r *http.Request, _ Staff) error {
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id, program, channel, status, ident, outcome, reason string
+			var id, program, channel, status, ident, outcome, reason, addr string
 			var at time.Time
 			var amt float64
-			if err := rows.Scan(&id, &program, &channel, &status, &at, &ident, &outcome, &amt, &reason); err != nil {
+			if err := rows.Scan(&id, &program, &channel, &status, &at, &ident, &outcome, &amt, &reason, &addr); err != nil {
 				return err
 			}
+			// The address itself is never sent to the staff page: only whether there is one (below)
+			// and, from the Hub, where its ME ID stands.
 			out = append(out, map[string]any{"case_id": id, "program": program, "channel": channel, "status": status, "created_at": at.UTC().Format(time.RFC3339),
-				"identity_status": ident, "outcome": outcome, "amount": amt, "reason_code": reason})
+				"identity_status": ident, "outcome": outcome, "amount": amt, "reason_code": reason, "has_wallet": addr != ""})
+			addrs = append(addrs, addr)
 		}
 		return rows.Err()
 	})
+	if err == nil {
+		var want []string
+		for _, ad := range addrs {
+			if ad != "" {
+				want = append(want, ad)
+			}
+		}
+		if states := a.walletStates(r.Context(), want); states != nil {
+			for i, ad := range addrs {
+				if st, ok := states[ad]; ok {
+					out[i]["wallet"] = st
+				}
+			}
+		}
+	}
 	lib.WriteJSON(w, http.StatusOK, out)
 	return err
 }

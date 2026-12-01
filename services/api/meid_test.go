@@ -26,6 +26,15 @@ type fakeME struct {
 	body   string
 	last   string // last request URI
 	calls  int
+
+	subStatus, subCalls int // the sub-account query's answer; 0 = not served (404)
+	subBody             string
+}
+
+func (f *fakeME) setSub(status int, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.subStatus, f.subBody = status, body
 }
 
 func (f *fakeME) set(status int, body string) {
@@ -39,13 +48,22 @@ func (f *fakeME) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	f.calls++
 	f.last = r.URL.RequestURI()
-	if r.URL.Path != "/metaearth/did/did" {
-		http.NotFound(w, r)
-		return
-	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(f.status)
-	w.Write([]byte(f.body))
+	switch r.URL.Path {
+	case "/metaearth/did/did":
+		w.WriteHeader(f.status)
+		w.Write([]byte(f.body))
+	case "/metaearth/kyc/QuerySubAccountDidResponse":
+		f.subCalls++
+		if f.subStatus == 0 { // a Hub that has no sub-account answer set: not there
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(f.subStatus)
+		w.Write([]byte(f.subBody))
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 func checker(t *testing.T, url, min string) *MEIDChecker {
@@ -208,5 +226,234 @@ func TestMEIDOversizedAnswerFailsClosed(t *testing.T) {
 	err := checker(t, srv.URL, "").Check(context.Background(), liveAddr)
 	if err == nil {
 		t.Fatal("oversized answer accepted")
+	}
+}
+
+func TestMEIDLookupFromEnv(t *testing.T) {
+	get := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if c, err := MEIDLookupFromEnv(get(map[string]string{})); c != nil || err != nil {
+		t.Fatalf("no ME_REST_URL must leave the lookup off: %v %v", c, err)
+	}
+	c, err := MEIDLookupFromEnv(get(map[string]string{"ME_REST_URL": "https://rest.example/"}))
+	if err != nil || c == nil || c.RESTURL != "https://rest.example" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if _, err := MEIDLookupFromEnv(get(map[string]string{"ME_REST_URL": "ftp://x"})); err == nil {
+		t.Error("a non-http URL must be a startup error")
+	}
+}
+
+func TestMEIDLookupReportsRegionAndNeverTheDID(t *testing.T) {
+	f := &fakeME{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := &MEIDChecker{RESTURL: srv.URL}
+	f.set(200, liveShape(liveAddr, "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO"))
+	info, err := c.Lookup(context.Background(), liveAddr)
+	if err != nil || !info.HasID || !info.Active || info.KYCLevel != "KYC_LEVEL_TWO" || info.RegionID != "me_earth" {
+		t.Fatalf("%+v %v", info, err)
+	}
+	f.set(200, liveShape(liveAddr, "DID_STATUS_FROZEN", "KYC_LEVEL_TWO"))
+	if info, _ := c.Lookup(context.Background(), liveAddr); !info.HasID || info.Active {
+		t.Errorf("an inactive ME ID is HasID and not Active: %+v", info)
+	}
+	f.set(404, `{"code":5,"message":"did not found"}`)
+	if info, err := c.Lookup(context.Background(), liveAddr); err != nil || info.HasID {
+		t.Errorf("not found is an answer, not an error: %+v %v", info, err)
+	}
+	// The live Hub's "no ME ID" answer: HTTP 500 with this exact body (observed 2026-12-01).
+	f.set(500, `{"code":2,"message":"codespace did code 111: DID not found","details":[]}`)
+	if info, err := c.Lookup(context.Background(), liveAddr); err != nil || info.HasID {
+		t.Errorf("the Hub's DID-not-found 500 is 'no ME ID': %+v %v", info, err)
+	}
+	for _, body := range []string{`oops`, `{"code":2,"message":"internal error"}`, `{"code":2,"message":"codespace did code 999: something else"}`, `{"message":"DID not found"}`} {
+		f.set(500, body)
+		if _, err := c.Lookup(context.Background(), liveAddr); err == nil {
+			t.Errorf("a Hub error (%s) must be an unavailable lookup, never 'no ME ID'", body)
+		}
+	}
+	f.set(200, liveShape("me1someoneelse00000", "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO"))
+	if _, err := c.Lookup(context.Background(), liveAddr); err == nil {
+		t.Error("an answer about another address must not count")
+	}
+}
+
+func TestMEIDStatusEndpoint(t *testing.T) {
+	f := &fakeME{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	get := func(a *App, addr string) (int, map[string]any) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /v1/me-id/{address}", h(a.meIDStatus))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/me-id/"+addr, nil))
+		var out map[string]any
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+	f.set(200, liveShape(liveAddr, "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO"))
+
+	// Not configured: an honest "unknown", and nothing was sent to any Hub.
+	if code, out := get(&App{}, liveAddr); code != 200 || out["configured"] != false || out["qualifies"] != true {
+		t.Errorf("unconfigured: %d %v", code, out)
+	}
+
+	// Lookup only (payouts do not require an ME ID): status shown, everyone qualifies.
+	look := &App{meLookup: &MEIDChecker{RESTURL: srv.URL}}
+	code, out := get(look, liveAddr)
+	if code != 200 || out["configured"] != true || out["required"] != false || out["has_id"] != true || out["active"] != true ||
+		out["kyc_level"] != "KYC_LEVEL_TWO" || out["region_id"] != "me_earth" || out["qualifies"] != true {
+		t.Errorf("lookup only: %d %v", code, out)
+	}
+	for _, leak := range []string{"did", "pubkey", "address"} {
+		if _, ok := out[leak]; ok {
+			t.Errorf("the reply must not carry %q", leak)
+		}
+	}
+
+	// Required with a minimum above this ID's level: shown, and it does not qualify.
+	req := checker(t, srv.URL, "KYC_LEVEL_THREE")
+	code, out = get(&App{meID: req, meLookup: req}, liveAddr)
+	if code != 200 || out["required"] != true || out["min_kyc"] != "KYC_LEVEL_THREE" || out["qualifies"] != false {
+		t.Errorf("required, too low: %d %v", code, out)
+	}
+
+	// A Hub outage is a 503, never "no ME ID".
+	f.set(500, "oops")
+	if code, _ := get(look, liveAddr); code != http.StatusServiceUnavailable {
+		t.Errorf("outage: %d", code)
+	}
+
+	// Anything that is not a plausible address is refused before any lookup; a non-me1 address is
+	// not forwarded to the Hub at all.
+	before := f.calls
+	if code, _ := get(look, "NOT_AN_ADDRESS"); code != http.StatusBadRequest {
+		t.Errorf("bad address: %d", code)
+	}
+	if code, out := get(look, "cosmos1abcdefghijkl"); code != 200 || out["configured"] != false {
+		t.Errorf("foreign prefix: %d %v", code, out)
+	}
+	if f.calls != before {
+		t.Error("an invalid or foreign address must not reach the Hub")
+	}
+}
+
+func TestMEIDCheckRefusesAnAddressTheHubSaysHasNoID(t *testing.T) {
+	f := &fakeME{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	f.set(500, `{"code":2,"message":"codespace did code 111: DID not found","details":[]}`)
+	out, msg := outcomeOf(t, checker(t, srv.URL, "").Check(context.Background(), liveAddr))
+	if out != meIDRefused || !strings.Contains(msg, "no ME ID") {
+		t.Errorf("a person with no ME ID must get the plain refusal, not 'unavailable': %v %q", out, msg)
+	}
+}
+
+// subShape is the sub-account answer the Meta Earth JS SDK reads: `address` is the MAIN account and
+// `sub_account` is the ETH-derived address that was asked about.
+func subShape(main, sub, status, kyc string) string {
+	return `{"info":{"did":"5010874248025","address":"` + main + `","pubkey":"k","status":"` + status + `","regionId":"me_earth","kycLevel":"` + kyc + `","sub_account":"` + sub + `"}}`
+}
+
+const subAddr = "me1z6y0zz3y8gj5tkn5lm2cqpw0lhzx8d7j3uyqe0"
+
+func TestMEIDLookupFallsBackToSubAccounts(t *testing.T) {
+	f := &fakeME{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := &MEIDChecker{RESTURL: srv.URL}
+	ctx := context.Background()
+	notFound := `{"code":2,"message":"codespace did code 111: DID not found","details":[]}`
+	f.set(500, notFound)
+
+	// bound sub-account: found, via the sub-account, level and region from the ID
+	f.setSub(200, subShape(liveAddr, subAddr, "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO"))
+	info, err := c.Lookup(ctx, subAddr)
+	if err != nil || !info.HasID || !info.Active || !info.ViaSubAccount || info.KYCLevel != "KYC_LEVEL_TWO" || info.RegionID != "me_earth" {
+		t.Fatalf("%+v %v", info, err)
+	}
+	// and it shows as a sub-account, which no payout rule accepts
+	if err := checker(t, srv.URL, "KYC_LEVEL_THREE").Check(ctx, subAddr); err == nil {
+		t.Error("a sub-account must be refused")
+	}
+	// ...except that a sub-account is never accepted for a payout: the contract cannot verify one
+	out, msg := outcomeOf(t, checker(t, srv.URL, "KYC_LEVEL_TWO").Check(ctx, subAddr))
+	if out != meIDRefused || !strings.Contains(msg, "main ME address") {
+		t.Errorf("a sub-account must be refused with advice to use the main address: %v %q", out, msg)
+	}
+
+	// an answer about a different sub-account is never evidence about this one
+	f.setSub(200, subShape(liveAddr, "me1someoneelse00000000", "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO"))
+	if _, err := c.Lookup(ctx, subAddr); err == nil {
+		t.Error("a sub-account answer for another address must not count")
+	}
+	// the main account's own address in the sub field is not a match either
+	f.setSub(200, `{"info":{"did":"1","address":"`+subAddr+`","status":"DID_STATUS_ACTIVE","kycLevel":"KYC_LEVEL_TWO"}}`)
+	if _, err := c.Lookup(ctx, subAddr); err == nil {
+		t.Error("a sub-account answer that does not name the sub-account must not count")
+	}
+
+	// the live Hub's "not a bound sub-account" answer, a Hub without the query, and a 404: no ME ID
+	for _, tc := range []struct {
+		status int
+		body   string
+	}{{500, `{"code":13,"message":"failed to get DID by sub-account","details":[]}`}, {501, `Not Implemented`}, {404, `{}`}, {0, ``}} {
+		f.setSub(tc.status, tc.body)
+		if info, err := c.Lookup(ctx, subAddr); err != nil || info.HasID {
+			t.Errorf("%d %s: %+v %v", tc.status, tc.body, info, err)
+		}
+	}
+	// any other sub-account failure is an unavailable lookup: the address may well be a sub-account
+	for _, tc := range []struct {
+		status int
+		body   string
+	}{{500, `oops`}, {500, `{"code":13,"message":"internal"}`}, {503, ``}, {200, `{garbage`}} {
+		f.setSub(tc.status, tc.body)
+		if _, err := c.Lookup(ctx, subAddr); err == nil {
+			t.Errorf("%d %s: a failed second query must not read as 'no ME ID'", tc.status, tc.body)
+		}
+	}
+
+	// a main-account ME ID never costs a sub-account query; a main-account outage never makes one
+	f.setSub(200, subShape(liveAddr, subAddr, "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO"))
+	f.mu.Lock()
+	f.subCalls = 0
+	f.mu.Unlock()
+	f.set(200, liveShape(liveAddr, "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO"))
+	if info, _ := c.Lookup(ctx, liveAddr); !info.HasID || info.ViaSubAccount {
+		t.Fatalf("%+v", info)
+	}
+	f.set(500, `oops`)
+	if _, err := c.Lookup(ctx, liveAddr); err == nil {
+		t.Fatal("main outage must be unavailable")
+	}
+	if f.subCalls != 0 {
+		t.Fatalf("no sub-account query expected, got %d", f.subCalls)
+	}
+}
+
+func TestMEIDStatusEndpointForASubAccount(t *testing.T) {
+	f := &fakeME{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	f.set(500, `{"code":2,"message":"codespace did code 111: DID not found","details":[]}`)
+	f.setSub(200, subShape(liveAddr, subAddr, "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO"))
+	get := func(a *App) map[string]any {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /v1/me-id/{address}", h(a.meIDStatus))
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/me-id/"+subAddr, nil))
+		var out map[string]any
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	// shown as a sub-account; when payouts need an ME ID it does not qualify, otherwise nothing is required
+	look := &App{meLookup: &MEIDChecker{RESTURL: srv.URL}}
+	if o := get(look); o["has_id"] != true || o["via_sub_account"] != true || o["qualifies"] != true {
+		t.Errorf("not required: %v", o)
+	}
+	req := checker(t, srv.URL, "")
+	if o := get(&App{meID: req, meLookup: req}); o["via_sub_account"] != true || o["qualifies"] != false {
+		t.Errorf("required: %v", o)
 	}
 }

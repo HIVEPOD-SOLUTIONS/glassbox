@@ -345,6 +345,46 @@ fn every_vector_case_through_pay() {
     }
 }
 
+/// The live Hub answers a contract's Stargate DID query with JSON, not protobuf (see me_id.rs).
+#[test]
+fn a_json_answer_pays_a_verified_recipient_and_refuses_the_rest() {
+    let json = |addr: &str, status: &str, kyc: &str| {
+        format!(
+            r#"{{"info":{{"did":"2611255912050","address":"{addr}","pubkey":"k","status":"{status}","regionId":"me_earth","kycLevel":"{kyc}","sub_account":""}}}}"#
+        )
+        .into_bytes()
+    };
+    let mut m = build(true, Some(2));
+    let who = m.recipient.to_string();
+    m.hub.set(
+        &who,
+        Reply::Bytes(json(&who, "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO")),
+    );
+    pay_case(&mut m, "case_1").unwrap();
+    assert!(is_paid(&m, "case_1"));
+    assert_eq!(
+        recipient_balance(&m),
+        Uint128::new(10 * 100 * UNITS_PER_CENT)
+    );
+
+    let mut m = build(true, Some(3));
+    let who = m.recipient.to_string();
+    m.hub.set(
+        &who,
+        Reply::Bytes(json(&who, "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO")),
+    );
+    expect_refused(&mut m, "case_1", "is below the required");
+
+    let mut m = build(true, Some(1));
+    let who = m.recipient.to_string();
+    m.hub.set(
+        &who,
+        Reply::Bytes(json("me1someoneelse", "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO")),
+    );
+    expect_refused(&mut m, "case_1", "");
+    assert!(!is_paid(&m, "case_1"));
+}
+
 #[test]
 fn the_default_minimum_is_kyc_level_one() {
     let cs = cases();
@@ -385,6 +425,19 @@ fn a_query_error_refuses_the_payment() {
         let e = pay_case(&mut m, "case_1").unwrap_err();
         assert!(format!("{:#}", e.root_cause()).contains(msg.split(':').next().unwrap()));
     }
+}
+
+/// The live Hub reports an address with no ME ID as a failed query (DID module, code 111). The
+/// refusal must say so in plain words, and no funds move.
+#[test]
+fn the_hubs_did_not_found_error_is_refused_as_no_me_id() {
+    let mut m = build(true, None);
+    m.hub.set(
+        m.recipient.as_str(),
+        Reply::Fail("codespace: did, code: 111".into()),
+    );
+    expect_refused(&mut m, "case_1", "the recipient has no ME ID");
+    assert!(!is_paid(&m, "case_1"));
 }
 
 #[test]

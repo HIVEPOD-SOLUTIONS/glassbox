@@ -10,6 +10,18 @@ export type CaseRow = {
   outcome: string;
   amount: number;
   reason_code: string;
+  /** Whether the recipient gave a payout wallet. The address itself is never sent to staff. */
+  has_wallet?: boolean;
+  /** Where the wallet's ME ID stands; absent when there is no wallet or ME ID lookup is off. */
+  wallet?: WalletState;
+};
+export type WalletState = {
+  state: "none" | "inactive" | "active" | "unknown" | "other_chain";
+  kyc_level?: string;
+  region_id?: string;
+  via_sub_account?: boolean;
+  /** Only when this deployment requires an ME ID for payouts. */
+  qualifies?: boolean;
 };
 export type Appeal = {
   id: string;

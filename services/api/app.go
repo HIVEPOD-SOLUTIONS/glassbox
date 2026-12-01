@@ -39,6 +39,8 @@ type App struct {
 	internalSrc *secrets.Source // INTERNAL_TOKEN, rotating when it comes from Secrets Manager
 	staffSrc    *secrets.Source // STAFF_TOKEN
 	meID        *MEIDChecker    // nil unless ME_ID_REQUIRED=1
+	meLookup    *MEIDChecker    // nil unless ME_REST_URL is set: shows ME ID status even when not required
+	meCache     meIDCache       // recent ME ID lookups, so staff lists do not re-ask the Hub
 	approvalTT  time.Duration
 	specsDir    string
 	authCfg     staffAuthConfig // STAFF_AUTH and session settings (staffauth.go)

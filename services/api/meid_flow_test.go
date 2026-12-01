@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -143,5 +144,89 @@ func TestMEIDRecheckedBeforePaying(t *testing.T) {
 	}
 	if status != "failed" || reason == nil || !strings.Contains(*reason, "ME ID") {
 		t.Fatalf("status %s reason %v", status, reason)
+	}
+}
+
+// Staff see where a case's wallet stands with ME ID, and never the address itself.
+func TestStaffCaseListShowsWalletStateButNotTheAddress(t *testing.T) {
+	e, f, _ := meEnv(t, "KYC_LEVEL_TWO")
+	e.publishRent()
+	answer(f, testAddr, "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO")
+	withWallet, _ := e.applyWith(&[]string{testAddr}[0])
+	withoutWallet, _ := e.applyWith(nil)
+
+	rows := e.list("/v1/cases", staffH("stf_rev"))
+	byID := map[string]map[string]any{}
+	for _, r := range rows {
+		byID[r["case_id"].(string)] = r
+	}
+	w := byID[withWallet]
+	if w["has_wallet"] != true {
+		t.Fatalf("has_wallet: %v", w)
+	}
+	st, _ := w["wallet"].(map[string]any)
+	if st["state"] != "active" || st["kyc_level"] != "KYC_LEVEL_TWO" || st["region_id"] != "me_earth" || st["qualifies"] != true {
+		t.Fatalf("wallet state: %v", w["wallet"])
+	}
+	if n := byID[withoutWallet]; n["has_wallet"] != false || n["wallet"] != nil {
+		t.Fatalf("a case with no wallet: %v", n)
+	}
+	// the address must not appear anywhere in the staff list
+	raw, _ := json.Marshal(rows)
+	if strings.Contains(string(raw), testAddr) {
+		t.Fatal("the payout address leaked into the staff case list")
+	}
+
+	// A Hub outage on the next look (after the cache expires) is "unknown", never "none", and the list still loads.
+	e.app.meCache = meIDCache{}
+	f.set(500, `oops`)
+	rows = e.list("/v1/cases", staffH("stf_rev"))
+	for _, r := range rows {
+		if r["case_id"] == withWallet {
+			if s, _ := r["wallet"].(map[string]any); s["state"] != "unknown" {
+				t.Fatalf("outage: %v", r["wallet"])
+			}
+		}
+	}
+}
+
+func TestWalletStatesCacheAndKinds(t *testing.T) {
+	f := &fakeME{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	a := &App{meLookup: &MEIDChecker{RESTURL: srv.URL}}
+	ctx := context.Background()
+	if (&App{}).walletStates(ctx, []string{liveAddr}) != nil {
+		t.Fatal("not configured: want nil")
+	}
+
+	f.set(200, liveShape(liveAddr, "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO"))
+	got := a.walletStates(ctx, []string{liveAddr, liveAddr, "cosmos1abcdefghijkl"})
+	if got[liveAddr]["state"] != "active" || got["cosmos1abcdefghijkl"]["state"] != "other_chain" {
+		t.Fatalf("%v", got)
+	}
+	if f.calls != 1 {
+		t.Fatalf("the same address twice and a foreign one must cost one Hub call, got %d", f.calls)
+	}
+	// a second look inside the cache window does not ask again
+	a.walletStates(ctx, []string{liveAddr})
+	if f.calls != 1 {
+		t.Fatalf("cached: want 1 call, got %d", f.calls)
+	}
+	// no ME ID (the live Hub's 500 body) and an outage
+	a.meCache = meIDCache{}
+	f.set(500, `{"code":2,"message":"codespace did code 111: DID not found","details":[]}`)
+	if s := a.walletStates(ctx, []string{liveAddr})[liveAddr]["state"]; s != "none" {
+		t.Fatalf("no ME ID: %v", s)
+	}
+	a.meCache = meIDCache{}
+	f.set(500, `oops`)
+	if s := a.walletStates(ctx, []string{liveAddr})[liveAddr]["state"]; s != "unknown" {
+		t.Fatalf("outage: %v", s)
+	}
+	// failures are not cached
+	f.set(200, liveShape(liveAddr, "DID_STATUS_ACTIVE", "KYC_LEVEL_TWO"))
+	if s := a.walletStates(ctx, []string{liveAddr})[liveAddr]["state"]; s != "active" {
+		t.Fatalf("recovery after an outage: %v", s)
 	}
 }
