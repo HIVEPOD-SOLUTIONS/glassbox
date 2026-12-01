@@ -685,4 +685,12 @@ chain shows the payment. The list was then cleared again with a third proposal. 
 account was accepted (`2C56F037…`), read back from `/cosmos/feegrant/v1beta1/allowance/...` with the right limit and expiry, and revoked
 (`879D3757…`). Not tested: a transaction that actually uses the grant (our client does not set a fee granter, and no wallet's support is documented).
 
+**Approval signing domain, live (2026-12-01).** Code 66 (the contract that signs its own address and the chain id into the approval bytes it
+checks; wasm sha256 `e266f900…72d3`, store tx `CC58EBD5…`) replaced code 65 on the live treasury by migration (`98947F32…`); the balance (82,000,000
+umec), `require_me_id`, `min_kyc`, delays and admin were unchanged. The API, with `ME_TREASURY_CONTRACT` and `ME_CHAIN_ID` set, signed a $2 approval
+for that chain and treasury, and the treasury paid it (`C6830745…`, 2,000,000 umec to the `me_earth` recipient). The demo script's own "paid"
+check again reported a failure although the payment is on chain (the gateway left the payout pending). Not run live: an approval for ANOTHER
+treasury or chain being refused (it is tested against the contract in `contracts/treasury/src/tests.rs` and the chain simulator). The OLD treasury
+(`me1um9dh…`, code 54 era, 10,000,000 umec, no admin) cannot be paid from by this API any more.
+
 **Not built, on purpose:** `multi_send` batching (it would skip the per-payout replay and cap checks).
