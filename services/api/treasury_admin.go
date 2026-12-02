@@ -121,6 +121,7 @@ func (a *App) treasuryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/treasury/catalog", a.staff(rolesAnyone, a.treasuryCatalog))
 	mux.HandleFunc("POST /v1/treasury/multisig-command", a.staff(rolesAdmin, a.multisigCommand))
 	mux.HandleFunc("GET /v1/cases/{id}/chain-check", a.staff(rolesAnyone, a.caseChainCheck))
+	mux.HandleFunc("GET /v1/cases/{id}/activity", a.staff(rolesAnyone, a.caseActivity))
 	mux.HandleFunc("GET /v1/treasury/actions", a.staff(rolesAnyone, a.listTreasuryActions))
 	mux.HandleFunc("POST /v1/treasury/actions", a.staff(rolesAdmin, a.createTreasuryAction))
 	mux.HandleFunc("POST /v1/treasury/actions/{id}/approve", a.staff(rolesAdmin, a.approveTreasuryAction))

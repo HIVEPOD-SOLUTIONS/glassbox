@@ -150,3 +150,10 @@ Other properties: challenges are single use and short lived; a rejected assertio
 * **Cross-replica rate limiting.** Limits are in memory per API replica; add a limit at the ingress for a hard guarantee.
 * **Step-up authentication** for sensitive actions (approving a payout, creating a delegation). Role checks apply; a fresh passkey touch is not demanded again.
 * **Real-authenticator and browser coverage.** The tests use a software authenticator (Go) and Chrome's virtual authenticator (Playwright). Safari, Firefox, hardware keys, and platform authenticators on phones are not exercised in CI.
+
+## Trying passkeys on your own machine
+
+`scripts/me-live-web.sh sim --passkeys` starts the local stack with `STAFF_AUTH=both`, relying party `localhost` and the site's origin, so
+staff can sign in with the shared token and enrol a passkey from the dashboard ("Add a passkey for me" creates a one-time link). The browser's own
+step needs an authenticator: a platform key, a security key, or a virtual authenticator in the browser's developer tools. Without one the
+enrolment link is created but the ceremony cannot finish.

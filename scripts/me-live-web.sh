@@ -5,6 +5,7 @@
 #   scripts/me-live-web.sh check         read-only: verifies the deployment, keys, balances and treasury funds
 #   scripts/me-live-web.sh run --yes     the chain rail: registers the payout delegation, then pays real testnet funds as you click
 #   add --reset-db to sim or run to empty the database first (asks you to type its name; see reset_db below)
+#   add --passkeys for passkey sign-in (alongside the shared token), and --mobile-sim to pay through the simulated mobile-money provider
 #
 # Needs DATABASE_URL (an EMPTY Postgres database), Node 18+, Go, curl, jq, and for the chain rail the same inputs as
 # scripts/me-live-demo.sh (read its header). Stays running until Ctrl-C. Not run by its author.
@@ -32,7 +33,17 @@ COMMIT;
 SQL
   echo "database reset" >&2
 }
-args=(); reset=0; for a in "$@"; do if [ "$a" = "--reset-db" ]; then reset=1; else args+=("$a"); fi; done
+# --passkeys: staff may sign in with a passkey (STAFF_AUTH=both: the shared token still works, so you can enrol one from the dashboard).
+#   WebAuthn needs a real authenticator (a platform key, a security key, or a browser's virtual authenticator); the relying party is localhost.
+# --mobile-sim: pay through the simulated mobile-money provider (PAYOUT_RAIL=simulated-async; it pays in US dollars) instead of the plain
+#   simulated rail, so a payout is first "waiting for the provider" and then paid, and the dashboard's Details panel shows the attempt.
+args=(); reset=0; passkeys=0; mobile=0
+for a in "$@"; do case "$a" in --reset-db) reset=1 ;; --passkeys) passkeys=1 ;; --mobile-sim) mobile=1 ;; *) args+=("$a") ;; esac; done
+if [ "$passkeys" = 1 ]; then export STAFF_AUTH=both WEBAUTHN_RP_ID=localhost WEBAUTHN_RP_NAME="Glassbox local" WEBAUTHN_ORIGINS="http://localhost:${WEB_PORT:-3000}"; fi
+if [ "$mobile" = 1 ]; then
+  export PAYOUT_RAIL=simulated-async CHAIN_PAYOUTS=0 PAYOUT_FX_AS_OF="$(date -u +%Y-%m-%dT%H:%M:%SZ)" PAYOUT_FX_RATES='{"KES":"129.50"}' \
+    PAYOUT_ROUTES='[{"prefix":"+254","provider":"simulated-async","currency":"KES","network":"SIM"}]'
+fi
 set -- ${args[@]+"${args[@]}"}; mode="${1:-}"
 # --reset-db drops the whole database, so a run that would be refused (no --yes) must not drop it first.
 if [ "$reset" = 1 ] && [ "$mode" = run ]; then case " $* " in *" --yes "*) ;; *) echo "--reset-db with run needs --yes too; nothing changed" >&2; exit 2 ;; esac; fi
@@ -41,7 +52,7 @@ case "$mode" in
   check) shift; exec "$root/scripts/me-live-demo.sh" check "$@" ;;
   run)   shift; export ME_LIVE_INNER="$root/scripts/me-live-web-run.sh"; exec "$root/scripts/me-live-demo.sh" run "$@" ;;
   sim)   : "${DATABASE_URL:?set DATABASE_URL to an empty Postgres database}"
-         export ME_LIVE_SIM=1 CHAIN_PAYOUTS=1 LOG_ATTESTED_TOKEN="${LOG_ATTESTED_TOKEN:-dev-attested}"
+         export ME_LIVE_SIM=1 CHAIN_PAYOUTS="${CHAIN_PAYOUTS:-1}" LOG_ATTESTED_TOKEN="${LOG_ATTESTED_TOKEN:-dev-attested}"
          exec "$root/scripts/with-stack.sh" "$root/scripts/me-live-web-run.sh" ;;
-  *) echo "usage: $0 sim | check | run --yes" >&2; exit 2 ;;
+  *) echo "usage: $0 sim [--passkeys] [--mobile-sim] | check | run --yes [--passkeys]" >&2; exit 2 ;;
 esac

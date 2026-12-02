@@ -308,3 +308,16 @@ summaries).
 - Tests: `services/gateway` (`mobile_*_test.go`, `payout_unit_test.go`, `lifecycle_it_test.go`) and
   `services/api/mobile_test.go`. The lifecycle tests need `TEST_DATABASE_URL`, `psql` and `go`; they build and
   start the real log and API.
+
+## Seeing a case's payout in the dashboard
+
+Every approved case on the dashboard has **Details**: the payout (amount, rail, status, transaction or provider reference), each provider
+attempt (provider, state in plain words, the local amount in the currency's own decimals, the exchange rate and its date, how many times it was
+checked, and the provider's receipt), and how often the applicant was texted. An attempt whose outcome is *unknown* is shown as "money may have
+moved, a person must check", never as failed, and a provider that contradicted a final answer is flagged. The view is read-only
+(`GET /v1/cases/{id}/activity`) and carries no phone number, name, wallet or message text: the SMS table keeps only when a text was sent.
+
+To try it without a provider, run the local stack with `scripts/me-live-web.sh sim --mobile-sim`: payouts then go through the simulated
+asynchronous provider, so a payout is first "waiting for the provider" and then paid. (The simulator pays in US dollars.) A staff endpoint to
+*resolve* an M-Pesa request that timed out is still not built: it would let a person mark a payout failed and free the pool, a double-payment
+path if they are wrong, so it needs a two-person design first.
