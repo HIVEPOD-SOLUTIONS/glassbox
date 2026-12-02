@@ -102,6 +102,7 @@ type Node struct {
 	codes           map[uint64]codeInfo
 	contracts       map[string]uint64 // address -> code id
 	smart           map[string]func(query []byte) ([]byte, error)
+	infos           map[string]ContractInfoFact
 	Queries         []string             // smart queries received, "<contract> <json>"
 	OnAccept        func(n *Node, tx Tx) // called under the lock after a transaction is accepted
 	// OldTreasury emulates a treasury instance deployed before Pay put case_id in the `wasm` event:
@@ -148,7 +149,7 @@ func newNode(addr, chainID, prefix, feeDenom, feeAmount string, gas uint64) *Nod
 	n := &Node{ChainID: chainID, Prefix: prefix, FeeDenom: feeDenom, FeeAmount: feeAmount, GasLimit: gas,
 		Accounts: map[string]*Account{}, pending: map[string]*pendingTx{},
 		UploadAccess: "Everybody", Balances: map[string]string{}, limits: map[string]limit{}, codes: map[uint64]codeInfo{},
-		contracts: map[string]uint64{}, smart: map[string]func([]byte) ([]byte, error){}}
+		contracts: map[string]uint64{}, smart: map[string]func([]byte) ([]byte, error){}, infos: map[string]ContractInfoFact{}}
 	if addr == "" {
 		n.Server = httptest.NewServer(http.HandlerFunc(n.serve))
 	} else {
@@ -187,6 +188,19 @@ func (n *Node) SetBalance(addr, denom, amount string) {
 }
 
 // SetSmart installs the answer to smart queries for a contract. The handler gets the query JSON.
+// ContractInfoFact is what the node reports for a contract's info.
+type ContractInfoFact struct {
+	CodeID                uint64
+	Creator, Admin, Label string
+}
+
+// SetContractInfo makes GET /cosmwasm/wasm/v1/contract/<address> answer with this info.
+func (n *Node) SetContractInfo(address string, f ContractInfoFact) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.infos[address] = f
+}
+
 func (n *Node) SetSmart(contract string, h func(query []byte) ([]byte, error)) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -290,6 +304,14 @@ func (n *Node) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"balance": map[string]any{"denom": denom, "amount": amt}})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/cosmwasm/wasm/v1/contract/") && strings.Contains(r.URL.Path, "/smart/"):
 		n.smartQuery(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/cosmwasm/wasm/v1/contract/"):
+		addr := strings.TrimPrefix(r.URL.Path, "/cosmwasm/wasm/v1/contract/")
+		info, ok := n.infos[addr] // serve already holds n.mu
+		if !ok {
+			writeJSON(w, 500, map[string]any{"code": 2, "message": "no such contract: " + addr})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"address": addr, "contract_info": map[string]any{"code_id": strconv.FormatUint(info.CodeID, 10), "creator": info.Creator, "admin": info.Admin, "label": info.Label}})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/cosmos/tx/v1beta1/txs/"):
 		n.lookup(w, strings.TrimPrefix(r.URL.Path, "/cosmos/tx/v1beta1/txs/"))
 	default:

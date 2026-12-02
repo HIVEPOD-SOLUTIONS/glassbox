@@ -9,6 +9,7 @@ import { RecordRow } from "@/components/record-row";
 import { StaffGate } from "@/components/staff-gate";
 import { PasskeysPanel } from "@/components/passkeys-panel";
 import { AwardControl, ConfirmButton } from "@/components/inline-actions";
+import { ChainCheckButton } from "@/components/chain-check";
 import { BlockIcon, CheckIcon } from "@/components/icons";
 import type { LogEntry } from "@/lib/demo-data";
 import { getRules, getTreasury, recentEntries, type PublishedRule, type Treasury } from "@/lib/api";
@@ -189,6 +190,7 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
                           Verify identity
                         </button>
                       )}
+                      {c.status === "paid" && c.has_wallet && <ChainCheckButton caseId={c.case_id} />}
                     </td>
                   </tr>
                 ))}

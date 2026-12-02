@@ -76,6 +76,8 @@ echo "  fees  every transaction: gas $ME_GAS_LIMIT, fee $ME_FEE_AMOUNT $ME_FEE_D
 # The services read these; the keys are exported into this process only and never printed.
 export PAYOUT_RAIL=me ANCHOR_CHAIN=me CHAIN_PAYOUTS=1
 export ME_TREASURY_CONTRACT="$treasury" ME_ANCHOR_CONTRACT="$anchor" ME_DELEGATIONS_CONTRACT="$deleg"
+# The multisig that holds the treasury's admin powers, when the deployment has one: the dashboard then shows who holds what and builds multisig commands.
+multisig="$(jq -r '.contracts.multisig.address // empty' "$dep")"; [ -n "$multisig" ] && export ME_MULTISIG_CONTRACT="$multisig"
 export ME_AGENT_KEY_HEX="$(cat "$keys/agent.hex")" ME_OPERATOR_KEY_HEX="$(cat "$keys/operator.hex")"
 export ME_LIVE_ADMIN_KEY_FILE="$keys/admin.hex" ME_LIVE_AGENT_ADDR="$agent_addr" ME_LIVE_RECIPIENT="$recipient"
 # The browser version also serves the dashboard's treasury controls (docs/treasury-controls.md): the API signs as the treasury administrator,

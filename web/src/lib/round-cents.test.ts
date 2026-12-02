@@ -18,10 +18,12 @@ describe("roundCents", () => {
   it("leaves non-finite numbers alone and fixes every whole-cent amount", () => {
     expect(roundCents(Number.NaN)).toBeNaN();
     expect(roundCents(Infinity)).toBe(Infinity);
+    const moved: number[] = [];
     for (let c = 0; c <= 200000; c++) {
       const x = c / 100;
-      expect(roundCents(x)).toBe(x);
+      if (roundCents(x) !== x) moved.push(x); // one assertion at the end: 200,000 expect() calls took half a minute
     }
+    expect(moved).toEqual([]);
   });
   it("handles exponent forms", () => {
     expect(roundCents(1.5e-9)).toBe(0);

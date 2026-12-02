@@ -49,8 +49,9 @@ type treasuryAdmin struct {
 	chain    treasuryChain
 	contract string
 	prefix   string
-	canSign  bool // false: no admin key is configured, so status can be read but nothing sent
-	selfOK   bool // TREASURY_ALLOW_SELF_APPROVAL=1: a lone administrator may approve their own request (development, single-admin charities)
+	canSign  bool   // false: no admin key is configured, so status can be read but nothing sent
+	multisig string // ME_MULTISIG_CONTRACT: the multisig that holds the admin powers, when there is one (read-only here: it is never signed for)
+	selfOK   bool   // TREASURY_ALLOW_SELF_APPROVAL=1: a lone administrator may approve their own request (development, single-admin charities)
 }
 
 // initTreasuryAdmin builds the controls from the environment, or returns nil when ME_TREASURY_CONTRACT is not set (the feature is
@@ -106,12 +107,20 @@ func initTreasuryAdmin(getenv func(string) string) (*treasuryAdmin, error) {
 	} else {
 		log.Printf("api: treasury controls read-only (no ME_TREASURY_ADMIN_KMS_KEY or ME_TREASURY_ADMIN_KEY_HEX) for %s", contract)
 	}
-	return &treasuryAdmin{chain: c, contract: contract, prefix: cfg.Bech32Prefix, canSign: hasKey, selfOK: selfOK}, nil
+	ms := strings.TrimSpace(getenv("ME_MULTISIG_CONTRACT"))
+	if ms != "" {
+		if err := chain.CheckBech32(ms, cfg.Bech32Prefix); err != nil {
+			return nil, fmt.Errorf("treasury controls: ME_MULTISIG_CONTRACT %w", err)
+		}
+	}
+	return &treasuryAdmin{chain: c, contract: contract, prefix: cfg.Bech32Prefix, canSign: hasKey, selfOK: selfOK, multisig: ms}, nil
 }
 
 func (a *App) treasuryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/treasury/chain", a.staff(rolesAnyone, a.treasuryChainStatus))
 	mux.HandleFunc("GET /v1/treasury/catalog", a.staff(rolesAnyone, a.treasuryCatalog))
+	mux.HandleFunc("POST /v1/treasury/multisig-command", a.staff(rolesAdmin, a.multisigCommand))
+	mux.HandleFunc("GET /v1/cases/{id}/chain-check", a.staff(rolesAnyone, a.caseChainCheck))
 	mux.HandleFunc("GET /v1/treasury/actions", a.staff(rolesAnyone, a.listTreasuryActions))
 	mux.HandleFunc("POST /v1/treasury/actions", a.staff(rolesAdmin, a.createTreasuryAction))
 	mux.HandleFunc("POST /v1/treasury/actions/{id}/approve", a.staff(rolesAdmin, a.approveTreasuryAction))
@@ -124,7 +133,7 @@ type onChainConfig struct {
 }
 
 func (t *treasuryAdmin) query(ctx context.Context, q string) (json.RawMessage, error) {
-	raw, err := t.chain.SmartQuery(ctx, t.contract, []byte(`{"`+q+`":{}}`))
+	raw, err := retryRead(ctx, func() ([]byte, error) { return t.chain.SmartQuery(ctx, t.contract, []byte(`{"`+q+`":{}}`)) })
 	if err != nil {
 		return nil, fmt.Errorf("the chain did not answer the %s query: %w", q, err)
 	}
@@ -155,6 +164,7 @@ func (a *App) treasuryChainStatus(w http.ResponseWriter, r *http.Request, _ Staf
 		out["signer_address"] = t.chain.Address()
 		out["signer_is_admin"] = cfg.Admin != nil && *cfg.Admin == t.chain.Address()
 	}
+	a.addAuthority(r.Context(), out, cfg)
 	if bal, err := t.query(r.Context(), "balance"); err == nil {
 		out["balance"] = bal
 	}

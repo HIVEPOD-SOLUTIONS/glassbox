@@ -65,3 +65,27 @@ duplicates, concurrent approvals sent once, chain failures) against a database w
 while paused, a resume approved by a second administrator, and the full delay path (propose a higher global cap, an early apply refused
 by the contract with `not effective until <time>`, an apply after the delay, then a tightening back). Each request's transaction hash and
 the contract's own answer are in the Requests list. Not tested: KMS signing of these transactions, and a browser test suite for the page.
+
+## Who holds the powers, and changing things through a multisig
+
+When the treasury's administrator is a multisig (docs/me-testnet.md, "Admin handover to a multisig"), set `ME_MULTISIG_CONTRACT` on the API.
+The treasury page then shows, read from the chain and never from the database:
+
+- **Who holds the powers**: the treasury's own administrator and its **code admin** (the account that may migrate the contract to any
+  code, bypassing every delay), each tagged when it is the multisig, plus the contract's code id. A badge says whether both are held by the
+  multisig.
+- **The multisig**: its threshold ("2 of 3"), its members and their weights, and its recent proposals with their status. An answer the page
+  cannot read is shown as "unknown", never invented.
+- **Change it through the multisig** (administrators): pick an action and its settings; the server builds the exact message the action
+  would send (the same builder and validation as the signing path) and prints the `chainctl multisig propose`, `vote` and `execute`
+  commands, each with a Copy button. **Nothing is sent from the page and the server never holds a member's key**: members run the
+  commands with their own keys, which is the point of handing the powers to a multisig.
+
+The API serves `GET /v1/treasury/chain` (now with `contract_info`, `admin_is_multisig` and `multisig`) and `POST /v1/treasury/multisig-command`
+(admin only; 503 without `ME_MULTISIG_CONTRACT`). The ME ID row also shows the treasury's `allowed_regions`.
+
+## Checking a payment against the chain
+
+On the dashboard, a paid case with a wallet has **Check on chain**. It asks the treasury what it recorded for that case
+(`GET /v1/cases/{id}/chain-check`) and compares it with the payout row: "On chain: $2.37 to me1r7ssfwr…7ldhuq. Matches the payout record.", or, never
+softened, that the amounts differ or that the treasury has no record. A chain that cannot be asked is an error, not "no payout".

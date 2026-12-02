@@ -7,6 +7,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { BlockIcon, CheckIcon, InfoIcon } from "@/components/icons";
 import { StaffGate } from "@/components/staff-gate";
+import { ActionFields } from "@/components/action-fields";
+import { AuthorityPanel, MultisigCommandBuilder } from "@/components/chain-authority";
 import { staffCall, type StaffMember } from "@/lib/staff";
 import { formatTs } from "@/lib/format";
 import { buildParams, emptyValues, formatDuration, formatMec, groupDigits, pendingChanges, STATUS_LABEL, type FormValues } from "@/lib/treasury";
@@ -90,6 +92,8 @@ function Controls({ staff, signOut }: { staff: StaffMember; signOut: () => void 
       )}
 
       <StatusPanel status={status} />
+      {status?.configured && <AuthorityPanel status={status} />}
+      {status?.configured && isAdmin && status.multisig && status.admin_is_multisig && <MultisigCommandBuilder catalog={catalog} />}
 
       {status?.configured && isAdmin && status.can_sign && status.controls_enabled && (
         <RequestForm catalog={catalog} busy={busy} onSubmit={(action, params, note) => act("request", () => staffCall<TreasuryActionRow>("/v1/treasury/actions", "POST", { action, params, note }))} />
@@ -176,7 +180,13 @@ function StatusPanel({ status }: { status: TreasuryChainStatus | null }) {
             <span>This treasury was deployed without admin controls, so none of the settings below can be changed. Redeploy it with an administrator set (docs/me-testnet.md).</span>
           </p>
         )}
-        {status.controls_enabled && !status.can_sign && (
+        {status.controls_enabled && !status.can_sign && status.admin_is_multisig && (
+          <p className="notice">
+            <InfoIcon />
+            <span>The administrator is a multisig, so a change is a proposal its members vote on. This page shows the treasury; build the proposal under &ldquo;Change it through the multisig&rdquo; below.</span>
+          </p>
+        )}
+        {status.controls_enabled && !status.can_sign && !status.admin_is_multisig && (
           <p className="notice">
             <InfoIcon />
             <span>This server has no treasury admin key, so it can show the treasury but not change it.</span>
@@ -193,6 +203,7 @@ function StatusPanel({ status }: { status: TreasuryChainStatus | null }) {
           <Row k="Delay for sweeps and reserve" v={formatDuration(c.sweep_delay_secs)} />
           <Row k="Reserve address" v={c.reserve ?? "none"} mono />
           <Row k="ME ID" v={c.require_me_id ? `required, KYC level ${c.min_kyc} or more` : "not required"} />
+          <Row k="ME ID regions" v={c.allowed_regions && c.allowed_regions.length ? c.allowed_regions.join(", ") : "any region"} />
           <Row k="Administrator" v={c.admin ?? "none"} mono />
           <Row k="Can pause" v={c.pausers.length ? c.pausers.join(", ") : "only the administrator"} mono />
         </dl>
@@ -263,19 +274,7 @@ function RequestForm({ catalog, busy, onSubmit }: { catalog: TreasuryActionDef[]
         <>
           <p className="small">{def.description}</p>
           <p className="caption">{def.immediate ? "Sent as soon as you submit." : "Waits here for a different administrator to approve it."} {def.timing}</p>
-          {def.params.map((p) => (
-            <label key={p.name} className="field">
-              <span className="label">{p.label}</span>
-              {p.kind === "bool" ? (
-                <input type="checkbox" checked={values[p.name] === true} onChange={(e) => setValues({ ...values, [p.name]: e.target.checked })} aria-label={p.label} />
-              ) : p.kind === "addresses" ? (
-                <textarea className="input mono" rows={2} value={String(values[p.name] ?? "")} onChange={(e) => setValues({ ...values, [p.name]: e.target.value })} aria-label={p.label} autoCapitalize="off" spellCheck={false} />
-              ) : (
-                <input className={`input ${p.kind === "address" || p.kind === "pubkey" ? "mono" : ""}`} inputMode={p.kind === "uint" ? "numeric" : undefined} value={String(values[p.name] ?? "")} onChange={(e) => setValues({ ...values, [p.name]: e.target.value })} aria-label={p.label} autoCapitalize="off" autoComplete="off" spellCheck={false} />
-              )}
-              {p.help && <span className="caption">{p.help}</span>}
-            </label>
-          ))}
+          <ActionFields def={def} values={values} setValues={setValues} />
           <label className="field">
             <span className="label">Note for the other administrator (optional)</span>
             <input className="input" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} aria-label="Note" />
