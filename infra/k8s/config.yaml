@@ -36,7 +36,7 @@ data:
   # ME_OPERATOR_KMS_KEY: alias/glassbox-me-operator      # ECC_SECG_P256K1 (anchor)
   # ME_AGENT_KMS_KEY: alias/glassbox-me-agent            # ECC_SECG_P256K1 (gateway)
   # LOG_ALLOWED_SIGNERS: <did>=<types> bindings, comma-separated, DIDs from `keyctl did` (docs/kms.md "Which signers the log accepts"). A bare DID is refused; "*" is refused outside dev.
-  #   did:key:<api>=donation.received|appeal.opened|appeal.resolved, did:key:<rules>=case.decision, did:key:<gateway>=agent.action|gateway.block, did:key:<payout>=payout.sent, did:key:<anchor>=checkpoint.anchor, did:key:<chainsync>=treasury.admin, <CHARITY_DID>=delegation.grant|delegation.revoke
+  #   did:key:<api>=donation.received|appeal.opened|appeal.resolved|payout.resolution, did:key:<rules>=case.decision, did:key:<gateway>=agent.action|gateway.block, did:key:<payout>=payout.sent, did:key:<anchor>=checkpoint.anchor, did:key:<chainsync>=treasury.admin, <CHARITY_DID>=delegation.grant|delegation.revoke
   # LOG_SIGNER_DID: <keyctl did for the log key>   CHARITY_DID: <DID printed by keyctl wrap-charity-seed>
   # AWS Secrets Manager (production; docs/kms.md "Shared secrets"). Uncomment, then REMOVE INTERNAL_TOKEN, STAFF_TOKEN and
   # DATABASE_URL from the Secret (a plaintext value is refused when this is on). Secret ids/ARNs are not secret.

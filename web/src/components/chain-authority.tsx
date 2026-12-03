@@ -5,7 +5,7 @@ import { BlockIcon, CheckIcon, InfoIcon } from "@/components/icons";
 import { ActionFields } from "@/components/action-fields";
 import { staffCall } from "@/lib/staff";
 import { buildParams, emptyValues, type FormValues } from "@/lib/treasury";
-import { describeThreshold, proposalsOf, shortAddr, votersOf } from "@/lib/multisig-view";
+import { describeThreshold, proposalCommands, proposalsOf, shortAddr, votersOf } from "@/lib/multisig-view";
 import type { MultisigCommand, TreasuryActionDef, TreasuryChainStatus } from "@/lib/treasury-types";
 
 type Configured = Extract<TreasuryChainStatus, { configured: true }>;
@@ -59,12 +59,23 @@ export function AuthorityPanel({ status }: { status: Configured }) {
             <p className="small">None.</p>
           ) : (
             <ul className="rows" aria-label="Multisig proposals">
-              {proposals.map((p) => (
-                <li key={p.id} className="row">
-                  <div className="row-main"><p className="row-title">#{p.id} {p.title}</p></div>
-                  <span className={`badge ${p.status === "executed" ? "badge-ok" : p.status === "rejected" ? "badge-bad" : "badge-warn"}`}>{p.status}</span>
-                </li>
-              ))}
+              {proposals.map((p) => {
+                const cmd = proposalCommands(ms.contract, p);
+                const text = cmd.vote ?? cmd.execute;
+                return (
+                  <li key={p.id} className="row" style={{ flexWrap: "wrap" }}>
+                    <div className="row-main"><p className="row-title">#{p.id} {p.title}</p></div>
+                    <span className={`badge ${p.status === "executed" ? "badge-ok" : p.status === "rejected" ? "badge-bad" : "badge-warn"}`}>{p.status}</span>
+                    {text && (
+                      <details style={{ flexBasis: "100%" }}>
+                        <summary className="caption">{cmd.vote ? "How a member votes" : "How to execute it"}</summary>
+                        <p className="mono" style={{ fontSize: 12, wordBreak: "break-all", margin: "4px 0" }} data-testid={`proposal-${p.id}-command`}>{text}</p>
+                        <p className="caption">Run with the chain settings and your own member key (ME_ADMIN_KEY_HEX). Nothing is sent from this page, and no key is ever entered here.</p>
+                      </details>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
           {ms.errors && ms.errors.length > 0 && <p className="status status-error"><BlockIcon size={14} />Part of the multisig could not be read: {ms.errors.join("; ")}</p>}

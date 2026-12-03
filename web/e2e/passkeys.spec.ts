@@ -110,8 +110,10 @@ test("the staff member signs in with the passkey alone, signs out and in again, 
   // Revoking the passkey ends the session and the passkey no longer works.
   const panel = page.locator("section", { has: page.locator("#passkeys") });
   await expect(panel.getByRole("list", { name: "Your passkeys" })).toContainText("Work laptop");
-  page.once("dialog", (d) => d.accept());
-  await panel.getByRole("button", { name: "Remove passkey Work laptop" }).click();
+  // The question is asked in place (a browser dialog is blocked in some browsers and silently does nothing).
+  await panel.getByRole("listitem").filter({ hasText: "Work laptop" }).getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(panel.getByRole("group", { name: /Remove the passkey "Work laptop"/ })).toBeVisible();
+  await panel.getByRole("button", { name: "Yes, remove" }).click();
   // The revoke call has finished once the panel's own reload is refused (this session just ended).
   await expect(panel.getByText(/You have no passkey yet/)).toBeVisible();
   await page.reload();

@@ -23,7 +23,8 @@
         "model.manifest",
         "inference.receipt",
         "checkpoint.anchor",
-        "treasury.admin"
+        "treasury.admin",
+        "payout.resolution"
       ]
     },
     "ts": { "type": "string", "format": "date-time" },

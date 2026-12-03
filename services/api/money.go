@@ -869,71 +869,9 @@ func (a *App) completePayout(w http.ResponseWriter, r *http.Request) error {
 	}
 	var finishedCents int64 // set when this call is what moved the payout to sent or failed
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
-		var decisionID, status, appID, program string
-		var amount float64
-		if err := tx.QueryRow(r.Context(), `SELECT p.decision_id, p.status, p.amount::float8, d.application_id, ap.program
-			FROM payouts p JOIN decisions d ON d.id=p.decision_id JOIN applications ap ON ap.id=d.application_id WHERE p.id=$1 FOR UPDATE OF p`, id).
-			Scan(&decisionID, &status, &amount, &appID, &program); err != nil {
-			return err
-		}
-		if status == "sent" {
-			return nil // idempotent
-		}
-		if status != in.Status { // a repeated "failed" updates the reason but is not news
-			finishedCents = cents(amount)
-		}
-		if in.Status == "failed" {
-			reason := in.Reason
-			if len(reason) > 300 {
-				reason = strings.ToValidUTF8(reason[:300], "")
-			}
-			_, err := tx.Exec(r.Context(), `UPDATE payouts SET status='failed', failure_reason=NULLIF($2,'') WHERE id=$1`, id, reason)
-			return err
-		}
-		if _, err := tx.Exec(r.Context(), `UPDATE payouts SET status='sent', tx_ref=$2, log_index=$3 WHERE id=$1`, id, in.TxRef, in.LogIndex); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(r.Context(), `UPDATE approvals SET used_at=now() WHERE decision_id=$1`, decisionID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(r.Context(), `UPDATE applications SET status='paid' WHERE id=$1`, appID); err != nil {
-			return err
-		}
-		rows, err := tx.Query(r.Context(), `SELECT d.id, (d.amount - COALESCE((SELECT SUM(al.amount) FROM allocations al WHERE al.donation_id=d.id),0))::float8
-			FROM donations d WHERE d.program=$1 AND d.currency=$2 ORDER BY d.created_at, d.id FOR UPDATE OF d`, program, poolCurrency)
-		if err != nil {
-			return err
-		}
-		type slot struct {
-			id  string
-			rem float64
-		}
-		var slots []slot
-		for rows.Next() {
-			var s slot
-			if err := rows.Scan(&s.id, &s.rem); err != nil {
-				rows.Close()
-				return err
-			}
-			slots = append(slots, s)
-		}
-		rows.Close()
-		left := cents(amount)
-		for _, s := range slots {
-			if left <= 0 {
-				break
-			}
-			take := min(left, cents(s.rem))
-			if take <= 0 {
-				continue
-			}
-			if _, err := tx.Exec(r.Context(), `INSERT INTO allocations (id, charity_id, donation_id, payout_id, amount) VALUES ($1,$2,$3,$4,$5)`,
-				lib.NewID("alc"), a.charityID, s.id, id, float64(take)/100); err != nil {
-				return err
-			}
-			left -= take
-		}
-		return nil
+		var err error
+		finishedCents, err = a.finishPayoutTx(r.Context(), tx, id, in.Status, in.TxRef, in.LogIndex, in.Reason)
+		return err
 	})
 	if err != nil {
 		return err
@@ -944,6 +882,79 @@ func (a *App) completePayout(w http.ResponseWriter, r *http.Request) error {
 	}
 	lib.WriteJSON(w, http.StatusOK, map[string]string{"status": in.Status})
 	return nil
+}
+
+// finishPayoutTx moves a pending payout to sent or failed inside tx, with the accounting that goes with it: a
+// failed payout frees its approval and its pool; a sent one marks the approval used, the application paid and
+// draws the amount down from the donations. It returns the cents this call finished (0 when nothing changed:
+// the payout was already sent, or already failed and failed again). Everything that ends a payout, the
+// gateway's completion and a two-person resolution of a stuck one, goes through here.
+func (a *App) finishPayoutTx(ctx context.Context, tx pgx.Tx, id, newStatus, txRef string, logIndex *int64, reason string) (int64, error) {
+	var finished int64
+	var decisionID, status, appID, program string
+	var amount float64
+	if err := tx.QueryRow(ctx, `SELECT p.decision_id, p.status, p.amount::float8, d.application_id, ap.program
+			FROM payouts p JOIN decisions d ON d.id=p.decision_id JOIN applications ap ON ap.id=d.application_id WHERE p.id=$1 FOR UPDATE OF p`, id).
+		Scan(&decisionID, &status, &amount, &appID, &program); err != nil {
+		return 0, err
+	}
+	if status == "sent" {
+		return 0, nil // idempotent
+	}
+	if status != newStatus { // a repeated "failed" updates the reason but is not news
+		finished = cents(amount)
+	}
+	if newStatus == "failed" {
+		if len(reason) > 300 {
+			reason = strings.ToValidUTF8(reason[:300], "")
+		}
+		_, err := tx.Exec(ctx, `UPDATE payouts SET status='failed', failure_reason=NULLIF($2,'') WHERE id=$1`, id, reason)
+		return finished, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE payouts SET status='sent', tx_ref=$2, log_index=$3 WHERE id=$1`, id, txRef, logIndex); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE approvals SET used_at=now() WHERE decision_id=$1`, decisionID); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE applications SET status='paid' WHERE id=$1`, appID); err != nil {
+		return 0, err
+	}
+	rows, err := tx.Query(ctx, `SELECT d.id, (d.amount - COALESCE((SELECT SUM(al.amount) FROM allocations al WHERE al.donation_id=d.id),0))::float8
+			FROM donations d WHERE d.program=$1 AND d.currency=$2 ORDER BY d.created_at, d.id FOR UPDATE OF d`, program, poolCurrency)
+	if err != nil {
+		return 0, err
+	}
+	type slot struct {
+		id  string
+		rem float64
+	}
+	var slots []slot
+	for rows.Next() {
+		var s slot
+		if err := rows.Scan(&s.id, &s.rem); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		slots = append(slots, s)
+	}
+	rows.Close()
+	left := cents(amount)
+	for _, s := range slots {
+		if left <= 0 {
+			break
+		}
+		take := min(left, cents(s.rem))
+		if take <= 0 {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO allocations (id, charity_id, donation_id, payout_id, amount) VALUES ($1,$2,$3,$4,$5)`,
+			lib.NewID("alc"), a.charityID, s.id, id, float64(take)/100); err != nil {
+			return 0, err
+		}
+		left -= take
+	}
+	return finished, nil
 }
 
 // pendingApprovals lists signed, unspent, unexpired approvals so the payout agent can find work

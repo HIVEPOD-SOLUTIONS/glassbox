@@ -46,7 +46,7 @@ person must look) and nothing else changes. `unknown` is never retried blindly: 
 it. `initiated` that is older than the grace period (`PAYOUT_NOTFOUND_GRACE_SECONDS`, 600) and that the
 provider has no record of is failed, for the providers that can be asked by our own reference (MTN,
 Flutterwave, Paystack). M-Pesa cannot (see below), so an M-Pesa request that may not have been sent stays
-unknown and alerts for a person to resolve.
+unknown and alerts for a person to resolve (see "Resolving a payout the provider never answered").
 
 Unknown and pending payouts count against the period caps (the existing payout-context query sums `sent`
 and `pending`) and against the daily cap.
@@ -341,6 +341,46 @@ moved, a person must check", never as failed, and a provider that contradicted a
 (`GET /v1/cases/{id}/activity`) and carries no phone number, name, wallet or message text: the SMS table keeps only when a text was sent.
 
 To try it without a provider, run the local stack with `scripts/me-live-web.sh sim --mobile-sim`: payouts then go through the simulated
-asynchronous provider, so a payout is first "waiting for the provider" and then paid. (The simulator pays in US dollars.) A staff endpoint to
-*resolve* an M-Pesa request that timed out is still not built: it would let a person mark a payout failed and free the pool, a double-payment
-path if they are wrong, so it needs a two-person design first.
+asynchronous provider, so a payout is first "waiting for the provider" and then paid. (The simulator pays in US dollars.) A payout the
+provider never answers is settled by two people, below.
+
+## Resolving a payout the provider never answered (two people)
+
+A payout can sit in `unknown`: M-Pesa cannot be asked about a request by our own reference, a timeout leaves the outcome open, a provider's
+answers never settle it. It is never retried blindly, because the money may have moved, and the settlement worker keeps asking. When it cannot
+get an answer, a person finds out what happened (on the provider's own portal, with its support, on a bank statement) and records it. The danger
+is one-sided: calling a payout **failed** when the money did move frees its approval, so the payout agent pays again. So it takes two different
+people. The dashboard's "Payouts that need a person" panel (on `/charity`) does it, over these endpoints:
+
+| Endpoint | Who | What |
+|---|---|---|
+| `GET /v1/payouts/stuck` | any staff | payouts with an unknown request, or one open over 15 minutes, with whether each may be resolved yet and why not |
+| `GET /v1/payout-resolutions[?payout_id=]` | any staff | the most recent proposals and what became of them |
+| `POST /v1/payouts/{id}/resolutions` | admin or programme lead | propose: `outcome` (`failed` or `sent`), `checked_with`, `evidence_ref`, optional `note` |
+| `POST /v1/payout-resolutions/{id}/approve` | a **different** admin | carry it out |
+| `POST /v1/payout-resolutions/{id}/reject` | an admin, or whoever proposed it | decline or withdraw |
+
+The rules, all enforced by the API and not only the screen:
+
+- **Two different people.** The person who proposes cannot approve. `PAYOUT_RESOLVE_ALLOW_SELF_APPROVAL=1` lets one person do both, and only
+  with `GLASSBOX_DEV_KEYS=1`: the API refuses to start with it anywhere else. A charity with one administrator needs a programme lead to propose.
+- **Evidence.** `checked_with` is the provider's portal, its support, a bank statement, or the recipient. `evidence_ref` (6 to 120 printable
+  characters) is the provider's receipt, a ticket or a statement id. The recipient saying nothing arrived is **not** enough to call a payout
+  failed (the provider may still deliver it); it is enough to say money did arrive.
+- **Waiting.** Resolving opens `PAYOUT_RESOLVE_MIN_AGE_MINUTES` (60) after the provider request was sent, and
+  `PAYOUT_RESOLVE_PENDING_AFTER_HOURS` (24) for a request the provider still calls pending, so the settlement worker gets its chance first. A
+  request whose provider contradicted itself (the `conflict` flag) cannot be resolved until a person investigates.
+- **Pinned.** A proposal records the request's attempt, state and status word. If any changes before approval (a late callback, a new attempt),
+  approval is refused and it must be proposed again. A payout already `sent` cannot be resolved.
+- **Expiry.** A proposal nobody approves within `PAYOUT_RESOLVE_TTL_HOURS` (24) expires: its evidence goes stale. One proposal waits per payout.
+- **A record.** Approval appends a signed `payout.resolution` record (ids, outcome, how it was checked, the evidence reference, who proposed and who
+  approved; no phone number, name or amount) in the same transaction, so there is no resolution without a record. The API's log key is bound to
+  that type (`LOG_ALLOWED_SIGNERS`, docs/kms.md).
+- **The accounting is the normal one.** `failed` frees the approval and the pool, so the payout can be armed again with a new provider reference.
+  `sent` marks the approval used and the application paid and draws the pool down, with the evidence reference as the payout's reference. Both go
+  through the same code as the gateway's completion (`finishPayoutTx`).
+- **Notifications.** With NATS on (docs/nats.md), `alert.payout_resolution` is published when a proposal is made, applied or rejected, and
+  `payout.sent` or `payout.failed` when applied.
+
+If the provider later contradicts a resolved payout (money arrives after it was called failed), the request's `conflict` flag is set and the
+payout needs a person. That is why the evidence and the second person matter.

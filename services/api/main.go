@@ -154,6 +154,9 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 		log.Printf("api: ME ID check on (%s, minimum KYC %q)", a.meID.RESTURL, a.meID.MinKYC)
 	}
 	a.dev = os.Getenv("GLASSBOX_DEV_KEYS") == "1"
+	if a.resolve, err = resolveSettingsFromEnv(os.Getenv, a.dev); err != nil {
+		return nil, err
+	}
 	if a.approvalChainID, a.approvalTreasury, err = approvalDomainFromEnv(os.Getenv); err != nil {
 		return nil, err
 	}
@@ -260,6 +263,12 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/delegations", a.staff(rolesAdmin, a.createDelegation))
 	mux.HandleFunc("POST /v1/delegations/{id}/revoke", a.staff(rolesAdmin, a.revokeDelegation))
 	mux.HandleFunc("GET /v1/agent-actions", a.staff(rolesAnyone, a.listActions))
+	// Resolving a payout the provider never answered takes two people (payout_resolution.go).
+	mux.HandleFunc("GET /v1/payouts/stuck", a.staff(rolesAnyone, a.stuckPayouts))
+	mux.HandleFunc("GET /v1/payout-resolutions", a.staff(rolesAnyone, a.listPayoutResolutions))
+	mux.HandleFunc("POST /v1/payouts/{id}/resolutions", a.staff(rolesProposers, a.proposePayoutResolution))
+	mux.HandleFunc("POST /v1/payout-resolutions/{id}/approve", a.staff(rolesAdmin, a.approvePayoutResolution))
+	mux.HandleFunc("POST /v1/payout-resolutions/{id}/reject", a.staff(rolesProposers, a.rejectPayoutResolution))
 
 	// Staff sign-in: passkeys (STAFF_AUTH=passkey or both). See docs/passkeys.md.
 	mux.HandleFunc("GET /v1/auth/config", h(a.authConfig))

@@ -34,3 +34,15 @@ export function describeThreshold(raw: unknown): string {
 export function shortAddr(a: string): string {
   return a.length > 20 ? `${a.slice(0, 10)}…${a.slice(-6)}` : a;
 }
+
+/**
+ * The command a member runs for one proposal, with its id filled in (the same commands the request builder prints for a new one). An open
+ * proposal is voted on; one that has passed is executed by anyone; a finished or rejected one needs nothing. Nothing here sends anything:
+ * a member's key stays on their own machine.
+ */
+export function proposalCommands(contract: string, p: Proposal): { vote?: string; execute?: string } {
+  if (!Number.isInteger(p.id) || p.id < 0 || !contract) return {};
+  if (p.status === "open") return { vote: `chainctl multisig vote --contract ${contract} --proposal ${p.id} --vote yes --yes` };
+  if (p.status === "passed") return { execute: `chainctl multisig execute --contract ${contract} --proposal ${p.id} --yes` };
+  return {};
+}

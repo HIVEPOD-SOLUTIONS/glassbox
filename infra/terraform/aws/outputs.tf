@@ -75,7 +75,7 @@ output "keyctl_did_commands" {
 output "log_allowed_signer_types" {
   description = "The record types each signing key may append. Write LOG_ALLOWED_SIGNERS as comma-separated <did>=<types joined by |> entries from this table (the DID from keyctl_did_commands; the charity DID from wrap-charity-seed). The log refuses any other type from that key, and refuses a bare DID."
   value = {
-    api       = ["donation.received", "appeal.opened", "appeal.resolved"]
+    api       = ["donation.received", "appeal.opened", "appeal.resolved", "payout.resolution"]
     rules     = ["case.decision"]
     gateway   = ["agent.action", "gateway.block"]
     payout    = ["payout.sent"]

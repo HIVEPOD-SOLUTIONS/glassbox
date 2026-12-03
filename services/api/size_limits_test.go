@@ -66,6 +66,10 @@ func TestLargestRecordsFitKMSLimit(t *testing.T) {
 	r.Prev = hash
 	fitsKMS(t, "appeal.resolved", r)
 
+	// payout.resolution: every id at its longest, the evidence reference at its 120-character limit.
+	r = lib.NewRecord("payout.resolution", did, appID, payoutResolutionBody(lib.NewID("prs"), lib.NewID("pay"), appID, "failed", "provider_support", strings.Repeat("e", 120), "flutterwave", 99, lib.NewID("stf"), lib.NewID("stf")))
+	fitsKMS(t, "payout.resolution", r)
+
 	r = lib.NewRecord("donation.received", did, lib.NewID("don"), donationReceivedBody(lib.NewID("don"), 999999999.99, "ABCDE", longRule, strings.Repeat("a", 64)))
 	fitsKMS(t, "donation.received", r)
 

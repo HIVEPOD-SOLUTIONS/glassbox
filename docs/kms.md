@@ -203,7 +203,7 @@ logged. The binding per role:
 
 | signer | record types |
 |---|---|
-| api | `donation.received`, `appeal.opened`, `appeal.resolved` |
+| api | `donation.received`, `appeal.opened`, `appeal.resolved`, `payout.resolution` |
 | rules | `case.decision` |
 | gateway | `agent.action`, `gateway.block` |
 | payout | `payout.sent` |
@@ -368,6 +368,7 @@ signer on the fake, so a new field that grows a record fails CI). Measured maxim
 | `case.decision` (with human review and a previous leaf) | 1010 | `rule_id` and every reason code at most 64 characters (checked in `ParseRule`) |
 | `appeal.opened` / `appeal.resolved` | 418 / 655 | reason code (above); the appeal text is **not** in the record |
 | `donation.received` | 512 | currency 3 to 5 upper-case letters, amount capped |
+| `payout.resolution` | 655 | every id at its generated length, the evidence reference at most 120 characters (checked when the proposal is made) |
 | `delegation.grant` | 1781 | at most 32 tools of at most 32 characters (checked in `POST /v1/delegations`, 400 otherwise) |
 | `delegation.revoke` | 467 | fixed shape |
 | `agent.action` / `gateway.block` | 724 / 677 even for a 1 MiB tool name or `case_id` | the tool name and the subject, which come from the agent's request, are replaced by their SHA-256 when longer than 128 bytes (`boundedField`) |

@@ -67,6 +67,11 @@ function Detail({ a }: { a: CaseActivity }) {
           })}
         </ul>
       )}
+      {a.attempts.some((t) => t.state === "unknown") && (
+        <span className="small status-warn" style={{ display: "block", margin: "4px 0" }}>
+          The provider never gave a final answer. See &ldquo;Payouts that need a person&rdquo; further down this page.
+        </span>
+      )}
       <span className="caption" style={{ display: "block" }}>{messagesLine(a.messages, formatTs)}</span>
     </>
   );

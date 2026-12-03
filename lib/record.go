@@ -34,7 +34,7 @@ var RecordTypes = map[string]bool{
 	"delegation.grant": true, "delegation.revoke": true, "agent.action": true,
 	"gateway.block": true, "payout.sent": true, "appeal.opened": true,
 	"appeal.resolved": true, "model.manifest": true, "inference.receipt": true,
-	"checkpoint.anchor": true, "treasury.admin": true,
+	"checkpoint.anchor": true, "treasury.admin": true, "payout.resolution": true,
 }
 
 // AnyRecordType is the explicit, dev-only wildcard a log signer binding can carry. The log refuses it
@@ -46,7 +46,7 @@ const AnyRecordType = "*"
 // The charity root key signs delegations; the programme lead (and any registered staff key) signs
 // rule.publish; the rules key signs decisions.
 var RoleRecordTypes = map[string][]string{
-	RoleAPI:       {"donation.received", "appeal.opened", "appeal.resolved"},
+	RoleAPI:       {"donation.received", "appeal.opened", "appeal.resolved", "payout.resolution"},
 	RoleRules:     {"case.decision"},
 	RoleCharity:   {"delegation.grant", "delegation.revoke"},
 	RoleGateway:   {"agent.action", "gateway.block"},
