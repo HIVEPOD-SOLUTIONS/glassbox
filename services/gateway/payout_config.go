@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"strconv"
 	"strings"
@@ -253,10 +255,35 @@ func mpesaFromEnv(e railEnv) (Provider, error) {
 	if p.Base, err = e.baseURL("MPESA_BASE_URL", "https://sandbox.safaricom.co.ke", "https://api.safaricom.co.ke", p.Env); err != nil {
 		return nil, err
 	}
-	for _, f := range []struct {
+	// Sandbox only: the portal's own encrypted initiator password, for when the sandbox certificate cannot be
+	// found. It replaces the initiator password and the certificate; production never accepts it.
+	if p.PresetCredential, err = e.res.Optional(e.ctx, "MPESA_SECURITY_CREDENTIAL"); err != nil {
+		return nil, err
+	}
+	preset := p.PresetCredential.Value() != ""
+	if preset {
+		if p.Env != "sandbox" {
+			return nil, errors.New("MPESA_SECURITY_CREDENTIAL is only for MPESA_ENV=sandbox: production encrypts the initiator password with the production certificate (MPESA_CERT_PATH)")
+		}
+		if strings.TrimSpace(e.getenv("MPESA_CERT_PATH")) != "" || strings.TrimSpace(e.getenv("MPESA_CERT_PEM")) != "" || strings.TrimSpace(e.getenv("MPESA_CERT_PEM_SECRET_ID")) != "" {
+			return nil, errors.New("set either MPESA_SECURITY_CREDENTIAL or the certificate (MPESA_CERT_PATH), not both")
+		}
+		if raw, derr := base64.StdEncoding.DecodeString(p.PresetCredential.Value()); derr != nil || len(raw) < 128 {
+			return nil, errors.New("MPESA_SECURITY_CREDENTIAL is not an encrypted credential: copy the whole base64 value the portal's Generate Security Credential tool made")
+		}
+		log.Printf("gateway: M-Pesa uses MPESA_SECURITY_CREDENTIAL (sandbox only); production uses the certificate")
+	}
+	needs := []struct {
 		name string
 		dst  **secrets.Source
-	}{{"MPESA_CONSUMER_KEY", &p.ConsumerKey}, {"MPESA_CONSUMER_SECRET", &p.ConsumerSecret}, {"MPESA_INITIATOR_PASSWORD", &p.InitiatorPass}, {"MPESA_CALLBACK_SECRET", &p.CallbackSecret}} {
+	}{{"MPESA_CONSUMER_KEY", &p.ConsumerKey}, {"MPESA_CONSUMER_SECRET", &p.ConsumerSecret}, {"MPESA_CALLBACK_SECRET", &p.CallbackSecret}}
+	if !preset {
+		needs = append(needs, struct {
+			name string
+			dst  **secrets.Source
+		}{"MPESA_INITIATOR_PASSWORD", &p.InitiatorPass})
+	}
+	for _, f := range needs {
 		if *f.dst, err = e.secret(f.name); err != nil {
 			return nil, err
 		}
@@ -280,7 +307,9 @@ func mpesaFromEnv(e railEnv) (Provider, error) {
 		return nil, errors.New("MPESA_CALLBACK_SECRET must not contain / ? # or spaces (it is a URL path segment)")
 	}
 	var pemText string
-	if path := strings.TrimSpace(e.getenv("MPESA_CERT_PATH")); path != "" {
+	if preset {
+		// no certificate: the credential is already encrypted
+	} else if path := strings.TrimSpace(e.getenv("MPESA_CERT_PATH")); path != "" {
 		b, err := readFile(path)
 		if err != nil {
 			return nil, errors.New("MPESA_CERT_PATH cannot be read")
@@ -293,8 +322,10 @@ func mpesaFromEnv(e railEnv) (Provider, error) {
 		}
 		pemText = s.Value()
 	}
-	if p.Cert, err = ParseCert(pemText); err != nil {
-		return nil, fmt.Errorf("the M-Pesa certificate is unusable: %v", err)
+	if !preset {
+		if p.Cert, err = ParseCert(pemText); err != nil {
+			return nil, fmt.Errorf("the M-Pesa certificate is unusable: %v", err)
+		}
 	}
 	if p.AllowedNets, err = parseCIDRs(e.getenv("MPESA_CALLBACK_IPS")); err != nil {
 		return nil, err

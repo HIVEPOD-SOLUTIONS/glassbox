@@ -43,11 +43,15 @@ type MPesa struct {
 	InitiatorName  string
 	InitiatorPass  *secrets.Source
 	Cert           *rsa.PublicKey
-	CallbackBase   string // public base URL of this gateway, for ResultURL and QueueTimeOutURL
-	CallbackSecret *secrets.Source
-	AllowedNets    []*net.IPNet
-	HTTP           *http.Client
-	Now            func() time.Time
+	// PresetCredential, sandbox only (MPESA_SECURITY_CREDENTIAL): the encrypted initiator password that
+	// the Daraja portal's "Generate Security Credential" tool made, used as it is. Then InitiatorPass and
+	// Cert are not needed. Production always encrypts the password with the production certificate.
+	PresetCredential *secrets.Source
+	CallbackBase     string // public base URL of this gateway, for ResultURL and QueueTimeOutURL
+	CallbackSecret   *secrets.Source
+	AllowedNets      []*net.IPNet
+	HTTP             *http.Client
+	Now              func() time.Time
 
 	mu      sync.Mutex
 	token   string
@@ -125,6 +129,9 @@ func (p *MPesa) dropToken() { p.mu.Lock(); p.token = ""; p.mu.Unlock() }
 // securityCredential is the initiator password encrypted with the Safaricom public certificate
 // (RSA, PKCS#1 v1.5), base64 encoded.
 func (p *MPesa) securityCredential() (string, error) {
+	if p.PresetCredential != nil && p.PresetCredential.Value() != "" {
+		return p.PresetCredential.Value(), nil
+	}
 	ct, err := rsa.EncryptPKCS1v15(rand.Reader, p.Cert, []byte(p.InitiatorPass.Value()))
 	if err != nil {
 		return "", errors.New("could not encrypt the M-Pesa security credential")

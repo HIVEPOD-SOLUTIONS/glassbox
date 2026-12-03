@@ -128,7 +128,7 @@ every provider request), `PAYOUT_POLL_*` and `PAYOUT_NOTFOUND_GRACE_SECONDS` as 
 
 | Provider | Variables |
 |---|---|
-| M-Pesa | `MPESA_ENV`, `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, `MPESA_INITIATOR_NAME`, `MPESA_INITIATOR_PASSWORD`, `MPESA_CERT_PATH` or `MPESA_CERT_PEM`, `MPESA_CALLBACK_BASE_URL` (the gateway's public https URL), `MPESA_CALLBACK_SECRET` (24+ characters, a URL path segment), optional `MPESA_CALLBACK_IPS`, `MPESA_BASE_URL` |
+| M-Pesa | `MPESA_ENV`, `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, `MPESA_INITIATOR_NAME`, `MPESA_INITIATOR_PASSWORD`, `MPESA_CERT_PATH` or `MPESA_CERT_PEM`, `MPESA_CALLBACK_BASE_URL` (the gateway's public https URL), `MPESA_CALLBACK_SECRET` (24+ characters, a URL path segment), optional `MPESA_CALLBACK_IPS`, `MPESA_BASE_URL`. **Sandbox only:** `MPESA_SECURITY_CREDENTIAL` (the base64 value the Daraja portal's "Generate Security Credential" tool makes) replaces `MPESA_INITIATOR_PASSWORD` and the certificate, for when the sandbox certificate cannot be found. It is refused with `MPESA_ENV=production` and with a certificate set; production always encrypts the password with the production certificate. |
 | MTN MoMo | `MTN_ENV`, `MTN_TARGET_ENV`, `MTN_SUBSCRIPTION_KEY`, `MTN_API_USER`, `MTN_API_KEY`, optional `MTN_CALLBACK_BASE_URL` with `MTN_CALLBACK_KEY` (without them callbacks are off and polling alone settles), `MTN_BASE_URL` |
 | Flutterwave | `FLW_ENV`, `FLW_SECRET_KEY`, `FLW_WEBHOOK_HASH`, `FLW_BASE_URL` |
 | Paystack | `PAYSTACK_ENV`, `PAYSTACK_SECRET_KEY`, `PAYSTACK_BASE_URL` |
