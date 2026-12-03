@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,9 @@ import (
 //     for example: ssh -R 80:127.0.0.1:8082 nokey@localhost.run;
 //  3. GB_MPESA_LIVE=1 GB_TUNNEL_URL=https://<the tunnel's address> go test -run TestMpesaSandboxLive -v .
 //
-// It uses the sandbox test phone number and a fake API, never a database or a real recipient. The log lines
+// MPESA_SHORTCODE must be "Party A" from the portal's Test Credentials page, not the Business ShortCode.
+// GB_WAIT_SECONDS shortens or lengthens the wait (default 300); it stops early once the gateway has a final or
+// unknown answer. It uses the sandbox test phone number and a fake API, never a database or a real recipient. The log lines
 // show each callback's path (with the secret hidden) and Safaricom's result code, never a credential.
 func TestMpesaSandboxLive(t *testing.T) {
 	if os.Getenv("GB_MPESA_LIVE") != "1" {
@@ -96,7 +99,11 @@ func TestMpesaSandboxLive(t *testing.T) {
 	ap := r.newCase(cid, 0.10, "+254708374149")
 	out, err := r.pay(ap)
 	t.Logf("pay returned: %v err=%v", out, err)
-	deadline := time.Now().Add(300 * time.Second)
+	wait := 300 * time.Second
+	if n, err := strconv.Atoi(os.Getenv("GB_WAIT_SECONDS")); err == nil && n > 0 {
+		wait = time.Duration(n) * time.Second
+	}
+	deadline := time.Now().Add(wait)
 	last := ""
 	for time.Now().Before(deadline) {
 		st := api.status(cid)
@@ -106,11 +113,11 @@ func TestMpesaSandboxLive(t *testing.T) {
 			t.Log(line)
 			last = line
 		}
-		if st == "sent" || st == "failed" {
-			break
+		if st == "sent" || st == "failed" || ev.State == "unknown" || ev.State == "failed" {
+			break // settled, or Safaricom has answered and the gateway cannot tell: nothing more will come
 		}
 		time.Sleep(3 * time.Second)
-		if time.Since(deadline.Add(-300*time.Second)) > 150*time.Second {
+		if time.Since(deadline.Add(-wait)) > wait/2 {
 			r.mr.ReconcileOnce(context.Background())
 		}
 	}

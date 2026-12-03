@@ -2,8 +2,9 @@
 
 Glassbox pays approved grants through one of four mobile-money providers, or through the ME chain, or
 through a simulator. This page is what was built, what it was built against, what could not be confirmed,
-and how to run it. Nothing here has been run against a real provider: there were no credentials, and
-every test uses a fake that implements the shapes recorded below.
+and how to run it. **M-Pesa has been run once against the Daraja sandbox** (3 December 2026, see "Verified live"
+below). MTN, Flutterwave and Paystack have not been run against a real provider: there were no credentials, and
+their tests use a fake that implements the shapes recorded below.
 
 Rails: `mpesa` (Safaricom Daraja B2C), `mtn-momo` (MTN MoMo Disbursements), `flutterwave` (Transfers v3),
 `paystack` (Transfers), and `simulated-async` (the simulated rail made asynchronous, for demos and the
@@ -276,6 +277,28 @@ only, direct fetches returned 404); Paystack (`paystack.com/docs/transfers/*` an
 403 to automated fetches; `github.com/PaystackOSS/openapi` `dist/paystack.yaml`: operations read, schemas not;
 `paystack.com/docs/v2/developer-tools/integration/webhooks` and Hookdeck's Paystack guide via search
 summaries).
+
+## Verified live: M-Pesa (Daraja sandbox, 3 December 2026)
+
+One KES 12 payout was run through the real gateway payout code and the real M-Pesa provider
+(`TestMpesaSandboxLive`, opt-in; see the comment above it for how to run it with a tunnel). Confirmed:
+
+- OAuth (`/oauth/v1/generate`) and the B2C request (`/mpesa/b2c/v3/paymentrequest`, `BusinessPayment`) are
+  accepted as built, answered `ResponseCode 0`, and the payout is `pending`.
+- Safaricom's **result callback** and the **Transaction Status callback** both reached the public callback URL
+  within seconds, both `ResultCode 0`. The gateway settled the payout `sent` from the status answer, with the
+  M-Pesa receipt as the transaction reference.
+- A repeated `OriginatorConversationID` is answered "duplicate" and parked as `unknown`, not sent again.
+- **`MPESA_SHORTCODE` must be the B2C test shortcode, "Party A" on the portal's Test Credentials page**, not the
+  "Business ShortCode" (that one is for STK Push). With the Business ShortCode the same request was accepted and
+  then failed with `ResultCode 2001` ("initiator information is invalid"), which looks like a credential problem
+  but is the wrong shortcode. The Party A shown on that page changed between visits (600996, then 600995), so
+  copy it again if 2001 returns.
+- `MPESA_SECURITY_CREDENTIAL` (the portal's Generate Security Credential output, Sandbox selected) works in place
+  of the certificate and the initiator password.
+
+Not covered by that run: production (certificate, a real B2C shortcode, `MPESA_CALLBACK_IPS`), a timeout
+payload, amounts that Safaricom declines, or any other provider.
 
 ## What only a real provider sandbox can confirm
 
