@@ -4,8 +4,8 @@
 #
 # Model: deny all ingress and all egress for every pod, then allow exactly the paths the services use.
 #   web      -> api, log, anchor, gateway (server-side rendering; gateway only for the /network health check)
-#   api      -> log, Postgres (RDS), AWS/HTTPS
-#   gateway  -> api, log, AWS/HTTPS     (callers: pods labelled glassbox/gateway-client=true, such as the agents)
+#   api      -> log, Postgres (RDS), Valkey (VPC, 6379), AWS/HTTPS
+#   gateway  -> api, log, Valkey (VPC, 6379), AWS/HTTPS     (callers: pods labelled glassbox/gateway-client=true, such as the agents)
 #   anchor   -> log, AWS/HTTPS
 #   chainsync-> log, AWS/HTTPS          (/status read by pods labelled glassbox/monitoring=true)
 #   log      -> AWS/HTTPS
@@ -68,6 +68,11 @@ spec:
     # PostgreSQL in the VPC. Set the CIDR to the vpc_cidr of infra/terraform/hosting (default 10.0.0.0/16).
     - to: [{ipBlock: {cidr: 10.0.0.0/16}}]
       ports: [{port: 5432, protocol: TCP}]
+    # The optional Valkey cache (docs/valkey.md), ElastiCache in the same VPC. Harmless while VALKEY_ENABLED=0.
+    # A managed Valkey outside the VPC (Aiven) is on a public address and its own port: add that port to the
+    # HTTPS rule below instead.
+    - to: [{ipBlock: {cidr: 10.0.0.0/16}}]
+      ports: [{port: 6379, protocol: TCP}]
     # HTTPS to anything outside the private ranges: AWS APIs (KMS, STS, Secrets Manager, SNS) and the chain REST node.
     # If ME_REST_URL is not on port 443, add its port here.
     - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]
@@ -89,6 +94,9 @@ spec:
       ports: [{port: 8080}]
     - to: [{podSelector: {matchLabels: {app: log}}}]
       ports: [{port: 8081}]
+    # The optional Valkey cache (docs/valkey.md), as for the API above.
+    - to: [{ipBlock: {cidr: 10.0.0.0/16}}]
+      ports: [{port: 6379, protocol: TCP}]
     # HTTPS to anything outside the private ranges: AWS APIs (KMS, STS, Secrets Manager, SNS) and the chain REST node.
     # If ME_REST_URL is not on port 443, add its port here.
     - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]

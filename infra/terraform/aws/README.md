@@ -2,7 +2,7 @@
 
 This module creates what [`docs/kms.md`](../../../docs/kms.md) tells you to create by hand.
 
-> **Status: formatted and validated, not planned, not applied.** `terraform fmt -check -recursive infra/terraform` and
+> **Status: formatted and validated, not planned, not applied** (the Valkey resources too). `terraform fmt -check -recursive infra/terraform` and
 > `terraform init -backend=false && terraform validate` pass (hashicorp/aws 6.74.0, 2026-11-27), so the attribute names, the
 > `ECC_NIST_EDWARDS25519` key spec and the expressions are accepted by the real provider schema. `validate` never contacts AWS:
 > no account was used, and `plan` and `apply` have **not** been run. What it cannot show, and what a reviewed `plan` must: how the
@@ -23,6 +23,7 @@ This module creates what [`docs/kms.md`](../../../docs/kms.md) tells you to crea
 | IRSA roles | One per service in `service_accounts`, only if `oidc_provider_arn` is set. Trust is pinned to `system:serviceaccount:<namespace>:<name>` and `aud = sts.amazonaws.com`. |
 | `chainsync` policy | `kms:Sign` + `kms:GetPublicKey` on `chainsync`, `me-funder` and `me-admin`; `kms:GetPublicKey` only (no `Sign`) on `me-agent`, to derive the gateway's address; `secretsmanager:GetSecretValue` on `internal-token`. Nothing else. The `me-admin` key policy now allows the `chainsync` role to sign (it denied everyone before). |
 | SMS (optional) | `sms_enabled = true` adds `sns:Publish` on `*` plus a deny on every topic ARN to the **gateway** policy (`SMS_PROVIDER=aws-sns`). Off by default, so the gateway policy is unchanged unless you opt in. |
+| Valkey cache (optional) | `valkey_enabled = true` creates an ElastiCache for Valkey replication group (`valkey.tf`: TLS, encryption at rest, AUTH, 2 nodes with failover by default, no snapshots), a security group that admits only `valkey_client_security_group_ids` on 6379, a `valkey-url` secret shell, and `secretsmanager:GetSecretValue` on it for the API and gateway. The AUTH token comes from a secret **you create first** (`valkey_auth_token_secret_id`), read as an ephemeral value and sent as a write-only argument, so it is never in the configuration or the state. This needs Terraform 1.11 or later. Off by default. See [docs/valkey.md](../../../docs/valkey.md). |
 | `wrap-once` policy | `kms:GenerateDataKey` (with the encryption-context condition) for the human who runs `keyctl wrap-*`, plus `GetPublicKey` on the keys. Attach via `operator_role_names`, wrap, detach. |
 
 Safeguards: every key and secret has `lifecycle { prevent_destroy = true }`; `deletion_window_in_days = 30` (the AWS
@@ -56,6 +57,19 @@ principals named in a policy must exist when it is applied.
 3. Put the output `service_env` values in the ConfigMap (`infra/k8s/config.yaml`; keys and ids are not secret), the
    ciphertexts in configuration, annotate each service account with the matching `service_role_arns` entry
    (`eks.amazonaws.com/role-arn`), then set `GLASSBOX_KEY_PROVIDER=aws-kms` and `GLASSBOX_SECRETS_PROVIDER=aws-secretsmanager`.
+
+### Valkey, if `valkey_enabled`
+
+1. Before the first apply, create the AUTH token secret (16 to 128 printable characters, none of `@ " /`):
+   `aws secretsmanager create-secret --name glassbox/prod/valkey-auth-token --secret-string "$(openssl rand -hex 32)"`.
+2. After `apply`, store the URL in the `valkey-url` secret shell (outputs `valkey_url_secret_arn` and
+   `valkey_primary_endpoint`): `rediss://:<AUTH_TOKEN>@<endpoint>:6379`.
+3. Set `VALKEY_ENABLED: "1"` in `infra/k8s/config.yaml` (`VALKEY_URL_SECRET_ID` is in `service_env`). To switch the
+   cache off again without removing it, set it back to `"0"`, or create the file named by `VALKEY_OFF_FILE`.
+4. To rotate the token: change the secret, raise `valkey_auth_token_version`, apply, then update the URL secret.
+
+Like the other secret shells, `valkey-url` has `prevent_destroy`: setting `valkey_enabled` back to false removes the
+cache but a plan will refuse to delete that shell until you remove the protection on purpose.
 
 ## Not covered
 

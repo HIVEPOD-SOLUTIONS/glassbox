@@ -16,9 +16,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,6 +75,9 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("valkey: %s", g.cache.State())
+	if g.delegationTTL, err = delegationCacheTTL(os.Getenv("VALKEY_DELEGATION_TTL_SECONDS")); err != nil {
+		log.Fatal(err)
+	}
 	g.pausedFile = os.Getenv("PAYOUT_PAUSED_FILE")
 	if g.dailyCapCents, err = parseDailyCap(os.Getenv("PAYOUT_DAILY_CAP_USD")); err != nil {
 		log.Fatal(err)
@@ -129,4 +134,19 @@ func main() {
 		log.Printf("gateway: payout kill switch file %q, daily cap %d cents (0 = none)", g.pausedFile, g.dailyCapCents)
 	}
 	lib.Serve("gateway", lib.EnvOr("GATEWAY_ADDR", ":8082"), mux)
+}
+
+// delegationCacheTTL reads VALKEY_DELEGATION_TTL_SECONDS: how long an "active" delegation answer may be
+// reused from Valkey. Unset gives 5 seconds, 0 turns it off, and the most is 30. Anything else stops the
+// gateway at start. The cache is off when Valkey is, whatever this says.
+func delegationCacheTTL(v string) (time.Duration, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 5 * time.Second, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > 30 {
+		return 0, fmt.Errorf("VALKEY_DELEGATION_TTL_SECONDS=%q: use a whole number of seconds from 0 (off) to 30", v)
+	}
+	return time.Duration(n) * time.Second, nil
 }

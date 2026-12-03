@@ -103,6 +103,28 @@ func TestSetExistsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestGetAndDel(t *testing.T) {
+	srv := cachetest.New(t, "")
+	c := mustNew(t, Config{Enabled: true, URL: srv.URL()})
+	ctx := context.Background()
+	if v, ok, err := c.Get(ctx, "k"); err != nil || ok || v != "" {
+		t.Fatalf("missing: %q %v %v", v, ok, err)
+	}
+	c.SetEx(ctx, "k", "dlg_1", time.Minute)
+	if v, ok, err := c.Get(ctx, "k"); err != nil || !ok || v != "dlg_1" {
+		t.Fatalf("set: %q %v %v", v, ok, err)
+	}
+	if err := c.Del(ctx, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := c.Get(ctx, "k"); ok {
+		t.Fatal("Del did not remove the key")
+	}
+	if err := c.Del(ctx, "never-set"); err != nil {
+		t.Fatalf("deleting a missing key is not an error: %v", err)
+	}
+}
+
 func TestHitCountsAWindowAndAlwaysSetsAnExpiry(t *testing.T) {
 	srv := cachetest.New(t, "")
 	c := mustNew(t, Config{Enabled: true, URL: srv.URL()})
@@ -247,5 +269,51 @@ func TestFromEnvResolvesTheURLOnlyWhenEnabled(t *testing.T) {
 	}
 	if _, err := FromEnv(env(map[string]string{"VALKEY_ENABLED": "maybe"}), resolve); err == nil {
 		t.Fatal("an unclear switch must fail at start")
+	}
+}
+
+func TestTLS(t *testing.T) {
+	srv := cachetest.New(t, "s3cret")
+	url, caPEM := srv.ServeTLS(t)
+	ctx := context.Background()
+
+	// Trusted through VALKEY_CA_FILE: works, password and all.
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := mustNew(t, Config{Enabled: true, URL: url, CAFile: ca})
+	if err := c.SetEx(ctx, "k", "1", time.Minute); err != nil {
+		t.Fatalf("with the CA: %v", err)
+	}
+	if ok, err := c.Exists(ctx, "k"); err != nil || !ok {
+		t.Fatalf("over TLS: %v %v", ok, err)
+	}
+
+	// Not trusted (system roots): the handshake must fail, never fall back to plain text.
+	bad := mustNew(t, Config{Enabled: true, URL: url, Timeout: time.Second})
+	if err := bad.Ping(ctx); err == nil {
+		t.Fatal("a certificate no root vouches for must be refused")
+	}
+
+	// Plain text to a TLS port fails too.
+	plain := mustNew(t, Config{Enabled: true, URL: strings.Replace(url, "rediss://", "redis://", 1), Timeout: 300 * time.Millisecond})
+	if err := plain.Ping(ctx); err == nil {
+		t.Fatal("redis:// against a TLS port must not work")
+	}
+}
+
+func TestCAFileMistakes(t *testing.T) {
+	dir := t.TempDir()
+	junk := filepath.Join(dir, "junk.pem")
+	os.WriteFile(junk, []byte("not a certificate"), 0o600)
+	for name, cfg := range map[string]Config{
+		"missing file":    {Enabled: true, URL: "rediss://h:1", CAFile: filepath.Join(dir, "nope.pem")},
+		"not pem":         {Enabled: true, URL: "rediss://h:1", CAFile: junk},
+		"plain with a CA": {Enabled: true, URL: "redis://h:1", CAFile: junk},
+	} {
+		if _, err := New(cfg); err == nil {
+			t.Errorf("%s should be refused", name)
+		}
 	}
 }

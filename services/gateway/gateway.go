@@ -52,6 +52,9 @@ type Gateway struct {
 	// Optional Valkey (VALKEY_ENABLED=1), nil or disabled otherwise. It shares "this token is revoked"
 	// between replicas and with the API. It can only add a refusal: the API still decides every call.
 	cache *cache.Client
+	// How long a gateway remembers, in Valkey, that the API called a token's delegation active
+	// (VALKEY_DELEGATION_TTL_SECONDS). Zero turns this off. Only for tools other than treasury.pay.
+	delegationTTL time.Duration
 }
 
 func (g *Gateway) Routes() http.Handler {
@@ -198,21 +201,29 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 		req.AmountCents, req.PeriodTotalCents = &amount, &period
 		req.ApprovalValid, req.RecipientVerified = true, pc.RecipientVerified
 	} else {
-		var st struct {
-			Known        bool   `json:"known"`
-			Revoked      bool   `json:"revoked"`
-			DelegationID string `json:"delegation_id"`
-		}
-		if err := g.post(ctx, "/internal/delegation-status", map[string]string{"token_hash": tokenHash}, &st); err != nil {
-			return map[string]any{"error": "gateway cannot reach the case API"}, http.StatusServiceUnavailable
-		}
-		delegationID = st.DelegationID
-		if !st.Known {
-			return deny("", "token_unknown", "this token was never issued", http.StatusForbidden)
-		}
-		if st.Revoked {
-			g.markRevoked(tokenHash)
-			return deny(delegationID, "token_revoked", "delegation was revoked or expired", http.StatusForbidden)
+		// A very recent "active" answer may come from Valkey instead of the API. Revocation was checked
+		// above, and revoking removes this entry, so it can be stale only if the API could not reach
+		// Valkey, and then for at most delegationTTL. The token's own expiry is checked in step 6.
+		if id, ok := g.cachedActive(tokenHash); ok {
+			delegationID = id
+		} else {
+			var st struct {
+				Known        bool   `json:"known"`
+				Revoked      bool   `json:"revoked"`
+				DelegationID string `json:"delegation_id"`
+			}
+			if err := g.post(ctx, "/internal/delegation-status", map[string]string{"token_hash": tokenHash}, &st); err != nil {
+				return map[string]any{"error": "gateway cannot reach the case API"}, http.StatusServiceUnavailable
+			}
+			delegationID = st.DelegationID
+			if !st.Known {
+				return deny("", "token_unknown", "this token was never issued", http.StatusForbidden)
+			}
+			if st.Revoked {
+				g.markRevoked(tokenHash)
+				return deny(delegationID, "token_revoked", "delegation was revoked or expired", http.StatusForbidden)
+			}
+			g.rememberActive(tokenHash, delegationID)
 		}
 	}
 
@@ -310,6 +321,27 @@ func (g *Gateway) markRevoked(tokenHash string) {
 			log.Printf("valkey: could not publish a revoked token: %v", err)
 		}
 	}
+}
+
+// cachedActive returns the delegation id from a recent "active" answer, if Valkey holds one.
+func (g *Gateway) cachedActive(tokenHash string) (string, bool) {
+	if g.delegationTTL <= 0 || !g.cache.Active() {
+		return "", false
+	}
+	id, ok, err := g.cache.Get(context.Background(), cache.DelegationKey(g.cache, tokenHash))
+	if err != nil || !ok || id == "" {
+		return "", false
+	}
+	return id, true
+}
+
+// rememberActive keeps an "active" answer for delegationTTL. Only active answers are kept: an unknown
+// token may be issued a moment later, and a revoked one is remembered by markRevoked.
+func (g *Gateway) rememberActive(tokenHash, delegationID string) {
+	if g.delegationTTL <= 0 || delegationID == "" || !g.cache.Active() {
+		return
+	}
+	_ = g.cache.SetEx(context.Background(), cache.DelegationKey(g.cache, tokenHash), delegationID, g.delegationTTL)
 }
 
 func (g *Gateway) rememberRevoked(tokenHash string) {

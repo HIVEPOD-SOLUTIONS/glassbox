@@ -36,6 +36,8 @@ output "service_env" {
     # only when the API role may sign as the treasury admin (var.dashboard_treasury_controls)
     # the gateway's payout provider credentials (var.payout_providers)
     { for k, e in local.provider_secrets : "${e}_SECRET_ID" => aws_secretsmanager_secret.this[k].arn },
+    # the cache URL secret (var.valkey_enabled); set VALKEY_ENABLED=1 yourself once the secret has its value
+    var.valkey_enabled ? { VALKEY_URL_SECRET_ID = aws_secretsmanager_secret.this["valkey-url"].arn } : {},
     var.dashboard_treasury_controls ? { ME_TREASURY_ADMIN_KMS_KEY = aws_kms_alias.signing["me-treasury-admin"].name } : {}
   )
 }
@@ -97,4 +99,14 @@ output "keyctl_wrap_commands" {
     "go run glassbox/lib/kms/cmd/keyctl wrap-vault-key --key ${aws_kms_alias.wrap["vault"].name}",
     "go run glassbox/lib/kms/cmd/keyctl wrap-charity-seed --key ${aws_kms_alias.wrap["charity-wrap"].name}",
   ]
+}
+
+output "valkey_primary_endpoint" {
+  description = "Primary endpoint of the Valkey cache, or null when valkey_enabled is false. The URL to store in the valkey-url secret is rediss://:<AUTH_TOKEN>@<this>:6379."
+  value       = var.valkey_enabled ? aws_elasticache_replication_group.valkey[0].primary_endpoint_address : null
+}
+
+output "valkey_url_secret_arn" {
+  description = "Secret shell that holds VALKEY_URL, or null when valkey_enabled is false. Terraform never sets its value."
+  value       = var.valkey_enabled ? aws_secretsmanager_secret.this["valkey-url"].arn : null
 }

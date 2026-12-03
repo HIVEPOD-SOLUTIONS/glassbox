@@ -88,11 +88,16 @@ func TestRevokePublishesToValkey(t *testing.T) {
 			if mode == "on" && srv.Has(key) {
 				t.Fatal("published before the revoke")
 			}
+			dkey := cache.DelegationKey(e.app.cache, th)
+			srv.Put(dkey, dlg["id"].(string)) // a gateway's cached "active" answer
 			if mode == "down" {
 				srv.SetDown(true)
 			}
 			code, out := e.call("POST", "/v1/delegations/"+dlg["id"].(string)+"/revoke", staffH("stf_admin"), nil)
 			e.expect(200, code, out, "revoke")
+			if mode == "on" && srv.Has(dkey) {
+				t.Fatal("the gateways' cached active answer was not cleared")
+			}
 			if mode == "on" && (!srv.Has(key) || srv.TTL(key) < 24*time.Hour) {
 				t.Fatalf("the revocation was not published for long enough (ttl %v)", srv.TTL(key))
 			}

@@ -1,11 +1,19 @@
 // Package cachetest is a small in-process Valkey stand-in for tests: just the commands the cache
-// package sends (PING, AUTH, SELECT, SET with EX/PX/NX, GET, EXISTS, INCR), with a clock the test moves.
+// package sends (PING, AUTH, SELECT, SET with EX/PX/NX, GET, DEL, EXISTS, INCR), with a clock the test moves.
 package cachetest
 
 import (
 	"bufio"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"strconv"
 	"strings"
@@ -42,6 +50,45 @@ func New(t testing.TB, password string) *Server {
 	go s.accept()
 	t.Cleanup(s.Close)
 	return s
+}
+
+// ServeTLS starts a TLS listener for the same server with a fresh self-signed certificate for 127.0.0.1
+// and returns its rediss:// URL and the certificate as PEM (what VALKEY_CA_FILE would hold).
+func (s *Server) ServeTLS(t testing.TB) (url string, caPEM []byte) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "cachetest"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, BasicConstraintsValid: true, IsCA: true}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			s.mu.Lock()
+			s.conns[c] = true
+			s.mu.Unlock()
+			go s.serve(c)
+		}
+	}()
+	u := "rediss://" + ln.Addr().String()
+	if s.password != "" {
+		u = "rediss://:" + s.password + "@" + ln.Addr().String()
+	}
+	return u, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
 // URL is the redis:// address of the server.
@@ -112,6 +159,13 @@ func (s *Server) TTL(key string) time.Duration {
 func (s *Server) Put(key, val string) {
 	s.mu.Lock()
 	s.data[key] = entry{val: val}
+	s.mu.Unlock()
+}
+
+// Delete removes a key directly.
+func (s *Server) Delete(key string) {
+	s.mu.Lock()
+	delete(s.data, key)
 	s.mu.Unlock()
 }
 
@@ -198,6 +252,15 @@ func (s *Server) run(a []string, authed *bool) string {
 			return ":1\r\n"
 		}
 		return ":0\r\n"
+	case "DEL":
+		n := 0
+		for _, k := range a[1:] {
+			if _, ok := s.get(k); ok {
+				delete(s.data, k)
+				n++
+			}
+		}
+		return ":" + strconv.Itoa(n) + "\r\n"
 	case "GET":
 		if e, ok := s.get(a[1]); ok {
 			return fmt.Sprintf("$%d\r\n%s\r\n", len(e.val), e.val)

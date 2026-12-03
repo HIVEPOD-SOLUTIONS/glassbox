@@ -1,5 +1,7 @@
 terraform {
-  required_version = ">= 1.5"
+  # 1.11 for write-only arguments and ephemeral resources, which keep the Valkey auth token out of the
+  # state (valkey.tf). Nothing else in the module needs more than 1.5.
+  required_version = ">= 1.11"
 
   required_providers {
     aws = {

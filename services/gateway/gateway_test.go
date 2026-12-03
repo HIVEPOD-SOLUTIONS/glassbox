@@ -39,6 +39,7 @@ type fakeAPI struct {
 		body string
 	} // when set, the chain-recipient endpoint answers this (the ME ID refusals)
 	failReasons map[string]string // case -> the reason sent with a failed payout completion
+	statusCalls int               // how many times /internal/delegation-status was asked
 }
 
 type chainRec struct {
@@ -71,6 +72,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.log = append(f.log, rec)
 		lib.WriteJSON(w, 201, lib.AppendResult{Index: uint64(len(f.log) - 1)})
 	case "/internal/delegation-status":
+		f.statusCalls++
 		d := f.delegations[str("token_hash")]
 		lib.WriteJSON(w, 200, map[string]any{"known": d != nil, "revoked": d != nil && d.revoked, "delegation_id": idOf(d)})
 	case "/internal/payout-context":

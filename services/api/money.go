@@ -427,6 +427,10 @@ func (a *App) revokeDelegation(w http.ResponseWriter, r *http.Request, s Staff) 
 	// Tell the gateways at once. After the commit, so a rolled-back revoke is never published, and best
 	// effort: the gateways ask this API about every call anyway, and the database says revoked.
 	if a.cache.Active() {
+		// Forget the gateways' "active" answer too, then publish the revocation.
+		if err := a.cache.Del(r.Context(), cache.DelegationKey(a.cache, tokenHash)); err != nil {
+			log.Printf("valkey: could not clear the cached status of %s: %v", id, err)
+		}
 		if err := a.cache.SetEx(r.Context(), cache.RevokedKey(a.cache, tokenHash), "1", cache.RevokedTTL); err != nil {
 			log.Printf("valkey: could not publish the revocation of %s: %v", id, err)
 		}

@@ -132,3 +132,70 @@ variable "sms_enabled" {
   type        = bool
   default     = false
 }
+
+# ---- Valkey (optional cache, docs/valkey.md) ----
+
+variable "valkey_enabled" {
+  description = "Create an ElastiCache for Valkey replication group for the optional cache (docs/valkey.md), a secret shell for its URL, and let the API and gateway read that secret. Off by default: nothing needs the cache."
+  type        = bool
+  default     = false
+}
+
+variable "valkey_vpc_id" {
+  description = "VPC of the cache. Required when valkey_enabled."
+  type        = string
+  default     = null
+}
+
+variable "valkey_subnet_ids" {
+  description = "Private subnets for the cache, in at least two availability zones when valkey_node_count is more than 1. Required when valkey_enabled."
+  type        = list(string)
+  default     = []
+}
+
+variable "valkey_client_security_group_ids" {
+  description = "Security groups allowed to reach the cache on 6379: the ones the API and gateway pods (or their nodes) run in. No CIDR is ever opened. Required when valkey_enabled."
+  type        = list(string)
+  default     = []
+}
+
+variable "valkey_auth_token_secret_id" {
+  description = <<-EOT
+    ARN or name of an EXISTING Secrets Manager secret whose value is the cache's AUTH token (16 to 128
+    printable characters, none of @ " /). Create it yourself first, for example:
+      aws secretsmanager create-secret --name glassbox/prod/valkey-auth-token --secret-string "$(openssl rand -hex 32)"
+    Terraform reads it as an ephemeral value and hands it to ElastiCache as a write-only argument, so
+    the token is never in the configuration or the state. Required when valkey_enabled.
+  EOT
+  type        = string
+  default     = null
+}
+
+variable "valkey_auth_token_version" {
+  description = "Increase this to make Terraform send the AUTH token again after you rotate the secret (write-only arguments are not compared with the state)."
+  type        = number
+  default     = 1
+}
+
+variable "valkey_node_type" {
+  description = "ElastiCache node type. A cache for hashes and counters is small."
+  type        = string
+  default     = "cache.t4g.small"
+}
+
+variable "valkey_node_count" {
+  description = "Nodes in the group: 1 is a single node, 2 or more adds replicas with automatic failover across zones."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.valkey_node_count >= 1 && var.valkey_node_count <= 6
+    error_message = "valkey_node_count must be from 1 to 6."
+  }
+}
+
+variable "valkey_engine_version" {
+  description = "Valkey engine version."
+  type        = string
+  default     = "8.0"
+}

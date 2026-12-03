@@ -14,6 +14,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -38,6 +39,7 @@ type Config struct {
 	Timeout time.Duration // VALKEY_TIMEOUT_MS: the longest any one call may take
 	OffFile string        // VALKEY_OFF_FILE: while this file exists the cache is bypassed
 	Prefix  string        // VALKEY_KEY_PREFIX: namespace for every key, "glassbox:" by default
+	CAFile  string        // VALKEY_CA_FILE: PEM of the CA that signed the server, for a provider with its own CA (Aiven). Empty uses the system roots
 }
 
 // ConfigFromEnv reads the switch and the tuning variables. It does not read the URL's value into a
@@ -63,6 +65,7 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		c.Timeout = time.Duration(ms) * time.Millisecond
 	}
 	c.OffFile = strings.TrimSpace(getenv("VALKEY_OFF_FILE"))
+	c.CAFile = strings.TrimSpace(getenv("VALKEY_CA_FILE"))
 	c.Prefix = getenv("VALKEY_KEY_PREFIX")
 	if c.Prefix == "" {
 		c.Prefix = "glassbox:"
@@ -89,6 +92,7 @@ type Client struct {
 	user     string
 	password string
 	db       int
+	roots    *x509.CertPool // nil: the system roots
 	now      func() time.Time
 	pool     chan *conn
 
@@ -126,6 +130,19 @@ func New(cfg Config) (*Client, error) {
 		return nil, errors.New("VALKEY_URL must look like redis://host:6379 or rediss://host:6379 (rediss is TLS)")
 	}
 	c.useTLS = u.Scheme == "rediss"
+	if cfg.CAFile != "" {
+		if !c.useTLS {
+			return nil, errors.New("VALKEY_CA_FILE is only for a rediss:// (TLS) URL")
+		}
+		pem, err := os.ReadFile(cfg.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("VALKEY_CA_FILE: %w", err)
+		}
+		c.roots = x509.NewCertPool()
+		if !c.roots.AppendCertsFromPEM(pem) {
+			return nil, errors.New("VALKEY_CA_FILE holds no PEM certificate")
+		}
+	}
 	c.host = u.Hostname()
 	port := u.Port()
 	if port == "" {
@@ -195,6 +212,22 @@ func (c *Client) Exists(ctx context.Context, key string) (bool, error) {
 	}
 	n, _ := rs[0].(int64)
 	return n > 0, nil
+}
+
+// Get returns the value of key, and whether it is set.
+func (c *Client) Get(ctx context.Context, key string) (string, bool, error) {
+	rs, err := c.do(ctx, []string{"GET", key})
+	if err != nil {
+		return "", false, err
+	}
+	v, ok := rs[0].(string)
+	return v, ok, nil
+}
+
+// Del removes key.
+func (c *Client) Del(ctx context.Context, key string) error {
+	_, err := c.do(ctx, []string{"DEL", key})
+	return err
 }
 
 // SetEx sets key to value for ttl (at least one second).
@@ -322,7 +355,7 @@ func (c *Client) get(ctx context.Context) (*conn, error) {
 	var nc net.Conn
 	var err error
 	if c.useTLS {
-		nc, err = (&tls.Dialer{NetDialer: &d, Config: &tls.Config{ServerName: c.host, MinVersion: tls.VersionTLS12}}).DialContext(ctx, "tcp", c.addr)
+		nc, err = (&tls.Dialer{NetDialer: &d, Config: &tls.Config{ServerName: c.host, RootCAs: c.roots, MinVersion: tls.VersionTLS12}}).DialContext(ctx, "tcp", c.addr)
 	} else {
 		nc, err = d.DialContext(ctx, "tcp", c.addr)
 	}
@@ -473,3 +506,7 @@ const RevokedTTL = 30 * 24 * time.Hour
 // RevokedKey is the key under which the API and the gateways publish "this token hash is revoked".
 // Both must use it, so it lives here.
 func RevokedKey(c *Client, tokenHash string) string { return c.Key("revoked", tokenHash) }
+
+// DelegationKey is the key under which a gateway remembers, for a few seconds, that the API said a
+// token's delegation is active. The value is the delegation id and nothing else.
+func DelegationKey(c *Client, tokenHash string) string { return c.Key("delegation", tokenHash) }
