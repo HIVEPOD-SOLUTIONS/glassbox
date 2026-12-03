@@ -36,9 +36,18 @@ func TestDonationGate(t *testing.T) {
 		t.Fatalf("a refused donation was stored (%d rows)", n)
 	}
 
-	code, out := e.call("POST", "/v1/donations", internalH, body)
+	// A gift carries the payment provider's own reference, so the same payment is never recorded twice.
+	withRef := func(ref string) map[string]any {
+		m := map[string]any{}
+		for k, v := range body {
+			m[k] = v
+		}
+		m["payment_ref"] = ref
+		return m
+	}
+	code, out := e.call("POST", "/v1/donations", internalH, withRef("pi_gate_000001"))
 	e.expect(201, code, out, "the internal token (a payment integration) records a donation")
-	code, out = e.call("POST", "/v1/donations", staffH("stf_admin"), body)
+	code, out = e.call("POST", "/v1/donations", staffH("stf_admin"), withRef("pi_gate_000002"))
 	e.expect(201, code, out, "an administrator records a received gift")
 	if n := e.donationRows(); n != 2 {
 		t.Fatalf("want 2 donations, have %d", n)

@@ -44,6 +44,10 @@ pub struct PendingRulesKey {
 pub struct PendingSweep {
     pub amount: Uint128,
     pub effective_at: u64,
+    /// The reserve this sweep was proposed under. `None` on a sweep proposed before this field
+    /// existed: that one pays whatever reserve is current, as it always did.
+    #[serde(default)]
+    pub reserve: Option<Addr>,
 }
 
 #[cw_serde]
@@ -161,6 +165,16 @@ fn require_admin(st: &AdminState, info: &MessageInfo) -> Result<(), ContractErro
     }
 }
 
+/// Cancelling only ever removes a pending change, so the admin or any pauser may do it: a
+/// compromised admin key cannot be the only party able to stop what that key proposed.
+fn require_admin_or_pauser(st: &AdminState, info: &MessageInfo) -> Result<(), ContractError> {
+    if st.admin.as_ref() == Some(&info.sender) || st.pausers.contains(&info.sender) {
+        Ok(())
+    } else {
+        Err(ContractError::NotAdminOrPauser)
+    }
+}
+
 fn due(env: &Env, effective_at: u64) -> Result<(), ContractError> {
     let now = env.block.time.seconds();
     if now < effective_at {
@@ -206,6 +220,14 @@ pub fn init(
     }
     let min_kyc = min_kyc.unwrap_or(DEFAULT_MIN_KYC);
     check_kyc(min_kyc)?;
+    // Same ceiling as for proposals. No minimum: zero delays are a deliberate testnet option.
+    check_delay("delay_secs", delay_secs)?;
+    check_delay("sweep_delay_secs", sweep_delay_secs)?;
+    if u128::from(max_rate_change_bps) > MAX_BPS {
+        return Err(ContractError::InvalidConfig(format!(
+            "max_rate_change_bps may not exceed {MAX_BPS} (100%)"
+        )));
+    }
     if pausers.len() > MAX_PAUSERS {
         return Err(ContractError::InvalidConfig(format!(
             "at most {MAX_PAUSERS} pausers"
@@ -377,7 +399,7 @@ pub fn execute(
             });
         }
         AdminMsg::CancelRulesKey {} => {
-            require_admin(&st, &info)?;
+            require_admin_or_pauser(&st, &info)?;
             if st.pending_rules_key.take().is_none() {
                 return Err(ContractError::NothingPending("rules key".into()));
             }
@@ -415,10 +437,11 @@ pub fn execute(
             st.pending_sweep = Some(PendingSweep {
                 amount,
                 effective_at: at,
+                reserve: st.reserve.clone(),
             });
         }
         AdminMsg::CancelSweep {} => {
-            require_admin(&st, &info)?;
+            require_admin_or_pauser(&st, &info)?;
             if st.pending_sweep.take().is_none() {
                 return Err(ContractError::NothingPending("sweep".into()));
             }
@@ -432,6 +455,16 @@ pub fn execute(
             due(&env, p.effective_at)?;
             // The destination is the reserve fixed at instantiate, never the caller's choice.
             let reserve = st.reserve.clone().ok_or(ContractError::NoReserve)?;
+            // A sweep is bound to the reserve it was proposed under: if the reserve changed in
+            // between, the people who watched the proposal did not agree to this destination.
+            if let Some(bound) = &p.reserve {
+                if *bound != reserve {
+                    return Err(ContractError::SweepReserveChanged {
+                        proposed: bound.to_string(),
+                        current: reserve.to_string(),
+                    });
+                }
+            }
             let cfg = CONFIG.load(deps.storage)?;
             let bal = deps
                 .querier
@@ -520,7 +553,7 @@ pub fn execute(
                 .add_attribute("window_secs", p.window_secs.to_string());
         }
         AdminMsg::CancelGlobalCap {} => {
-            require_admin(&st, &info)?;
+            require_admin_or_pauser(&st, &info)?;
             if st.pending_global_cap.take().is_none() {
                 return Err(ContractError::NothingPending("global cap".into()));
             }
@@ -558,7 +591,7 @@ pub fn execute(
                 event("apply_rate", &info.sender).add_attribute("units_per_cent", p.units_per_cent);
         }
         AdminMsg::CancelRate {} => {
-            require_admin(&st, &info)?;
+            require_admin_or_pauser(&st, &info)?;
             if st.pending_rate.take().is_none() {
                 return Err(ContractError::NothingPending("rate".into()));
             }
@@ -633,7 +666,7 @@ pub fn execute(
             });
         }
         AdminMsg::CancelReserve {} => {
-            require_admin(&st, &info)?;
+            require_admin_or_pauser(&st, &info)?;
             if st.pending_reserve.take().is_none() {
                 return Err(ContractError::NothingPending("reserve".into()));
             }
@@ -677,7 +710,7 @@ pub fn execute(
             });
         }
         AdminMsg::CancelDelays {} => {
-            require_admin(&st, &info)?;
+            require_admin_or_pauser(&st, &info)?;
             if st.pending_delays.take().is_none() {
                 return Err(ContractError::NothingPending("delays".into()));
             }
@@ -721,7 +754,7 @@ pub fn execute(
             });
         }
         AdminMsg::CancelMeIdPolicy {} => {
-            require_admin(&st, &info)?;
+            require_admin_or_pauser(&st, &info)?;
             if st.pending_me_id_policy.take().is_none() {
                 return Err(ContractError::NothingPending("ME ID policy".into()));
             }
@@ -775,9 +808,28 @@ pub fn check_and_record_global(
     if spent.checked_add(cents).map_or(true, |t| t > cap) {
         return Err(ContractError::GlobalCap);
     }
-    entries.push((now, cents));
+    record_spend(&mut entries, now, cents);
     GLOBAL_SPEND.save(deps.storage, &entries)?;
     Ok(())
+}
+
+/// Spend entries are coalesced into buckets this wide so the history Pay loads cannot grow with
+/// every payment.
+pub const SPEND_BUCKET_SECS: u64 = 3_600;
+
+/// Records `cents` spent at `now`. The entry's time is rounded UP to the next hour, so it ages out
+/// of the window later than the exact time would, never earlier: a cap is at least as strict as
+/// with exact times. Entries with the same bucket time are merged (only the last can match, as
+/// bucket times never decrease). Older entries with exact times stay as they are.
+pub fn record_spend(entries: &mut Vec<(u64, u64)>, now: u64, cents: u64) {
+    let bucket = now
+        .div_ceil(SPEND_BUCKET_SECS)
+        .checked_mul(SPEND_BUCKET_SECS)
+        .unwrap_or(now);
+    match entries.last_mut() {
+        Some((t, c)) if *t == bucket => *c = c.saturating_add(cents),
+        _ => entries.push((bucket, cents)),
+    }
 }
 
 pub fn global_sum(entries: &[(u64, u64)], now: u64, window: u64) -> u64 {

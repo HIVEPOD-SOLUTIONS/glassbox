@@ -10,6 +10,7 @@
     "no_arrears": "!(facts.arrears_months >= 1)"
   },
   "human_review_above_usd": 200,
+  "max_award_usd": 250,
   "approved_by": "did:key:REPLACE_WITH_PROGRAM_LEAD",
   "effective_from": "2026-12-01T00:00:00Z"
 }

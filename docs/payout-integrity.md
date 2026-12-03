@@ -9,7 +9,8 @@ weakness and is now closed in code with tests. What is still open is at the end.
   (`treasuryFromLog`). A donation in another currency is recorded for its donor and adds nothing a dollar
   payout can draw on. Before, 1,000,000,000 KES counted as a billion dollars.
 - **Who can record a donation.** `DONATION_MODE` is `verified` by default: only the internal token (a payment
-  integration) or an administrator can record one; the public endpoint answers 403. `DONATION_MODE=demo` lets anyone,
+  integration) or an administrator can record one, with the payment's own reference (`payment_ref`, recorded once); with `DONATION_TOKEN`
+  set only that token may, not the shared internal token; the public endpoint answers 403. `DONATION_MODE=demo` lets anyone,
   for local development and demos (`scripts/with-stack.sh` and the `.env` examples set it). Wiring a payment
   provider that confirms a gift and then records it is not built; it would call `POST /v1/donations` with the
   internal token.
@@ -134,17 +135,32 @@ anything was changed. **Fixed, each with a test:**
   key) deny `kms:Decrypt` to every principal but the API role; the staff proxy rejects path segments with `/`, `\`, `%`, `?`, `#` or control
   characters; the production manifest sets `STAFF_AUTH=passkey`.
 
-**Found, not fixed: they need a decision, or a contract release** (see the Still open list below):
-- A reviewer can resolve an appeal alone, overturning a denial for any amount up to the engine's ceiling (`resolveAppeal`).
-- A programme lead can create and publish a rule alone, and the rule's amount and review threshold are unconstrained by the engine.
-- The donation endpoint trusts the shared internal token or any one administrator, and records no payment reference, so a retried provider
-  webhook counts a gift twice (the payment integration is not built).
-- Contracts (the live ones would need a new release): the pausers cannot cancel a pending sweep, reserve change or rate change (only the admin,
-  which is the multisig on the testnet), and the sweep goes to the reserve as it is at execution, not as it was when proposed; the instantiate
-  of the treasury does not bound its delays or rate-change limit (`ProposeDelays` can shorten both to zero after waiting); the signed approval
-  names no delegation, so an agent can use whichever delegation has the highest caps; `delegations` registers any caps with no delay; and
-  the spend history grows without bound, so `Pay` can run out of gas after many payments in a long window. The CosmWasm code admin bypasses every
-  delay by design: on the testnet it is the multisig; keep it so.
+**Then fixed, after a decision, each with tests:**
+- **A reviewer could resolve an appeal alone, overturning a denial for any amount.** A rule now carries `max_award_usd`, the most it may
+  award to one case (the engine caps every award at it; a rule published from now on must set it, and the rule builder sets it to the maximum
+  award). An overturn above it is refused, and an overturn above the rule's review threshold is not approved on one person's word: the decision
+  goes to the review queue and a *different* staff member must approve it (both with passkey sessions outside development) before an approval
+  is issued. An overturn at or under the threshold works as before.
+- **A programme lead could create and publish a rule alone.** The drafter is recorded (`rules.created_by`) and a different person must publish
+  it (the publisher already signs with their own key). Outside development both steps need passkey sessions.
+- **The donation endpoint had no payment reference and trusted any holder of the internal token.** Outside demo mode every gift needs
+  `payment_ref` (the provider's own payment id, or a chain transaction hash) and is recorded once per reference: a webhook delivered twice,
+  even at the same moment, returns the gift already recorded (HTTP 200, `duplicate: true`) and counts nothing new; the same reference with a
+  different amount is refused. With `DONATION_TOKEN` set (the Terraform `donation-token` secret), only that bearer, not the shared internal
+  token, may record a gift; an administrator still can, with a reference.
+
+**Found, not fixed:**
+- Contracts, **fixed in the next treasury release (not yet deployed; the live treasury still has the old behaviour until it is migrated)**,
+  each with a test: a pauser can now cancel any pending change (sweep, reserve, rate, global cap, rules key, delays, ME ID policy) as well as
+  pause, so a compromised admin key is no longer the only party able to stop what it proposed (a pauser still cannot unpause, propose or apply);
+  a sweep is bound to the reserve it was proposed under and is refused (`SweepReserveChanged`) if the reserve changed meanwhile (a sweep
+  proposed before the release carries no reserve and behaves as before); instantiate refuses a delay above one year and a
+  `max_rate_change_bps` above 10,000 (zero delays stay allowed: deliberate, and `ProposeDelays` can still shorten both to zero after waiting);
+  and the spend histories (treasury-wide and per delegation) are coalesced into hourly buckets, rounded up so a payment is released from a
+  cap later, never earlier, so `Pay` no longer grows with the number of payments. **Remains:** the signed approval names no delegation, so
+  an agent can use whichever delegation has the highest caps (binding it is impractical: the approval is signed at decision time, before a
+  delegation is chosen); `delegations` registers any caps with no delay; the CosmWasm code admin bypasses every delay by design (on the
+  testnet it is the multisig; keep it so); and a cw3 proposal that has passed stays executable after it expires, so close stale proposals.
 - Infra: one `agents` IAM role reads every agent token; the k8s manifests leave the per-service ServiceAccounts commented out; the Valkey and NATS
   network rules allow the whole VPC CIDR; the MPESA_CALLBACK_IPS allowlist matches the connection address, which behind a proxy is the proxy's.
 - `chainctl migrate` and multisig migrate proposals do not pin the code's hash, and `multisig vote` shows the voter no message.

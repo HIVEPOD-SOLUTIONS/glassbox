@@ -117,6 +117,9 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if a.staffSrc, err = res.Secret(ctx, "STAFF_TOKEN"); err != nil {
 		return nil, err
 	}
+	if a.donationSrc, err = res.Optional(ctx, "DONATION_TOKEN"); err != nil {
+		return nil, err
+	}
 	// Optional Valkey: off unless VALKEY_ENABLED=1 (docs/valkey.md). Built before the sign-in code, which
 	// shares its rate limit through it.
 	if a.cache, err = cache.FromEnv(os.Getenv, func() (string, error) {

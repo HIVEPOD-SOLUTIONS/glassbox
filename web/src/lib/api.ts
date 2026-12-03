@@ -92,6 +92,8 @@ export type PublishedRule = {
     reason_texts?: Record<string, string>;
     facts_schema?: string;
     human_review_above_usd: number;
+    /** The most this rule may award to one case (rules published before it existed have none). */
+    max_award_usd?: number;
     approved_by?: string;
     effective_from: string;
   };

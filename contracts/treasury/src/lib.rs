@@ -65,7 +65,7 @@ pub enum ContractError {
     Paused,
     #[error("unauthorized: only the admin may do this")]
     NotAdmin,
-    #[error("unauthorized: only the admin or a pauser may pause")]
+    #[error("unauthorized: only the admin or a pauser may do this")]
     NotAdminOrPauser,
     #[error("unauthorized: only the proposed admin may accept")]
     NotPendingAdmin,
@@ -79,6 +79,8 @@ pub enum ContractError {
     NoReserve,
     #[error("sweep of {amount} exceeds the balance {balance}")]
     SweepExceedsBalance { balance: Uint128, amount: Uint128 },
+    #[error("the reserve changed since this sweep was proposed ({proposed} then, {current} now): cancel it and propose again")]
+    SweepReserveChanged { proposed: String, current: String },
     #[error("amount would exceed the treasury-wide cap")]
     GlobalCap,
     #[error("this would raise the cap or shorten its window: propose it with a delay instead")]
@@ -602,7 +604,7 @@ fn pay(
         )?;
     }
 
-    entries.push((secs, cents));
+    admin::record_spend(&mut entries, secs, cents);
     SPEND.save(deps.storage, &delegation_id, &entries)?;
     PAYOUTS.save(
         deps.storage,

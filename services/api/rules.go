@@ -26,8 +26,11 @@ type RuleDef struct {
 	Reasons          map[string]string `json:"reasons"`
 	ReasonTexts      map[string]string `json:"reason_texts,omitempty"`
 	HumanReviewAbove float64           `json:"human_review_above_usd"`
-	ApprovedBy       string            `json:"approved_by,omitempty"`
-	EffectiveFrom    string            `json:"effective_from"`
+	// MaxAward is the most this rule may award to one case, and the most an appeal may overturn a decision to. A rule
+	// published from now on must set it (createRule); one published before it existed has none and is still evaluated.
+	MaxAward      float64 `json:"max_award_usd,omitempty"`
+	ApprovedBy    string  `json:"approved_by,omitempty"`
+	EffectiveFrom string  `json:"effective_from"`
 }
 
 // Outcome is what the rule decided.
@@ -96,6 +99,11 @@ func ParseRule(raw []byte) (*compiled, error) {
 		return nil, errors.New("facts_schema is required")
 	case d.HumanReviewAbove < 0:
 		return nil, errors.New("human_review_above_usd must be >= 0")
+	case d.MaxAward < 0 || d.MaxAward > lib.MaxUSD || math.IsNaN(d.MaxAward):
+		return nil, fmt.Errorf("max_award_usd must be from 0 to %.0f", lib.MaxUSD)
+	}
+	if _, err := lib.WholeCents(d.MaxAward); d.MaxAward != 0 && err != nil {
+		return nil, fmt.Errorf("max_award_usd: %v", err)
 	}
 	if _, err := time.Parse(time.RFC3339, d.EffectiveFrom); err != nil {
 		return nil, errors.New("effective_from must be an RFC 3339 timestamp")
@@ -182,11 +190,19 @@ func (c *compiled) Evaluate(facts map[string]any) (Outcome, error) {
 		out.ReasonText = "The rule awarded no amount for these facts."
 		return out, nil
 	}
+	capped := false
+	if c.def.MaxAward > 0 && amt > c.def.MaxAward {
+		// The rule's own ceiling: whatever the amount expression says, one case is never awarded more than this.
+		amt, capped = c.def.MaxAward, true
+	}
 	out.Outcome, out.Amount, out.ReasonCode = "approved", amt, "eligible"
 	out.NeedsHuman = amt > c.def.HumanReviewAbove
 	out.ReasonText = c.def.ReasonTexts["eligible"]
 	if out.ReasonText == "" {
 		out.ReasonText = "Eligible under this programme's published rule."
+	}
+	if capped {
+		out.ReasonText += fmt.Sprintf(" The award is limited to this programme's maximum of $%.2f.", c.def.MaxAward)
 	}
 	if out.NeedsHuman {
 		out.ReasonText += fmt.Sprintf(" Amounts over $%.0f are checked by a named staff member before payment.", c.def.HumanReviewAbove)

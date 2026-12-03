@@ -235,6 +235,8 @@ export type RuleSource = {
   reasons?: Record<string, string>;
   reason_texts?: Record<string, string>;
   human_review_above_usd: number;
+  /** The most the rule may award to one case; rules published before it existed have none. */
+  max_award_usd?: number;
 };
 
 export type Preview =
@@ -271,8 +273,10 @@ export function previewRule(rule: RuleSource, facts: Record<string, unknown>): P
     if (missing.length) return { status: "unknown", missing, why: "Some answers are missing." };
     const raw = evalCel(amount, facts);
     if (typeof raw !== "number" || !Number.isFinite(raw)) throw new CelUnsupported("amount is not a number");
-    const amt = roundCents(raw);
+    let amt = roundCents(raw);
     if (amt <= 0) return { status: "not_eligible", reasonCode: "no_amount", reason: "The rule awards no amount for these answers." };
+    // The rule's own ceiling, as the server applies it: one case is never awarded more than this.
+    if (rule.max_award_usd && rule.max_award_usd > 0 && amt > rule.max_award_usd) amt = rule.max_award_usd;
     const needsHuman = amt > rule.human_review_above_usd;
     return { status: "eligible", amount: amt, needsHuman, reason: rule.reason_texts?.eligible ?? "Likely eligible under this programme's published rule." };
   } catch (e) {

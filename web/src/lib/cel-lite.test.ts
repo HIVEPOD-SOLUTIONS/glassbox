@@ -87,3 +87,14 @@ describe("the evaluator stays inside its subset", () => {
     expect(previewRule({ ...RENT, eligible: "size(facts.x) > 1" }, facts(1, 1, 1))).toMatchObject({ status: "unknown", missing: [] });
   });
 });
+
+describe("the rule's ceiling", () => {
+  const rule = { eligible: "true", amount: "facts.owed", human_review_above_usd: 100, max_award_usd: 150 };
+  it("caps the preview the way the server caps the award", () => {
+    expect(previewRule(rule, { owed: 900 })).toMatchObject({ status: "eligible", amount: 150, needsHuman: true });
+    expect(previewRule(rule, { owed: 80 })).toMatchObject({ status: "eligible", amount: 80, needsHuman: false });
+  });
+  it("leaves a rule with no ceiling alone", () => {
+    expect(previewRule({ ...rule, max_award_usd: undefined }, { owed: 900 })).toMatchObject({ amount: 900 });
+  });
+});

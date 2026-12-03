@@ -44,16 +44,25 @@ const poolCurrency = "USD"
 
 // donationGate decides who may record a donation. A donation is a claim that money arrived, and
 // the pool, the public figures and the payout check all believe it. In the default "verified"
-// mode only the charity's own systems can make that claim: a payment-processor integration holding
-// the internal token, or an administrator recording a gift that was received. DONATION_MODE=demo
-// lets anyone record one, which is only for local development and demos.
+// mode only the charity's own systems can make that claim: a payment-processor integration, or an
+// administrator recording a gift that was received. The integration presents DONATION_TOKEN when
+// that is set (so the shared internal token, which many services hold, cannot record a gift), or
+// the internal token when it is not. Every gift needs the payment's own reference (payment_ref),
+// recorded once, so a webhook delivered twice cannot count the same money twice.
+// DONATION_MODE=demo lets anyone record one without a reference, which is only for local development and demos.
 func (a *App) donationGate(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.donationDemo {
 			next(w, r)
 			return
 		}
-		if got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); got != "" && a.internalSrc.Value() != "" && a.internalSrc.Match(got) {
+		got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if a.donationSrc != nil && a.donationSrc.Value() != "" {
+			if got != "" && a.donationSrc.Match(got) {
+				next(w, r)
+				return
+			}
+		} else if got != "" && a.internalSrc.Value() != "" && a.internalSrc.Match(got) {
 			next(w, r)
 			return
 		}
@@ -72,6 +81,9 @@ func (a *App) createDonation(w http.ResponseWriter, r *http.Request) error {
 		Currency string  `json:"currency"`
 		DonorRef string  `json:"donor_ref"`
 		ChainTx  string  `json:"chain_tx"`
+		// PaymentRef is the payment provider's own id for this payment (or a chain transaction hash): required outside demo
+		// mode, and a gift is recorded once per reference.
+		PaymentRef string `json:"payment_ref"`
 	}
 	if !lib.ReadJSON(w, r, &in) {
 		return nil
@@ -87,14 +99,42 @@ func (a *App) createDonation(w http.ResponseWriter, r *http.Request) error {
 	case !currencyRe.MatchString(in.Currency):
 		return fail(http.StatusBadRequest, "currency must be an upper-case code such as USD")
 	}
+	in.PaymentRef = strings.TrimSpace(in.PaymentRef)
+	if (in.PaymentRef == "" && !a.donationDemo) || (in.PaymentRef != "" && (len(in.PaymentRef) < 6 || len(in.PaymentRef) > 120 || strings.ContainsAny(in.PaymentRef, "\r\n"))) {
+		return fail(http.StatusBadRequest, "payment_ref is required: the payment provider's own id for this payment (6 to 120 characters), so the same payment is never recorded twice")
+	}
 	id, token := lib.NewID("don"), newToken("trk_")
 	var idx uint64
+	dup := false // the payment_ref was already recorded: the earlier gift is returned, nothing new is counted
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		if _, _, err := a.activeRule(r.Context(), tx, in.Program); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(r.Context(), `INSERT INTO donations (id, charity_id, program, amount, currency, donor_ref, tracking_token_hash, chain_tx)
-			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,NULLIF($8,''))`, id, a.charityID, in.Program, in.Amount, in.Currency, in.DonorRef, hashToken(token), in.ChainTx); err != nil {
+		if in.PaymentRef != "" {
+			// Serialise gifts with the same reference, then answer a repeat with the gift already recorded.
+			if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 1))`, "donation:"+in.PaymentRef); err != nil {
+				return err
+			}
+			var prog, cur string
+			var amt float64
+			var li *int64
+			err := tx.QueryRow(r.Context(), `SELECT id, program, amount::float8, currency, log_index FROM donations WHERE charity_id=$1 AND payment_ref=$2`, a.charityID, in.PaymentRef).Scan(&id, &prog, &amt, &cur, &li)
+			if err == nil {
+				if prog != in.Program || cur != in.Currency || cents(amt) != cents(in.Amount) {
+					return fail(http.StatusConflict, "this payment_ref was already recorded for a different gift: it is not recorded again")
+				}
+				dup, token = true, ""
+				if li != nil {
+					idx = uint64(*li)
+				}
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		if _, err := tx.Exec(r.Context(), `INSERT INTO donations (id, charity_id, program, amount, currency, donor_ref, tracking_token_hash, chain_tx, payment_ref)
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,NULLIF($8,''),NULLIF($9,''))`, id, a.charityID, in.Program, in.Amount, in.Currency, in.DonorRef, hashToken(token), in.ChainTx, in.PaymentRef); err != nil {
 			return err
 		}
 		var err error
@@ -107,6 +147,11 @@ func (a *App) createDonation(w http.ResponseWriter, r *http.Request) error {
 	})
 	if err != nil {
 		return err
+	}
+	if dup {
+		// The tracking token is shown once, when the gift is first recorded (only its hash is kept).
+		lib.WriteJSON(w, http.StatusOK, map[string]any{"donation_id": id, "duplicate": true, "log_index": idx})
+		return nil
 	}
 	lib.WriteJSON(w, http.StatusCreated, map[string]any{"donation_id": id, "tracking_token": token, "log_index": idx})
 	return nil

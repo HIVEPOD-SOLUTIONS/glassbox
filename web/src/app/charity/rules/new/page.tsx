@@ -56,6 +56,7 @@ function buildRule(rule_id: string, version: number, n: Record<string, number>, 
       eligible: `Eligible. Income is under ${formatUsd(n.incomeLimit)} a month with at least ${n.minArrears} month${n.minArrears === 1 ? "" : "s"} of arrears.`,
     },
     human_review_above_usd: n.reviewAbove,
+    max_award_usd: n.maxAward, // the most this rule may award to one case, and the most an appeal may overturn a decision to
     approved_by: approver,
     effective_from: `${effective}T00:00:00Z`,
   };

@@ -60,6 +60,10 @@ func (a *App) retireSuperseded(ctx context.Context, tx pgx.Tx, ruleID string) er
 // ---- rules ----
 
 func (a *App) createRule(w http.ResponseWriter, r *http.Request, s Staff) error {
+	// Who drafted it is recorded so a different person must publish it, which only means something if the name is real.
+	if err := a.requireSessionStaff(s); err != nil {
+		return err
+	}
 	var raw json.RawMessage
 	if !lib.ReadJSON(w, r, &raw) {
 		return nil
@@ -67,6 +71,9 @@ func (a *App) createRule(w http.ResponseWriter, r *http.Request, s Staff) error 
 	c, err := ParseRule(raw)
 	if err != nil {
 		return fail(http.StatusUnprocessableEntity, "%v", err)
+	}
+	if c.def.MaxAward <= 0 {
+		return fail(http.StatusUnprocessableEntity, "max_award_usd is required: the most this rule may award to one case (an appeal may not overturn a decision above it either)")
 	}
 	if _, err := a.factsSchema(c.def.FactsSchema); err != nil {
 		return fail(http.StatusUnprocessableEntity, "%v", err)
@@ -81,8 +88,8 @@ func (a *App) createRule(w http.ResponseWriter, r *http.Request, s Staff) error 
 		if c.def.Version <= max {
 			return fail(http.StatusConflict, "version %d already exists; the next version is %d", c.def.Version, max+1)
 		}
-		_, err := tx.Exec(r.Context(), `INSERT INTO rules (id, charity_id, rule_id, version, body, status) VALUES ($1,$2,$3,$4,$5,'draft')`,
-			id, a.charityID, c.def.RuleID, c.def.Version, json.RawMessage(canon))
+		_, err := tx.Exec(r.Context(), `INSERT INTO rules (id, charity_id, rule_id, version, body, status, created_by) VALUES ($1,$2,$3,$4,$5,'draft',$6)`,
+			id, a.charityID, c.def.RuleID, c.def.Version, json.RawMessage(canon), s.ID)
 		return err
 	})
 	if err != nil {
@@ -94,6 +101,9 @@ func (a *App) createRule(w http.ResponseWriter, r *http.Request, s Staff) error 
 
 // publishRule takes the rule.publish record the named approver signed with their own key.
 func (a *App) publishRule(w http.ResponseWriter, r *http.Request, s Staff) error {
+	if err := a.requireSessionStaff(s); err != nil {
+		return err
+	}
 	var rec lib.Record
 	if !lib.ReadJSON(w, r, &rec) {
 		return nil
@@ -102,12 +112,17 @@ func (a *App) publishRule(w http.ResponseWriter, r *http.Request, s Staff) error
 	var out map[string]any
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		var body []byte
-		var status string
-		if err := tx.QueryRow(r.Context(), `SELECT body, status FROM rules WHERE id=$1 FOR UPDATE`, id).Scan(&body, &status); err != nil {
+		var status, createdBy string
+		if err := tx.QueryRow(r.Context(), `SELECT body, status, COALESCE(created_by,'') FROM rules WHERE id=$1 FOR UPDATE`, id).Scan(&body, &status, &createdBy); err != nil {
 			return err
 		}
 		if status != "draft" {
 			return fail(http.StatusConflict, "rule is %s, not draft", status)
+		}
+		// The rule decides how much every case is paid, so the person who drafted it cannot be the one who publishes it
+		// (a draft from before this was recorded has no author and is not held to it). Development may do both.
+		if createdBy != "" && createdBy == s.ID && !a.dev {
+			return fail(http.StatusForbidden, "a rule must be published by a different person than the one who drafted it")
 		}
 		c, err := ParseRule(body)
 		if err != nil {
@@ -712,6 +727,20 @@ func (a *App) reviewDecision(w http.ResponseWriter, r *http.Request, s Staff) er
 		if d.Outcome != "approved" || !d.NeedsHuman || d.ReviewedBy != "" {
 			return fail(http.StatusConflict, "decision is not waiting for human review")
 		}
+		if d.ReasonCode == "appeal_overturned" {
+			// The second person for an overturn above the review threshold: not the one who overturned it.
+			if err := a.requireSessionStaff(s); err != nil {
+				return err
+			}
+			var resolver string
+			err := tx.QueryRow(r.Context(), `SELECT COALESCE(reviewer_id,'') FROM appeals WHERE application_id=$1 AND status='resolved' ORDER BY resolved_log_index DESC NULLS LAST LIMIT 1`, d.AppID).Scan(&resolver)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if resolver == s.ID && !a.dev {
+				return fail(http.StatusForbidden, "the person who overturned the appeal cannot also approve the payment: another staff member must")
+			}
+		}
 		d.ReviewedBy = s.ID
 		extra := map[string]any{"human_review": map[string]any{"reviewer_role": s.Role, "reviewer": s.ID, "approved": in.Approve}}
 		if !in.Approve {
@@ -941,6 +970,29 @@ func (a *App) resolveAppeal(w http.ResponseWriter, r *http.Request, s Staff) err
 		if err != nil {
 			return err
 		}
+		// An overturn becomes a decision with an amount the reviewer chose, so it is bounded by the rule's ceiling, and above the
+		// rule's review threshold it is not approved on one person's word: it goes to the review queue, where a different staff
+		// member must approve it (reviewDecision) before any approval is issued.
+		needsSecond := false
+		if in.Outcome == "overturned" {
+			var ruleBody []byte
+			if err := tx.QueryRow(r.Context(), `SELECT body FROM rules WHERE id=$1`, d.RuleVersionID).Scan(&ruleBody); err != nil {
+				return err
+			}
+			rc, err := ParseRule(ruleBody)
+			if err != nil {
+				return err
+			}
+			if rc.def.MaxAward > 0 && in.AmountUSD > rc.def.MaxAward {
+				return fail(http.StatusBadRequest, "an overturn may not exceed this programme's maximum award of $%.2f", rc.def.MaxAward)
+			}
+			if in.AmountUSD > rc.def.HumanReviewAbove {
+				if err := a.requireSessionStaff(s); err != nil {
+					return err
+				}
+				needsSecond = true
+			}
+		}
 		body := appealResolvedBody(appID, r.PathValue("id"), s, in.Outcome, d.ReasonCode, in.AmountUSD)
 		var leaf string
 		idx, leaf, err = a.record(r.Context(), a.apiKey, "appeal.resolved", appID, body, d.LeafHash)
@@ -955,9 +1007,13 @@ func (a *App) resolveAppeal(w http.ResponseWriter, r *http.Request, s Staff) err
 			return err
 		}
 		i := int64(idx)
-		d.Outcome, d.Amount, d.ReasonCode, d.NeedsHuman, d.ReviewedBy, d.LogIndex, d.LeafHash = "approved", in.AmountUSD, "appeal_overturned", false, s.ID, &i, leaf
-		if _, err := tx.Exec(r.Context(), `UPDATE decisions SET outcome='approved', amount=$2, reason_code='appeal_overturned', reason_text=$3, needs_human=false, reviewed_by=$4, reviewed_at=now(), log_index=$5, leaf_hash=$6 WHERE id=$1`,
-			d.ID, d.Amount, "The decision was overturned on appeal by "+s.Name+".", s.ID, i, leaf); err != nil {
+		reviewer, text := s.ID, "The decision was overturned on appeal by "+s.Name+"."
+		if needsSecond {
+			reviewer, text = "", text+" A second staff member must approve the payment before it can be made."
+		}
+		d.Outcome, d.Amount, d.ReasonCode, d.NeedsHuman, d.ReviewedBy, d.LogIndex, d.LeafHash = "approved", in.AmountUSD, "appeal_overturned", needsSecond, reviewer, &i, leaf
+		if _, err := tx.Exec(r.Context(), `UPDATE decisions SET outcome='approved', amount=$2, reason_code='appeal_overturned', reason_text=$3, needs_human=$7, reviewed_by=NULLIF($4,''), reviewed_at=CASE WHEN $7 THEN NULL ELSE now() END, log_index=$5, leaf_hash=$6 WHERE id=$1`,
+			d.ID, d.Amount, text, reviewer, i, leaf, needsSecond); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), `UPDATE applications SET status='decided' WHERE id=$1`, appID); err != nil {

@@ -86,9 +86,13 @@ fn every_new_message_is_admin_only_where_it_proposes_or_cancels() {
         },
         ExecuteMsg::CancelMeIdPolicy {},
     ];
-    // a pauser may only pause: it cannot change who the pausers are, or anything else
+    // a pauser may pause and cancel (see hardening_tests) but nothing else: it cannot change who
+    // the pausers are, or propose anything
     for who in ["pauser", "eve", "agent"] {
         for m in &msgs {
+            if who == "pauser" && format!("{m:?}").starts_with("Cancel") {
+                continue;
+            }
             refused(&mut t, who, m.clone(), "only the admin");
         }
     }
@@ -381,7 +385,7 @@ fn cancelling_a_reserve_change_keeps_the_old_one() {
     );
     refused(
         &mut t,
-        "pauser",
+        "eve",
         ExecuteMsg::CancelReserve {},
         "only the admin",
     );
@@ -653,12 +657,7 @@ fn delay_proposals_can_be_cancelled_and_are_bounded() {
         },
         "already pending",
     );
-    refused(
-        &mut t,
-        "pauser",
-        ExecuteMsg::CancelDelays {},
-        "only the admin",
-    );
+    refused(&mut t, "eve", ExecuteMsg::CancelDelays {}, "only the admin");
     let ev = ok(&mut t, "admin", ExecuteMsg::CancelDelays {});
     assert_eq!(attr(&ev, "action"), "cancel_delays");
     advance(&mut t, 2 * MAX_DELAY_SECS.min(40 * DAY));
@@ -805,7 +804,7 @@ fn me_id_policy_changes_after_the_standard_delay() {
     assert!(cfg_of(&t).require_me_id);
     refused(
         &mut t,
-        "pauser",
+        "eve",
         ExecuteMsg::CancelMeIdPolicy {},
         "only the admin",
     );

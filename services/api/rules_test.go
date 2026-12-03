@@ -130,6 +130,8 @@ func TestEvaluateRefusesAnAmountAboveTheMaximum(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw = bytes.Replace(raw, []byte("facts.arrears_usd < 250.0 ? facts.arrears_usd : 250.0"), []byte("facts.arrears_usd * 1000000.0"), 1)
+	// The rule's own ceiling (max_award_usd) would cap this amount; this test is about the system-wide maximum.
+	raw = bytes.Replace(raw, []byte("  \"max_award_usd\": 250,\n"), nil, 1)
 	c, err := ParseRule(raw)
 	if err != nil {
 		t.Fatal(err)

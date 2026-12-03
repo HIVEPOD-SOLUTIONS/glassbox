@@ -40,6 +40,7 @@ type App struct {
 	charityKey   *lib.Signer     // delegations; also the Biscuit root key
 	internalSrc  *secrets.Source // INTERNAL_TOKEN, rotating when it comes from Secrets Manager
 	staffSrc     *secrets.Source // STAFF_TOKEN
+	donationSrc  *secrets.Source // DONATION_TOKEN (optional): when set, the only bearer that may record a gift, instead of the internal token
 	meID         *MEIDChecker    // nil unless ME_ID_REQUIRED=1
 	meLookup     *MEIDChecker    // nil unless ME_REST_URL is set: shows ME ID status even when not required
 	meCache      meIDCache       // recent ME ID lookups, so staff lists do not re-ask the Hub

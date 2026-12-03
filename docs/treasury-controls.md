@@ -49,6 +49,24 @@ reaches the public log only through `chainsync`'s mirror, which names the transa
 If the API stops while a request is *Sending*, it stays in that state: look the transaction up on chain, and re-request it if it
 never landed. A request shown as *Sent, not confirmed yet* was accepted by the node but not seen in a block in time: it may still land.
 
+### Contract hardening in the next release
+
+These change the treasury contract itself and apply once the live treasury is migrated to this release (the stored state and the
+messages stay compatible; the signed approval bytes are unchanged):
+
+- **Pausers can cancel.** The admin or any pauser may send any `Cancel*` message (sweep, reserve, rate, global cap, rules key, delays,
+  ME ID policy). A pauser still cannot unpause, propose, apply or change the pausers. If the admin key is compromised, a pauser can
+  withdraw what it proposed while the delay runs.
+- **A sweep is bound to its reserve.** The pending sweep records the reserve it was proposed under. If the reserve was changed before the
+  sweep is executed, `ExecuteSweep` is refused (`SweepReserveChanged`): cancel it and propose again. A sweep proposed before the release has
+  no recorded reserve and pays the current one, as before.
+- **Instantiate is bounded.** Delays may not exceed one year (as for proposals) and `max_rate_change_bps` may not exceed 10,000 (100%).
+  There is still no minimum: delays can be zero, and `ProposeDelays` can shorten them to zero after the current delay, on purpose, for the
+  testnet.
+- **Spend history is bucketed.** The treasury-wide and per-delegation histories merge payments into hourly entries, with the time rounded
+  up to the next hour so a payment leaves the cap window up to an hour later than before, never earlier. This keeps `Pay`'s gas bounded;
+  totals and the caps themselves are unchanged. Entries written before the release keep their exact times.
+
 ## Trying it without a chain
 
 ```

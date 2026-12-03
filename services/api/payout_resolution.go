@@ -96,13 +96,14 @@ func resolveSettingsFromEnv(getenv func(string) string, dev bool) (resolveSettin
 	return c, nil
 }
 
-// requireSessionStaff refuses a request that did not come from a passkey session, outside development. Resolving a
-// stuck payout is two-person: the shared staff token plus an X-Staff-Id header cannot tell two people apart.
+// requireSessionStaff refuses a request that did not come from a passkey session, outside development. Anything that
+// takes two different people (resolving a stuck payout, an appeal overturn above the review threshold, publishing a rule
+// someone else drafted) needs it: the shared staff token plus an X-Staff-Id header cannot tell two people apart.
 func (a *App) requireSessionStaff(s Staff) error {
 	if a.dev || s.Via == "session" {
 		return nil
 	}
-	return fail(http.StatusForbidden, "resolving a stuck payout takes two people who each sign in with a passkey: the shared staff token cannot tell them apart (STAFF_AUTH=passkey or both)")
+	return fail(http.StatusForbidden, "this takes two different people who each sign in with a passkey: the shared staff token cannot tell them apart (STAFF_AUTH=passkey or both)")
 }
 
 // ---- views ----
