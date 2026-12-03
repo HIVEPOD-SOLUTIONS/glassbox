@@ -7,7 +7,7 @@
 # No kms:*, no Encrypt, no Create*, Schedule*, Disable*, PutKeyPolicy or Tag* for any service.
 
 locals {
-  # What each service may use. unwrap lists wrap keys; secrets lists keys of aws_secretsmanager_secret.this.
+  # What each service may use. unwrap lists wrap keys; secrets lists keys of local.secret_arns.
   services = {
     log = {
       sign_keys   = ["log"]
@@ -135,7 +135,7 @@ data "aws_iam_policy_document" "service" {
     sid       = "ReadOwnSecretsOnly"
     effect    = "Allow"
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [for s in each.value.secrets : aws_secretsmanager_secret.this[s].arn]
+    resources = [for s in each.value.secrets : local.secret_arns[s]]
   }
 }
 

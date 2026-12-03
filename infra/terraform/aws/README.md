@@ -23,10 +23,10 @@ This module creates what [`docs/kms.md`](../../../docs/kms.md) tells you to crea
 | IRSA roles | One per service in `service_accounts`, only if `oidc_provider_arn` is set. Trust is pinned to `system:serviceaccount:<namespace>:<name>` and `aud = sts.amazonaws.com`. |
 | `chainsync` policy | `kms:Sign` + `kms:GetPublicKey` on `chainsync`, `me-funder` and `me-admin`; `kms:GetPublicKey` only (no `Sign`) on `me-agent`, to derive the gateway's address; `secretsmanager:GetSecretValue` on `internal-token`. Nothing else. The `me-admin` key policy now allows the `chainsync` role to sign (it denied everyone before). |
 | SMS (optional) | `sms_enabled = true` adds `sns:Publish` on `*` plus a deny on every topic ARN to the **gateway** policy (`SMS_PROVIDER=aws-sns`). Off by default, so the gateway policy is unchanged unless you opt in. |
-| Valkey cache (optional) | `valkey_enabled = true` creates an ElastiCache for Valkey replication group (`valkey.tf`: TLS, encryption at rest, AUTH, 2 nodes with failover by default, no snapshots), a security group that admits only `valkey_client_security_group_ids` on 6379, a `valkey-url` secret shell, and `secretsmanager:GetSecretValue` on it for the API and gateway. The AUTH token comes from a secret **you create first** (`valkey_auth_token_secret_id`), read as an ephemeral value and sent as a write-only argument, so it is never in the configuration or the state. This needs Terraform 1.11 or later. Off by default. See [docs/valkey.md](../../../docs/valkey.md). |
+| Valkey cache (optional) | `valkey_enabled = true` creates an ElastiCache for Valkey replication group (`valkey.tf`: TLS, encryption at rest, AUTH, 2 nodes with failover by default, no snapshots), a security group that admits only `valkey_client_security_group_ids` on 6379, a `valkey-url` secret shell (without `prevent_destroy`), and `secretsmanager:GetSecretValue` on it for the API and gateway. The AUTH token comes from a secret **you create first** (`valkey_auth_token_secret_id`), read as an ephemeral value and sent as a write-only argument, so it is never in the configuration or the state. This needs Terraform 1.11 or later. Off by default. See [docs/valkey.md](../../../docs/valkey.md). |
 | `wrap-once` policy | `kms:GenerateDataKey` (with the encryption-context condition) for the human who runs `keyctl wrap-*`, plus `GetPublicKey` on the keys. Attach via `operator_role_names`, wrap, detach. |
 
-Safeguards: every key and secret has `lifecycle { prevent_destroy = true }`; `deletion_window_in_days = 30` (the AWS
+Safeguards: every key and secret (except the optional `valkey-url`) has `lifecycle { prevent_destroy = true }`; `deletion_window_in_days = 30` (the AWS
 maximum) on keys, 30 days recovery on secrets (`secret_recovery_window_days`).
 
 ## Use
@@ -68,8 +68,10 @@ principals named in a policy must exist when it is applied.
    cache off again without removing it, set it back to `"0"`, or create the file named by `VALKEY_OFF_FILE`.
 4. To rotate the token: change the secret, raise `valkey_auth_token_version`, apply, then update the URL secret.
 
-Like the other secret shells, `valkey-url` has `prevent_destroy`: setting `valkey_enabled` back to false removes the
-cache but a plan will refuse to delete that shell until you remove the protection on purpose.
+Setting `valkey_enabled` back to false removes the cache, its security group and the `valkey-url` secret (it is the
+one secret shell without `prevent_destroy`, because its value is just the endpoint and the token you still hold).
+It goes into the 30-day recovery window like any deleted secret. To stop using the cache without removing it, set
+`VALKEY_ENABLED` to `"0"` instead.
 
 ## Not covered
 

@@ -30,7 +30,6 @@ locals {
       "staff-token"    = "STAFF_TOKEN: the API's staff shared token (STAFF_TOKEN_SECRET_ID)"
       "database-url"   = "DATABASE_URL: PostgreSQL URL or RDS-style JSON secret for the API (DATABASE_URL_SECRET_ID)"
     },
-    var.valkey_enabled ? { "valkey-url" = "VALKEY_URL: rediss:// URL of the cache, with its AUTH token, for the API and gateway (VALKEY_URL_SECRET_ID)" } : {},
     { for k, e in local.provider_secrets : k => "${e}: payout provider credential for the gateway (${e}_SECRET_ID)" },
     { for r in var.agent_token_roles : "agent-${r}-token" => "Biscuit bearer token of the ${r} agent (GLASSBOX_${upper(r)}_TOKEN_SECRET_ID)" }
   )
@@ -48,4 +47,24 @@ resource "aws_secretsmanager_secret" "this" {
     # The value is set out of band and not kept anywhere else; do not let a plan delete the shell.
     prevent_destroy = true
   }
+}
+
+# The cache URL secret is separate from the shells above because it does NOT have prevent_destroy:
+# lifecycle settings cannot be conditional, and turning the cache off (valkey_enabled = false) must be able
+# to remove it. Its value (the endpoint and the AUTH token) is easy to put back, unlike the others.
+resource "aws_secretsmanager_secret" "valkey_url" {
+  count = var.valkey_enabled ? 1 : 0
+
+  name                    = "${var.name_prefix}/${var.environment}/valkey-url"
+  description             = "VALKEY_URL: rediss:// URL of the cache, with its AUTH token, for the API and gateway (VALKEY_URL_SECRET_ID)"
+  recovery_window_in_days = var.secret_recovery_window_days
+  tags                    = merge(local.tags, { role = "valkey-url" })
+}
+
+locals {
+  # Every secret's ARN by name, the Valkey one included when it exists.
+  secret_arns = merge(
+    { for k, v in aws_secretsmanager_secret.this : k => v.arn },
+    var.valkey_enabled ? { "valkey-url" = aws_secretsmanager_secret.valkey_url[0].arn } : {},
+  )
 }

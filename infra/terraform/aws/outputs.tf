@@ -37,14 +37,14 @@ output "service_env" {
     # the gateway's payout provider credentials (var.payout_providers)
     { for k, e in local.provider_secrets : "${e}_SECRET_ID" => aws_secretsmanager_secret.this[k].arn },
     # the cache URL secret (var.valkey_enabled); set VALKEY_ENABLED=1 yourself once the secret has its value
-    var.valkey_enabled ? { VALKEY_URL_SECRET_ID = aws_secretsmanager_secret.this["valkey-url"].arn } : {},
+    var.valkey_enabled ? { VALKEY_URL_SECRET_ID = aws_secretsmanager_secret.valkey_url[0].arn } : {},
     var.dashboard_treasury_controls ? { ME_TREASURY_ADMIN_KMS_KEY = aws_kms_alias.signing["me-treasury-admin"].name } : {}
   )
 }
 
 output "secret_arns" {
   description = "ARN of every Secrets Manager secret shell, by name. Set their values out of band (aws secretsmanager put-secret-value)."
-  value       = { for k, v in aws_secretsmanager_secret.this : k => v.arn }
+  value       = local.secret_arns
 }
 
 output "service_role_arns" {
@@ -108,5 +108,5 @@ output "valkey_primary_endpoint" {
 
 output "valkey_url_secret_arn" {
   description = "Secret shell that holds VALKEY_URL, or null when valkey_enabled is false. Terraform never sets its value."
-  value       = var.valkey_enabled ? aws_secretsmanager_secret.this["valkey-url"].arn : null
+  value       = var.valkey_enabled ? aws_secretsmanager_secret.valkey_url[0].arn : null
 }
