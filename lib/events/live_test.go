@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,4 +162,60 @@ func TestAnExistingStreamUnderAnotherNameIsUsed(t *testing.T) {
 	if info, _ := js.StreamInfo(theirs); info.State.Msgs != 1 {
 		t.Fatalf("their stream holds %d messages", info.State.Msgs)
 	}
+}
+
+// TestSecuredClusterOnARealServer runs against a TLS, password-protected NATS (the cluster from
+// infra/k8s/nats.yaml, started by scripts/nats-cluster-check.sh) when NATS_TEST_SECURE_URL, NATS_TEST_CA and
+// NATS_TEST_STREAM are set. It can be run again with a server stopped: it adds to the stream it finds.
+func TestSecuredClusterOnARealServer(t *testing.T) {
+	url, ca, stream := os.Getenv("NATS_TEST_SECURE_URL"), os.Getenv("NATS_TEST_CA"), os.Getenv("NATS_TEST_STREAM")
+	if url == "" || ca == "" || stream == "" {
+		t.Skip("NATS_TEST_SECURE_URL, NATS_TEST_CA and NATS_TEST_STREAM not set")
+	}
+	replicas := 1
+	if v := os.Getenv("NATS_TEST_REPLICAS"); v != "" {
+		replicas, _ = strconv.Atoi(v)
+	}
+	cfg := Config{Enabled: true, URL: url, CAFile: ca, Stream: stream, Service: "api", Replicas: replicas, Queue: 100, Timeout: 5 * time.Second}
+
+	// Everything that should be refused is refused, before anything is published.
+	for name, bad := range map[string]Config{
+		"no CA (the certificate is not in the system roots)": {URL: url, Stream: stream, Service: "x", Timeout: 2 * time.Second},
+		"wrong password": {URL: strings.Replace(url, "glassbox:", "glassbox:wrong", 1), CAFile: ca, Stream: stream, Service: "x", Timeout: 2 * time.Second},
+		"no credentials": {URL: "tls://" + url[strings.Index(url, "@")+1:], CAFile: ca, Stream: stream, Service: "x", Timeout: 2 * time.Second},
+		"plain text":     {URL: "nats://" + url[strings.Index(url, "@")+1:], CAFile: ca, Stream: stream, Service: "x", Timeout: 2 * time.Second},
+	} {
+		if s, err := connectJetStream(bad); err == nil {
+			s.close()
+			t.Errorf("%s: the server accepted the connection", name)
+		}
+	}
+
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	for i := 0; i < 3; i++ {
+		c.Publish("alert.cluster_check", map[string]int{"n": i})
+	}
+	waitFor(t, "three events stored", func() bool { s, _ := c.Stats(); return s == 3 })
+
+	nc, err := nats.Connect(url, nats.RootCAs(ca))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, _ := nc.JetStream()
+	info, err := js.StreamInfo(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.State.Msgs < 3 || info.State.Msgs%3 != 0 {
+		t.Fatalf("the stream holds %d messages, expected a multiple of 3", info.State.Msgs)
+	}
+	if info.Config.Replicas != replicas {
+		t.Fatalf("the stream has %d copies, want %d", info.Config.Replicas, replicas)
+	}
+	t.Logf("stream %s: %d messages, %d copies, leader %s", stream, info.State.Msgs, info.Config.Replicas, info.Cluster.Leader)
 }

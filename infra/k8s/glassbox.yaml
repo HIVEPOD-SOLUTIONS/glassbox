@@ -63,10 +63,14 @@ spec:
           livenessProbe: {httpGet: {path: /healthz, port: 8081}, periodSeconds: 20, failureThreshold: 3}
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-          volumeMounts: [{name: data, mountPath: /data}]
+          volumeMounts: [{name: data, mountPath: /data}, {name: nats-ca, mountPath: /etc/glassbox-nats, readOnly: true}]
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: log-data}
+        # Only the CA certificate of the optional in-cluster NATS (nats.yaml, docs/nats.md), never its key. Absent until you
+        # create the Secret, and then only read if NATS_ENABLED=1.
+        - name: nats-ca
+          secret: {secretName: glassbox-nats-tls, optional: true, items: [{key: ca.crt, path: ca.crt}]}
 ---
 apiVersion: v1
 kind: Service
@@ -110,6 +114,12 @@ spec:
           livenessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 20, failureThreshold: 3}
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: nats-ca, mountPath: /etc/glassbox-nats, readOnly: true}]
+      volumes:
+        # Only the CA certificate of the optional in-cluster NATS (nats.yaml, docs/nats.md), never its key. Absent until you
+        # create the Secret, and then only read if NATS_ENABLED=1.
+        - name: nats-ca
+          secret: {secretName: glassbox-nats-tls, optional: true, items: [{key: ca.crt, path: ca.crt}]}
 ---
 apiVersion: v1
 kind: Service
@@ -143,6 +153,12 @@ spec:
           livenessProbe: {httpGet: {path: /healthz, port: 8082}, periodSeconds: 20, failureThreshold: 3}
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: nats-ca, mountPath: /etc/glassbox-nats, readOnly: true}]
+      volumes:
+        # Only the CA certificate of the optional in-cluster NATS (nats.yaml, docs/nats.md), never its key. Absent until you
+        # create the Secret, and then only read if NATS_ENABLED=1.
+        - name: nats-ca
+          secret: {secretName: glassbox-nats-tls, optional: true, items: [{key: ca.crt, path: ca.crt}]}
 ---
 apiVersion: v1
 kind: Service

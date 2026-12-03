@@ -65,12 +65,46 @@ dropped or never sent cannot change what is paid. The transparency log and Postg
 **Locally**: `docker compose up nats` (it starts `nats:2 -js`), then `NATS_ENABLED=1` and
 `NATS_URL=nats://localhost:4222`.
 
-**Synadia Cloud** (hosted): create a team and an account, make a user, download its `.creds` file, and use the
-`tls://connect.ngs.global` URL with `NATS_CREDS_FILE`. Mount the file from a Kubernetes secret.
+**In your cluster (self-hosted)**: `infra/k8s/nats.yaml` runs three NATS servers with JetStream, in a cluster:
+TLS on every connection, a password for clients, **mutual TLS between the servers** (a server with a certificate
+from another CA is refused), a 10Gi volume each, one server per node where possible, and a PodDisruptionBudget
+that keeps two up. It is not in `kustomization.yaml`; apply it only when you want events.
 
-**Your own cluster**: the official NATS Helm chart with JetStream on. Keep it inside the VPC; the network
-policies already allow port 4222 to the VPC from the API, gateway and log. For a server outside the VPC, add its
-port to the HTTPS egress rules instead.
+1. Make a CA and one certificate for all three servers. It must allow both server and client use (the servers
+   present it to each other) and cover these names (replace `glassbox` if your namespace differs):
+
+   ```bash
+   openssl req -x509 -newkey rsa:4096 -nodes -days 3650 -subj "/CN=glassbox-nats-ca" -keyout ca.key -out ca.crt
+   openssl req -newkey rsa:2048 -nodes -subj "/CN=nats" -keyout tls.key -out server.csr
+   printf 'extendedKeyUsage = serverAuth, clientAuth\nsubjectAltName = DNS:nats, DNS:nats.glassbox.svc, DNS:nats.glassbox.svc.cluster.local, DNS:nats-headless, DNS:*.nats-headless, DNS:*.nats-headless.glassbox.svc, DNS:*.nats-headless.glassbox.svc.cluster.local\n' > ext.cnf
+   openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 825 -extfile ext.cnf -out tls.crt
+   ```
+
+   Keep `ca.key` somewhere safe and off the cluster. (cert-manager can do the same if you use it.)
+2. Create the two Secrets: `kubectl create secret generic glassbox-nats --from-literal=NATS_PASSWORD="$(openssl rand -hex 32)"`
+   and `kubectl create secret generic glassbox-nats-tls --from-file=tls.crt --from-file=tls.key --from-file=ca.crt`.
+3. `kubectl apply -f infra/k8s/nats.yaml` and wait for the three pods to be ready.
+4. Give the services the URL: `NATS_URL=tls://glassbox:<NATS_PASSWORD>@nats.glassbox.svc:4222` in
+   `glassbox-secrets`, or in the `nats-url` secret with Secrets Manager. The API, gateway and log mount only
+   `ca.crt` (never the key), and `config.yaml` already points `NATS_CA_FILE` at it and sets
+   `NATS_STREAM_REPLICAS` to 3. Then set `NATS_ENABLED: "1"`. The first service to connect creates the stream
+   with three copies.
+5. To watch, run a pod labelled `glassbox/nats-client=true` with `eventtail`, or port-forward.
+
+When the certificate is replaced, restart the three servers one at a time (`kubectl rollout restart statefulset nats`);
+the PodDisruptionBudget keeps two up. The CA is long-lived on purpose.
+
+`scripts/nats-cluster-check.sh` runs this exact configuration and image from the manifest in Docker and checks
+it: three servers form a cluster, clients need TLS and the password (no CA, wrong password, no password and plain
+text are each refused), a stream with three copies takes events, events keep flowing with one server stopped and
+after it returns, and a server with a certificate from another CA is not admitted. It makes only temporary
+containers. It has not been run on a real cluster.
+
+**Synadia Cloud** (hosted, not set up here: it needs your account): create a team and an account, make a user,
+download its `.creds` file, and use the `tls://connect.ngs.global` URL with `NATS_CREDS_FILE` (mount the file from
+a Kubernetes secret). Its certificates are from a public CA, so **unset `NATS_CA_FILE`**, and set
+`NATS_STREAM_REPLICAS` to what your plan allows. Outbound access to its address and port 4222 needs adding to the
+HTTPS egress rules of the API, gateway and log network policies.
 
 **Terraform** (`infra/terraform/aws`): `nats_enabled = true` creates the `nats-url` secret shell and lets the
 API, gateway and log read it. AWS has no managed NATS, so it creates no server. Put the URL in the secret

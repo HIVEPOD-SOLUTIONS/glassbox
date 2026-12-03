@@ -4,7 +4,7 @@
 #
 # Model: deny all ingress and all egress for every pod, then allow exactly the paths the services use.
 #   web      -> api, log, anchor, gateway (server-side rendering; gateway only for the /network health check)
-#   api      -> log, Postgres (RDS), Valkey (VPC, 6379), NATS (VPC, 4222), AWS/HTTPS
+#   api      -> log, Postgres (RDS), Valkey (VPC, 6379), NATS (nats.yaml or VPC, 4222), AWS/HTTPS
 #   gateway  -> api, log, Valkey (VPC, 6379), NATS (VPC, 4222), AWS/HTTPS     (callers: pods labelled glassbox/gateway-client=true, such as the agents)
 #   anchor   -> log, AWS/HTTPS
 #   chainsync-> log, AWS/HTTPS          (/status read by pods labelled glassbox/monitoring=true)
@@ -73,6 +73,9 @@ spec:
     # HTTPS rule below instead.
     - to: [{ipBlock: {cidr: 10.0.0.0/16}}]
       ports: [{port: 6379, protocol: TCP}]
+    # NATS inside the cluster (nats.yaml).
+    - to: [{podSelector: {matchLabels: {app: nats}}}]
+      ports: [{port: 4222}]
     # The optional NATS notifications (docs/nats.md), a server in the same VPC. Harmless while NATS_ENABLED=0.
     # Synadia Cloud or any NATS outside the VPC is on a public address: add its port to the HTTPS rule instead.
     - to: [{ipBlock: {cidr: 10.0.0.0/16}}]
@@ -101,6 +104,9 @@ spec:
     # The optional Valkey cache (docs/valkey.md), as for the API above.
     - to: [{ipBlock: {cidr: 10.0.0.0/16}}]
       ports: [{port: 6379, protocol: TCP}]
+    # NATS inside the cluster (nats.yaml).
+    - to: [{podSelector: {matchLabels: {app: nats}}}]
+      ports: [{port: 4222}]
     # The optional NATS notifications (docs/nats.md), a server in the same VPC. Harmless while NATS_ENABLED=0.
     # Synadia Cloud or any NATS outside the VPC is on a public address: add its port to the HTTPS rule instead.
     - to: [{ipBlock: {cidr: 10.0.0.0/16}}]
@@ -128,6 +134,9 @@ spec:
     - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]   # the Ingress controller's namespace
       ports: [{port: 8084}]
   egress:
+    # NATS inside the cluster (nats.yaml).
+    - to: [{podSelector: {matchLabels: {app: nats}}}]
+      ports: [{port: 4222}]
     # The optional NATS notifications (docs/nats.md), as for the API above.
     - to: [{ipBlock: {cidr: 10.0.0.0/16}}]
       ports: [{port: 4222, protocol: TCP}]
