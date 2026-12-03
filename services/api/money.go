@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"glassbox/lib"
+	"glassbox/lib/cache"
 	"glassbox/lib/delegation"
 )
 
@@ -402,6 +403,7 @@ func (a *App) createDelegation(w http.ResponseWriter, r *http.Request, s Staff) 
 func (a *App) revokeDelegation(w http.ResponseWriter, r *http.Request, s Staff) error {
 	id := r.PathValue("id")
 	var idx uint64
+	var tokenHash string
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		var th string
 		var revoked *time.Time
@@ -416,10 +418,18 @@ func (a *App) revokeDelegation(w http.ResponseWriter, r *http.Request, s Staff) 
 		}
 		var err error
 		idx, _, err = a.record(r.Context(), a.charityKey, "delegation.revoke", id, delegationRevokeBody(id, th, s.ID), "")
+		tokenHash = th
 		return err
 	})
 	if err != nil {
 		return err
+	}
+	// Tell the gateways at once. After the commit, so a rolled-back revoke is never published, and best
+	// effort: the gateways ask this API about every call anyway, and the database says revoked.
+	if a.cache.Active() {
+		if err := a.cache.SetEx(r.Context(), cache.RevokedKey(a.cache, tokenHash), "1", cache.RevokedTTL); err != nil {
+			log.Printf("valkey: could not publish the revocation of %s: %v", id, err)
+		}
 	}
 	lib.WriteJSON(w, http.StatusOK, map[string]any{"id": id, "status": "revoked", "log_index": idx})
 	return nil

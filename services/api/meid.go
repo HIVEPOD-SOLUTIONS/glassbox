@@ -454,7 +454,9 @@ func (a *App) walletStates(ctx context.Context, addrs []string) map[string]map[s
 		}
 		seen[addr] = true
 		if !strings.HasPrefix(addr, "me1") {
+			mu.Lock() // the goroutines below write out too
 			out[addr] = map[string]any{"state": "other_chain"}
+			mu.Unlock()
 			continue
 		}
 		wg.Add(1)

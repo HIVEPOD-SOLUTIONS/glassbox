@@ -8,6 +8,7 @@ data:
   GATEWAY_URL: http://gateway:8082
   SPECS_DIR: /specs
   TOOLS_DIR: /tools
+  VALKEY_ENABLED: "0"           # 1 turns the optional Valkey cache on; also needs VALKEY_URL_SECRET_ID (docs/valkey.md)
   PAYOUT_RAIL: simulated        # simulated | me
   ANCHOR_CHAIN: mock            # mock | me
   # For PAYOUT_RAIL=me / ANCHOR_CHAIN=me also set ME_REST_URL, ME_CHAIN_ID, ME_BECH32_PREFIX, ME_FEE_DENOM,

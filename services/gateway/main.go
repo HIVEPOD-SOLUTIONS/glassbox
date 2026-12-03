@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"glassbox/lib"
+	"glassbox/lib/cache"
 	"glassbox/lib/secrets"
 )
 
@@ -62,6 +63,16 @@ func main() {
 		revoked: map[string]time.Time{}, revokeTTL: 5 * time.Second,
 	}
 	g.payer = payer
+	if g.cache, err = cache.FromEnv(os.Getenv, func() (string, error) {
+		src, err := res.Secret(ctx, "VALKEY_URL")
+		if err != nil {
+			return "", err
+		}
+		return src.Value(), nil
+	}); err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("valkey: %s", g.cache.State())
 	g.pausedFile = os.Getenv("PAYOUT_PAUSED_FILE")
 	if g.dailyCapCents, err = parseDailyCap(os.Getenv("PAYOUT_DAILY_CAP_USD")); err != nil {
 		log.Fatal(err)

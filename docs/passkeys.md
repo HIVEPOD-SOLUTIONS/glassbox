@@ -29,7 +29,7 @@ Suggested migration: start in `token`, move to `both`, enrol everyone (admins fi
 | `STAFF_SESSION_IDLE_MINUTES` | 30 | A session ends after this long without a request. |
 | `STAFF_SESSION_MAX_HOURS` | 12 | A session ends this long after sign-in, however active. |
 | `STAFF_ENROLLMENT_TTL_HOURS` | 24 | How long an enrollment link works. |
-| `STAFF_RATE_LIMIT_PER_MINUTE` | 30 | Passkey ceremony requests allowed per client address per minute (in memory, per API replica). |
+| `STAFF_RATE_LIMIT_PER_MINUTE` | 30 | Passkey ceremony requests allowed per client address per minute (in memory, per API replica; with [Valkey](valkey.md) on, one count shared by every replica as well). |
 | `STAFF_CLIENT_IP_HEADER` | empty | Name of a header carrying the browser's address, for the rate limit. See below. |
 
 Fixed values: a ceremony challenge lives 5 minutes and works once; user verification is required; attestation is not requested (`none`); discoverable credentials are preferred; the signature counter is checked.

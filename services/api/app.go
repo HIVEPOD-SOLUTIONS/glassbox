@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"glassbox/lib"
+	"glassbox/lib/cache"
 	"glassbox/lib/secrets"
 )
 
@@ -55,6 +56,7 @@ type App struct {
 	pk                                *passkeys       // nil when STAFF_AUTH=token
 	attest                            attestState     // trust root for hardware attestation (attest.go)
 	tadmin                            *treasuryAdmin  // nil unless ME_TREASURY_CONTRACT is set (treasury_admin.go)
+	cache                             *cache.Client   // optional Valkey (VALKEY_ENABLED=1); nil or disabled otherwise. Never a source of truth
 
 	schemaMu sync.Mutex
 	schemas  map[string]map[string]any

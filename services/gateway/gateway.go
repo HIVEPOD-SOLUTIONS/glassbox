@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"glassbox/lib"
+	"glassbox/lib/cache"
 	"glassbox/lib/delegation"
 	"glassbox/lib/secrets"
 )
@@ -48,6 +49,9 @@ type Gateway struct {
 	charity   string
 	revoked   map[string]time.Time // token_hash -> cache expiry; only positive results are cached
 	revokeTTL time.Duration
+	// Optional Valkey (VALKEY_ENABLED=1), nil or disabled otherwise. It shares "this token is revoked"
+	// between replicas and with the API. It can only add a refusal: the API still decides every call.
+	cache *cache.Client
 }
 
 func (g *Gateway) Routes() http.Handler {
@@ -278,16 +282,37 @@ type payoutContext struct {
 
 func (g *Gateway) knownRevoked(tokenHash string) bool {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	exp, ok := g.revoked[tokenHash]
 	if ok && g.now().After(exp) {
 		delete(g.revoked, tokenHash)
-		return false
+		ok = false
 	}
-	return ok
+	g.mu.Unlock()
+	if ok {
+		return true
+	}
+	// Another replica, or the API's revoke endpoint, may have published it. A miss or an error means
+	// only "not known here": the caller goes on to the API, which is the authority.
+	if g.cache.Active() {
+		if hit, err := g.cache.Exists(context.Background(), cache.RevokedKey(g.cache, tokenHash)); err == nil && hit {
+			g.rememberRevoked(tokenHash)
+			return true
+		}
+	}
+	return false
 }
 
 func (g *Gateway) markRevoked(tokenHash string) {
+	g.rememberRevoked(tokenHash)
+	if g.cache.Active() {
+		// Best effort: the local entry above already denies on this replica.
+		if err := g.cache.SetEx(context.Background(), cache.RevokedKey(g.cache, tokenHash), "1", cache.RevokedTTL); err != nil {
+			log.Printf("valkey: could not publish a revoked token: %v", err)
+		}
+	}
+}
+
+func (g *Gateway) rememberRevoked(tokenHash string) {
 	g.mu.Lock()
 	g.revoked[tokenHash] = g.now().Add(g.revokeTTL)
 	g.mu.Unlock()

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"glassbox/lib"
+	"glassbox/lib/cache"
 	"glassbox/lib/secrets"
 	"glassbox/services/api/migrations"
 )
@@ -115,6 +116,18 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if a.staffSrc, err = res.Secret(ctx, "STAFF_TOKEN"); err != nil {
 		return nil, err
 	}
+	// Optional Valkey: off unless VALKEY_ENABLED=1 (docs/valkey.md). Built before the sign-in code, which
+	// shares its rate limit through it.
+	if a.cache, err = cache.FromEnv(os.Getenv, func() (string, error) {
+		src, err := res.Secret(ctx, "VALKEY_URL")
+		if err != nil {
+			return "", err
+		}
+		return src.Value(), nil
+	}); err != nil {
+		return nil, err
+	}
+	log.Printf("api: valkey %s", a.cache.State())
 	if err := a.initStaffAuth(os.Getenv); err != nil {
 		return nil, err
 	}

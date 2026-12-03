@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"glassbox/lib"
+	"glassbox/lib/cache"
 )
 
 const (
@@ -96,7 +97,9 @@ func (a *App) enablePasskeys(rpID, name string, origins []string, perMinute int)
 	if err != nil {
 		return fmt.Errorf("WebAuthn configuration: %w", err)
 	}
-	a.pk = &passkeys{wa: wa, limiter: newRateLimiter(perMinute, time.Minute)}
+	limiter := newRateLimiter(perMinute, time.Minute)
+	limiter.shared, limiter.scope = a.cache, "staff-ceremony"
+	a.pk = &passkeys{wa: wa, limiter: limiter}
 	return nil
 }
 
@@ -188,8 +191,14 @@ func (a *App) audit(ctx context.Context, tx pgx.Tx, kind, staffID, actor, credRo
 
 // ---- rate limiting ----
 
-// rateLimiter allows limit events per window for each key, in memory (per replica).
+// rateLimiter allows limit events per window for each key. The in-memory count (per replica) always
+// applies. With Valkey on, a count shared by every replica applies too, so the limit holds however many
+// replicas there are. Both must allow, so Valkey can only make the limiter stricter, and when it is off
+// or down the limiter is exactly the in-memory one.
 type rateLimiter struct {
+	shared *cache.Client // nil, or a cache that may be disabled
+	scope  string        // names this limiter's counters in the shared cache
+
 	mu     sync.Mutex
 	limit  int
 	window time.Duration
@@ -203,6 +212,19 @@ func newRateLimiter(limit int, window time.Duration) *rateLimiter {
 }
 
 func (l *rateLimiter) allow(key string) bool {
+	if !l.allowLocal(key) {
+		return false
+	}
+	if l.shared.Active() {
+		n, err := l.shared.Hit(context.Background(), l.scope, key, l.window)
+		if err == nil && n > int64(l.limit) {
+			return false
+		}
+	}
+	return true
+}
+
+func (l *rateLimiter) allowLocal(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
