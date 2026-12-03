@@ -47,3 +47,17 @@ func TestDevKeysAreRefusedWhereRealMoneyIsConfigured(t *testing.T) {
 		t.Errorf("a real key must work in production: %v", err)
 	}
 }
+
+// The GLASSBOX_<ROLE>_KEY seed variables are refused on the mainnet too, and the error does not
+// repeat the seed.
+func TestSeedKeysAreRefusedOnMainnet(t *testing.T) {
+	const seed = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+	get := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if _, err := SignerFromConfig(context.Background(), RoleRules, get(map[string]string{"GLASSBOX_RULES_KEY": seed, "ME_CHAIN_ID": "mechain_400-1"}), nil); err != nil {
+		t.Fatalf("a seed key on a testnet must work: %v", err)
+	}
+	_, err := SignerFromConfig(context.Background(), RoleRules, get(map[string]string{"GLASSBOX_RULES_KEY": seed, "ME_CHAIN_ID": "me-chain"}), nil)
+	if err == nil || !strings.Contains(err.Error(), "AWS KMS") || strings.Contains(err.Error(), seed) {
+		t.Fatalf("want a refusal pointing at KMS without the seed, got %v", err)
+	}
+}

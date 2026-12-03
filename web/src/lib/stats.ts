@@ -1,4 +1,5 @@
 import type { LogEntry } from "./demo-data";
+import { paidAmount } from "./records";
 
 const median = (xs: number[]) => {
   if (!xs.length) return null;
@@ -36,7 +37,7 @@ export function fairness(log: LogEntry[]): Fairness {
   }
   const payoutTimes: number[] = [];
   for (const e of log) {
-    if (e.record.type !== "payout.sent") continue;
+    if (paidAmount(e.record.type, e.record.body as Record<string, unknown>) === null) continue;
     const first = decisions.get(e.record.subject)?.[0];
     if (first) payoutTimes.push((ms(e) - ms(first)) / 60000);
   }
@@ -117,11 +118,12 @@ export function treasuryFromLog(log: LogEntry[]): TreasuryFigures {
       if ((typeof b.currency === "string" ? b.currency : "USD") !== "USD") continue;
       donated += Number(b.amount);
       donatedBy.set(String(b.program), (donatedBy.get(String(b.program)) ?? 0) + Number(b.amount));
-    } else if (e.record.type === "payout.sent") {
-      paid += Number(b.amount);
+    } else if (paidAmount(e.record.type, b) !== null) {
+      const amount = paidAmount(e.record.type, b) as number;
+      paid += amount;
       const program = programOfCase.get(e.record.subject);
-      if (program) paidBy.set(program, (paidBy.get(program) ?? 0) + Number(b.amount));
-      else untied += Number(b.amount);
+      if (program) paidBy.set(program, (paidBy.get(program) ?? 0) + amount);
+      else untied += amount;
     }
   }
   const ids = [...new Set([...donatedBy.keys(), ...paidBy.keys()])].sort((a, b) => a.localeCompare(b));

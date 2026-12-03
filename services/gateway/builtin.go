@@ -31,7 +31,7 @@ func (g *Gateway) treasuryPay(conn PayoutConnector, payer *lib.Signer) ToolFunc 
 			RecipientCommitment string
 		}{ap.CaseID, ap.AmountUSD, ap.RecipientCommitment}
 		if mr, ok := conn.(*MobileRail); ok {
-			return mr.pay(ctx, *ap, c.Verified.DelegationID)
+			return mr.payWith(ctx, *ap, c.Verified.DelegationID, c.Verified.PeriodCapCents, c.Verified.PeriodSecs)
 		}
 		if g.isPaused() {
 			return nil, toolError{"payouts are paused", http.StatusServiceUnavailable}
@@ -46,7 +46,8 @@ func (g *Gateway) treasuryPay(conn PayoutConnector, payer *lib.Signer) ToolFunc 
 			// PendingTotalSecs is how long the payout has been pending in all, whatever resumes there were.
 			PendingTotalSecs int64 `json:"pending_total_secs"`
 		}
-		if err := g.post(ctx, "/internal/payouts/reserve", map[string]any{"case_id": a.CaseID, "idempotency_key": key, "rail": conn.Rail(), "daily_cap_cents": g.dailyCapCents}, &res); err != nil {
+		if err := g.post(ctx, "/internal/payouts/reserve", map[string]any{"case_id": a.CaseID, "idempotency_key": key, "rail": conn.Rail(), "daily_cap_cents": g.dailyCapCents,
+			"period_cap_cents": c.Verified.PeriodCapCents, "period_secs": c.Verified.PeriodSecs}, &res); err != nil {
 			var te toolError
 			if errors.As(err, &te) && te.status == http.StatusConflict && strings.Contains(te.msg, "daily payout cap") {
 				return nil, toolError{"payout refused: the daily payout cap would be exceeded", http.StatusConflict}

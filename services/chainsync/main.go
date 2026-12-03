@@ -32,6 +32,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if internal.Value() == "" && os.Getenv("GLASSBOX_DEV_KEYS") != "1" {
+		log.Fatal("INTERNAL_TOKEN must be set (or GLASSBOX_DEV_KEYS=1 for local development): without it chainsync's calls to the log are unauthenticated")
+	}
 	admin, funderClient, err := cfg.Clients()
 	if err != nil {
 		log.Fatal("chainsync: ", err)

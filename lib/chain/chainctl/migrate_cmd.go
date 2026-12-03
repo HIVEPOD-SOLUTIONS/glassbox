@@ -124,12 +124,17 @@ func runMigrate(ctx context.Context, rest []string, getenv func(string) string, 
 // runUpdateAdmin implements `chainctl update-admin`: the CosmWasm admin of a contract hands that
 // authority (migrating it to any code, bypassing every delay) to another account, normally the multisig.
 // The signing key must be the CURRENT CosmWasm admin (ME_ADMIN_KMS_KEY or ME_ADMIN_KEY_HEX).
+//
+// The handover is one step and cannot be undone: if the new admin is an account nobody controls, the
+// right to migrate the contract is lost for good. So the target must be a contract on the chain
+// (the intended one is the multisig), and --confirm-new-admin must repeat it exactly.
 func runUpdateAdmin(ctx context.Context, rest []string, getenv func(string) string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("chainctl update-admin", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage = func() { fmt.Fprint(errOut, usage, settingsUsage) }
 	contract := fs.String("contract", "", "address of the contract whose CosmWasm admin changes")
 	newAdmin := fs.String("new-admin", "", "the new CosmWasm admin (normally the multisig contract); never empty")
+	confirm := fs.String("confirm-new-admin", "", "the new admin address again; must equal --new-admin (the handover cannot be undone)")
 	yes := yesFlag(fs)
 	if err := fs.Parse(rest); err != nil {
 		return err
@@ -151,7 +156,14 @@ func runUpdateAdmin(ctx context.Context, rest []string, getenv func(string) stri
 	if err != nil {
 		return fmt.Errorf("chain configuration: %w", err)
 	}
-	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+*contract, "action:   hand the CosmWasm admin (the right to migrate it to any code) to "+*newAdmin); err != nil {
+	if *confirm != *newAdmin {
+		return errors.New("--confirm-new-admin must equal --new-admin exactly: the handover cannot be undone")
+	}
+	if _, err := client.ContractInfo(ctx, *newAdmin); err != nil {
+		return fmt.Errorf("--new-admin is not a contract on this chain (the new admin must be the multisig contract): %w", err)
+	}
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+*contract, "action:   hand the CosmWasm admin (the right to migrate it to any code) to "+*newAdmin,
+		"WARNING:  this cannot be undone. Only the new admin can ever change the admin again; if it cannot sign, the contract can never be migrated."); err != nil {
 		return err
 	}
 	r, err := client.UpdateContractAdmin(ctx, *contract, *newAdmin)

@@ -24,7 +24,7 @@ Treasury settings that used to be fixed at deploy (same admin key rules and envi
 Upgrading a contract (signs with the admin key; the sender must be the CosmWasm admin set when it was instantiated,
 which with a multisig deployment is the multisig itself: use "multisig propose --migrate-contract" instead):
 
-  chainctl update-admin --contract ADDR --new-admin ADDR        (the CosmWasm admin hands the right to migrate the contract to another account, normally the multisig; signed by the CURRENT CosmWasm admin)
+  chainctl update-admin --contract ADDR --new-admin ADDR --confirm-new-admin ADDR        (irreversible: the CosmWasm admin hands the right to migrate the contract to another account, which must be a contract, normally the multisig; signed by the CURRENT CosmWasm admin)
   chainctl migrate --contract ADDR --code-id N --msg-file F     (F: the MigrateMsg JSON, "{}" today; the code id must already be stored)
 `
 

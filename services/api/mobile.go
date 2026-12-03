@@ -157,6 +157,13 @@ func (a *App) providerBegin(w http.ResponseWriter, r *http.Request) error {
 		if status != "pending" {
 			return fail(http.StatusConflict, "payout is %s", status)
 		}
+		var conflicted bool
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM payout_provider_events WHERE payout_id=$1 AND conflict)`, id).Scan(&conflicted); err != nil {
+			return err
+		}
+		if conflicted {
+			return fail(http.StatusConflict, "a provider reported success after an earlier request for this payout was called failed: it may already have been paid, so no new request is opened until a person has checked")
+		}
 		var attempt int
 		var state string
 		var abandoned bool

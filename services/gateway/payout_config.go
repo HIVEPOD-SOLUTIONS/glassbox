@@ -129,6 +129,9 @@ func mobileRailFromEnv(ctx context.Context, getenv func(string) string, res *sec
 		case "paystack":
 			p, err = paystackFromEnv(e)
 		case "simulated-async":
+			if getenv("GLASSBOX_DEV_KEYS") != "1" {
+				return nil, errors.New("PAYOUT_RAIL=simulated-async confirms any reference as paid without moving money: it is for development only (GLASSBOX_DEV_KEYS=1)")
+			}
 			if len(names) > 1 {
 				return nil, errors.New("PAYOUT_RAIL=simulated-async cannot be combined with other rails")
 			}
@@ -236,6 +239,12 @@ func mobileRailFromEnv(ctx context.Context, getenv func(string) string, res *sec
 			if err != nil || n <= 0 {
 				return nil, fmt.Errorf("%s must be a positive integer", d.name)
 			}
+			if d.name == "PAYOUT_NOTFOUND_GRACE_SECONDS" && n < minNotFoundGraceSecs {
+				// For the providers that can be asked by our own reference, "no record of it" after this long
+				// means it was never sent, and the payout is failed and may be paid again. Too short, and a request
+				// that is merely slow to appear after a timeout would be paid twice.
+				return nil, fmt.Errorf("%s must be at least %d seconds", d.name, minNotFoundGraceSecs)
+			}
 			unit := time.Second
 			if strings.HasSuffix(d.name, "HOURS") {
 				unit = time.Hour
@@ -245,6 +254,9 @@ func mobileRailFromEnv(ctx context.Context, getenv func(string) string, res *sec
 	}
 	return m, nil
 }
+
+// minNotFoundGraceSecs is the shortest PAYOUT_NOTFOUND_GRACE_SECONDS the gateway accepts.
+const minNotFoundGraceSecs = 120
 
 func mpesaFromEnv(e railEnv) (Provider, error) {
 	p := &MPesa{}

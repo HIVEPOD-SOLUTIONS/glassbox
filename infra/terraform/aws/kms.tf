@@ -92,8 +92,8 @@ locals {
 #      grant use of the key. Nothing else is granted to services here.
 #   2. Key administrators may manage keys but are given no kms:Sign / kms:Decrypt.
 #   3. Explicit denies: only administrators may schedule deletion, disable or re-policy a key, and
-#      only the owning service roles may sign (or, for the wrap keys, decrypt or generate data keys
-#      only with the right encryption context; Encrypt and ReEncrypt are denied to everyone).
+#      only the owning service roles may sign (or, for the wrap keys, only the API role may decrypt, and
+#      decrypt or generate data keys only with the right encryption context; Encrypt and ReEncrypt are denied to everyone).
 # Deny statements are written with aws:PrincipalArn conditions; the exact behaviour of these policies
 # was not tested against AWS (see README).
 
@@ -216,6 +216,24 @@ data "aws_iam_policy_document" "wrap_key" {
     principals {
       type        = "*"
       identifiers = ["*"]
+    }
+  }
+
+  # Only the API's role unwraps, so an IAM policy that allows kms:Decrypt (an account administrator's,
+  # say) cannot unwrap the charity root seed or the vault key. Written like OnlyTheOwningRolesSign.
+  statement {
+    sid       = "OnlyTheApiRoleDecrypts"
+    effect    = "Deny"
+    actions   = ["kms:Decrypt"]
+    resources = ["*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "StringNotEquals"
+      variable = "aws:PrincipalArn"
+      values   = [local.role_arn["api"]]
     }
   }
 

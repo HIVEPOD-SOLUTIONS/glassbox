@@ -171,6 +171,7 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 	req := delegation.Request{Tool: tool, Now: g.now()}
 	delegationID := ""
 	var verifiedApproval *lib.Approval
+	var periodCap, periodSecs int64
 	if tool == "treasury.pay" {
 		var pc payoutContext
 		if err := g.post(ctx, "/internal/payout-context", map[string]string{"case_id": caseID, "token_hash": tokenHash}, &pc); err != nil {
@@ -200,6 +201,7 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 			return deny(delegationID, "args_match_approval", "tool arguments do not match the signed approval", http.StatusForbidden)
 		}
 		verifiedApproval = &ap
+		periodCap, periodSecs = pc.Caps.PerPeriodCents, pc.Caps.PeriodSecs
 		amount := lib.Cents(ap.AmountUSD) // from the approval, never from the agent's arguments
 		period := pc.PeriodTotalCents + amount
 		req.AmountCents, req.PeriodTotalCents = &amount, &period
@@ -239,7 +241,7 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 
 	// Step 8: run the tool.
 	out, err := g.runner.Run(ctx, Call{Tool: tool, Args: args, Manifest: manifest, Secrets: secretsFor(manifest),
-		Verified: Verified{Approval: verifiedApproval, DelegationID: delegationID}})
+		Verified: Verified{Approval: verifiedApproval, DelegationID: delegationID, PeriodCapCents: periodCap, PeriodSecs: periodSecs}})
 	if err != nil {
 		var te toolError
 		status := http.StatusBadGateway
@@ -291,6 +293,10 @@ type payoutContext struct {
 	ApprovalProblem   string        `json:"approval_problem"`
 	RecipientVerified bool          `json:"recipient_verified"`
 	PeriodTotalCents  int64         `json:"period_total_cents"`
+	Caps              struct {
+		PerPeriodCents int64 `json:"per_period_cents"`
+		PeriodSecs     int64 `json:"period_secs"`
+	} `json:"caps"`
 }
 
 // ---- revocation cache: positives only, at most revokeTTL ----

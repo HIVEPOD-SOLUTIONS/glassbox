@@ -1,7 +1,12 @@
 # env / secrets
 .env
+*.env
+.env.*
+!.env.example
+!.env.local.example
 *.key
 *.pem
+*.hex
 secrets/
 
 # Go
@@ -25,6 +30,12 @@ node_modules/
 .next/
 out/
 
+# Built service binaries
+/services/anchor/anchor
+/services/gateway/gateway
+/services/log/log
+/services/api/api
+
 # Contracts
 artifacts/
 
@@ -45,6 +56,7 @@ web/playwright-report/
 **/.terraform/
 *.tfstate
 *.tfstate.*
+*.tfvars
 
 # testnet deployment inputs and results (addresses and local key paths); keep them out of commits
 /deploy.json

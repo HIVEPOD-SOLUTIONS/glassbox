@@ -169,16 +169,21 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if a.chainVerify != nil {
 		log.Printf("api: completing an ME payout is verified against the treasury contract %s", a.chainVerify.contract)
 	}
-	if a.payoutToken = strings.TrimSpace(os.Getenv("PAYOUT_TOKEN")); a.payoutToken != "" {
+	ptok, err := res.Optional(ctx, "PAYOUT_TOKEN")
+	if err != nil {
+		return nil, err
+	}
+	if a.payoutToken = strings.TrimSpace(ptok.Value()); a.payoutToken != "" {
 		log.Printf("api: PAYOUT_TOKEN is set: payout state changes need it, not the internal token")
 	}
-	switch mode := strings.TrimSpace(os.Getenv("DONATION_MODE")); mode {
-	case "", "verified":
-	case "demo":
-		a.donationDemo = true
+	if err := checkPayoutToken(a.dev, a.payoutToken); err != nil {
+		return nil, err
+	}
+	if a.donationDemo, err = donationModeFromEnv(os.Getenv("DONATION_MODE"), a.dev); err != nil {
+		return nil, err
+	}
+	if a.donationDemo {
 		log.Printf("api: DONATION_MODE=demo: anyone can record a donation, so the pool figures prove nothing. Development and demos only.")
-	default:
-		return nil, fmt.Errorf("DONATION_MODE must be verified or demo, not %q", mode)
 	}
 	if a.meLookup, err = MEIDLookupFromEnv(os.Getenv); err != nil {
 		return nil, err
@@ -306,4 +311,31 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /internal/payouts/daily-total", a.internal(h(a.dailyTotal)))
 	mux.HandleFunc("POST /internal/agent-actions", a.internal(h(a.recordAgentAction)))
 	return mux
+}
+
+// checkPayoutToken refuses to start outside development without PAYOUT_TOKEN. The internal token is held by the
+// log, the API, the gateway, the anchor, chainsync and the agents' tooling; with only that one, a leak from any of
+// them could mark a payout sent or failed, fake a provider's confirmation, or record a donation. PAYOUT_TOKEN is
+// the separate credential for the right to change payout state, held by the API and the gateway only.
+func checkPayoutToken(dev bool, token string) error {
+	if !dev && token == "" {
+		return errors.New("PAYOUT_TOKEN must be set (or PAYOUT_TOKEN_SECRET_ID with Secrets Manager): the right to change payout state must not be the internal token shared by every internal service. For local development set GLASSBOX_DEV_KEYS=1")
+	}
+	return nil
+}
+
+// donationModeFromEnv reads DONATION_MODE. "demo" lets anyone record a donation, which inflates the pool every
+// payout is checked against, so outside development it is refused rather than logged.
+func donationModeFromEnv(mode string, dev bool) (demo bool, err error) {
+	switch strings.TrimSpace(mode) {
+	case "", "verified":
+		return false, nil
+	case "demo":
+		if !dev {
+			return false, errors.New("DONATION_MODE=demo lets anyone record a donation, so the pool means nothing: it is for development only (GLASSBOX_DEV_KEYS=1). Use verified")
+		}
+		return true, nil
+	default:
+		return false, fmt.Errorf("DONATION_MODE must be verified or demo, not %q", strings.TrimSpace(mode))
+	}
 }

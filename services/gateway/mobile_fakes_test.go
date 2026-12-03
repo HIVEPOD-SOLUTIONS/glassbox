@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -133,6 +134,14 @@ type fakeMpesa struct {
 }
 
 const mpesaSecret = "path-secret-0123456789abcdef"
+
+// mpesaURLSecret is what the gateway puts in a callback URL for mpesaSecret: never the secret itself.
+func mpesaURLSecret(kind, ref string) string {
+	mac := hmac.New(sha256.New, []byte(mpesaSecret))
+	mac.Write([]byte(kind + "/" + ref))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 const mpesaPassword = "initiator-pass"
 
 func newFakeMpesa(t *testing.T) *fakeMpesa {
@@ -249,7 +258,7 @@ func (f *fakeMpesa) statusResult(o *forder, reported int64) []byte {
 }
 
 func (f *fakeMpesa) callback(o *forder, success bool, claim int64, valid bool) (string, map[string]string, []byte) {
-	sec := mpesaSecret
+	sec := mpesaURLSecret("result", "")
 	if !valid {
 		sec = "guessed-secret-0000000000000"
 	}

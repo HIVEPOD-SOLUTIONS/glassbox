@@ -4,6 +4,8 @@
 # use scripts/me-live-web.sh.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+die() { echo "me-live-web-run.sh: $*" >&2; exit 2; }
+[ "${ME_CHAIN_ID:-}" != me-chain ] && [ "${ME_EXPECT_CHAIN_ID:-}" != me-chain ] || die "refusing to run against the ME mainnet (me-chain): this script uses throwaway testnet keys"
 : "${SEED_FILE:?}"
 web_port="${WEB_PORT:-3000}"
 R="${ME_REST_URL:-}"; R="${R%/}"

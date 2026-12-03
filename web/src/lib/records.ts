@@ -27,6 +27,10 @@ export function describeRecord(r: LogRecord): RecordSummary {
       return { title: `Gateway refused ${b.tool}`, detail: `Failed check: ${b.failed_check}`, blocked: true };
     case "payout.sent":
       return { title: "Payout sent", detail: `Via ${b.rail}, ref ${b.tx_ref}`, amount: formatUsd(Number(b.amount)) };
+    case "payout.resolution":
+      return b.outcome === "sent"
+        ? { title: "Payout confirmed paid by two people", detail: `Checked with ${String(b.checked_with).replace(/_/g, " ")}, ref ${b.evidence_ref}`, amount: formatUsd(Number(b.amount_usd)) }
+        : { title: "Payout confirmed not paid by two people", detail: `Checked with ${String(b.checked_with).replace(/_/g, " ")}, ref ${b.evidence_ref}` };
     case "checkpoint.anchor":
       const chain = b.chain === "me-testnet" || b.chain === "me" ? "ME Network" : `${b.chain} chain (simulated)`;
       return { title: `Log anchored on ${chain}`, detail: `${b.log_size} records, tx ${b.tx_hash}` };
@@ -80,4 +84,15 @@ function describeTreasuryAdmin(b: Record<string, any>): RecordSummary {
     title: `${who}: ${verb}`,
     detail: `${by ? `By ${by}. ` : ""}On chain at block ${b.height}, tx ${tx}`,
   };
+}
+
+/**
+ * Whether a log record is money that was paid, and how much in dollars. A payout the provider never answered is settled by
+ * two people and recorded as payout.resolution with outcome "sent" (services/api/payout_resolution.go): it counts as paid
+ * exactly like a payout.sent record, or the public audit of the pool would overstate what is left.
+ */
+export function paidAmount(type: string, body: Record<string, unknown>): number | null {
+  if (type === "payout.sent") return Number(body.amount);
+  if (type === "payout.resolution" && body.outcome === "sent") return Number(body.amount_usd);
+  return null;
 }

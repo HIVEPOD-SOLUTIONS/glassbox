@@ -32,6 +32,7 @@ output "service_env" {
     INTERNAL_TOKEN_SECRET_ID   = aws_secretsmanager_secret.this["internal-token"].arn
     STAFF_TOKEN_SECRET_ID      = aws_secretsmanager_secret.this["staff-token"].arn
     DATABASE_URL_SECRET_ID     = aws_secretsmanager_secret.this["database-url"].arn
+    PAYOUT_TOKEN_SECRET_ID     = aws_secretsmanager_secret.this["payout-token"].arn
     },
     # only when the API role may sign as the treasury admin (var.dashboard_treasury_controls)
     # the gateway's payout provider credentials (var.payout_providers)

@@ -32,6 +32,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if appendTk.Value() == "" && os.Getenv("GLASSBOX_DEV_KEYS") != "1" {
+		log.Fatal("INTERNAL_TOKEN must be set (or GLASSBOX_DEV_KEYS=1 for local development): without it the log's append endpoint is open to any pod that can reach it")
+	}
 	res.Start(ctx)
 	signer, err := lib.SignerFromEnv(lib.RoleLog)
 	if err != nil {

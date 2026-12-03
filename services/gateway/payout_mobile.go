@@ -128,6 +128,12 @@ func refusal(code int, format string, args ...any) error {
 // pay starts one payout. It returns "pending" as soon as the provider has accepted the order; the
 // settlement worker or a webhook finishes it.
 func (m *MobileRail) pay(ctx context.Context, ap lib.Approval, delegationID string) (any, error) {
+	return m.payWith(ctx, ap, delegationID, 0, 0)
+}
+
+// payWith is pay with the delegation's rolling cap, which the API enforces under its lock when it reserves the
+// payout (zero: no cap to enforce there).
+func (m *MobileRail) payWith(ctx context.Context, ap lib.Approval, delegationID string, periodCapCents, periodSecs int64) (any, error) {
 	g := m.g
 	if g.isPaused() {
 		return nil, refusal(http.StatusServiceUnavailable, "payouts are paused")
@@ -188,7 +194,8 @@ func (m *MobileRail) pay(ctx context.Context, ap lib.Approval, delegationID stri
 		Existing bool    `json:"existing"`
 		TxRef    *string `json:"tx_ref"`
 	}
-	if err := g.post(ctx, "/internal/payouts/reserve", map[string]any{"case_id": caseID, "idempotency_key": "pay:" + caseID, "rail": prov.Name(), "daily_cap_cents": g.dailyCapCents}, &res); err != nil {
+	if err := g.post(ctx, "/internal/payouts/reserve", map[string]any{"case_id": caseID, "idempotency_key": "pay:" + caseID, "rail": prov.Name(), "daily_cap_cents": g.dailyCapCents,
+		"period_cap_cents": periodCapCents, "period_secs": periodSecs}, &res); err != nil {
 		var te toolError
 		if errors.As(err, &te) && te.status == http.StatusConflict {
 			return nil, refusal(http.StatusConflict, "payout refused: %s", scrub(strings.TrimPrefix(te.msg, "api /internal/payouts/reserve: ")))
@@ -566,7 +573,9 @@ func (g *Gateway) isPaused() bool {
 		return false
 	}
 	_, err := os.Stat(g.pausedFile)
-	return err == nil
+	// Paused if the file exists, and also if it cannot be told (a permission error, a broken mount): a kill
+	// switch that fails open is no kill switch. Only "there is no such file" means not paused.
+	return err == nil || !errors.Is(err, os.ErrNotExist)
 }
 
 func payoutSentBodyMobile(caseID string, amountUSD float64, rail, ref, commitment, provider, currency string, localMinor int64, fxRate string) map[string]any {

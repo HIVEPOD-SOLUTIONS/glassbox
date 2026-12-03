@@ -10,7 +10,7 @@ import { LogAudit } from "@/components/log-audit";
 const FILTERS: { label: string; types: string[] | null }[] = [
   { label: "All", types: null },
   { label: "Decisions", types: ["case.decision", "rule.publish"] },
-  { label: "Money", types: ["donation.received", "payout.sent"] },
+  { label: "Money", types: ["donation.received", "payout.sent", "payout.resolution"] },
   { label: "Agents", types: ["agent.action", "delegation.grant", "delegation.revoke"] },
   { label: "Blocked", types: ["gateway.block"] },
   { label: "Anchors", types: ["checkpoint.anchor"] },

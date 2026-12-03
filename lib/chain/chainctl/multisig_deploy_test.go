@@ -139,6 +139,9 @@ func TestMultisigDeployDryRunSendsNothing(t *testing.T) {
 	if r.sent() != 0 || !strings.Contains(out, "multisig") {
 		t.Fatalf("sent %d\n%s", r.sent(), out)
 	}
+	if !strings.Contains(out, "not migratable") || !strings.Contains(out, "locked for good") {
+		t.Fatalf("the plan does not warn that the multisig is fixed:\n%s", out)
+	}
 	if _, err := r.deploy("--expect-chain-id", dChain); err == nil {
 		t.Fatal("deploy without --yes did not stop")
 	}
@@ -158,7 +161,12 @@ func TestMultisigDeployConfigValidation(t *testing.T) {
 		"no members":              func(m map[string]any) { m["multisig"].(map[string]any)["members"] = []any{} },
 		"threshold zero":          func(m map[string]any) { m["multisig"].(map[string]any)["threshold"] = 0 },
 		"threshold above total":   func(m map[string]any) { m["multisig"].(map[string]any)["threshold"] = 4 },
-		"no voting period":        func(m map[string]any) { m["multisig"].(map[string]any)["voting_period_secs"] = 0 },
+		"threshold below half":    func(m map[string]any) { m["multisig"].(map[string]any)["threshold"] = 1 },
+		"threshold exactly half": func(m map[string]any) {
+			m["multisig"].(map[string]any)["members"] = []map[string]any{{"address": r.addr, "weight": 1}, {"address": other, "weight": 1}}
+			m["multisig"].(map[string]any)["threshold"] = 1
+		},
+		"no voting period": func(m map[string]any) { m["multisig"].(map[string]any)["voting_period_secs"] = 0 },
 		"zero weight": func(m map[string]any) {
 			m["multisig"].(map[string]any)["members"] = []map[string]any{{"address": r.addr, "weight": 0}, {"address": other, "weight": 2}}
 		},
@@ -179,6 +187,13 @@ func TestMultisigDeployConfigValidation(t *testing.T) {
 		if _, err := LoadDeployConfig(p, "tst"); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+	// a threshold of half or less is accepted only with the acknowledgement
+	if _, err := LoadDeployConfig(r.msConfig(t, func(m map[string]any) {
+		ms := m["multisig"].(map[string]any)
+		ms["threshold"], ms["allow_low_threshold"] = 1, true
+	}), "tst"); err != nil {
+		t.Fatalf("acknowledged low threshold: %v", err)
 	}
 	// valid
 	if _, err := LoadDeployConfig(r.msConfig(t, nil), "tst"); err != nil {

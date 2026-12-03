@@ -3,6 +3,8 @@
 # seeded, and its gateway and anchor point at the ME testnet. Do not run this directly.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+die() { echo "me-live-run.sh: $*" >&2; exit 2; }
+[ "${ME_CHAIN_ID:-}" != me-chain ] && [ "${ME_EXPECT_CHAIN_ID:-}" != me-chain ] || die "refusing to run against the ME mainnet (me-chain): this script uses throwaway testnet keys"
 : "${CHAINCTL:?}" "${SEED_FILE:?}" "${ME_LIVE_ADMIN_KEY_FILE:?}" "${ME_LIVE_AGENT_ADDR:?}" "${ME_LIVE_RECIPIENT:?}"
 R="${ME_REST_URL%/}"
 smart() { printf '%s' "$2" | base64 -w0 | tr '+/' '-_' | xargs -I{} curl -fsS -m 8 --retry 12 --retry-all-errors --retry-delay 1 "$R/cosmwasm/wasm/v1/contract/$1/smart/{}"; }

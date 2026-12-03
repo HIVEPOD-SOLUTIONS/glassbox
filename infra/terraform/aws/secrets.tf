@@ -29,6 +29,7 @@ locals {
       "internal-token" = "INTERNAL_TOKEN: bearer shared by the log, API, gateway, anchor and the agents (INTERNAL_TOKEN_SECRET_ID)"
       "staff-token"    = "STAFF_TOKEN: the API's staff shared token (STAFF_TOKEN_SECRET_ID)"
       "database-url"   = "DATABASE_URL: PostgreSQL URL or RDS-style JSON secret for the API (DATABASE_URL_SECRET_ID)"
+      "payout-token"   = "PAYOUT_TOKEN: the right to change payout state, held by the API and the gateway only, never the shared internal token (PAYOUT_TOKEN_SECRET_ID)"
     },
     { for k, e in local.provider_secrets : k => "${e}: payout provider credential for the gateway (${e}_SECRET_ID)" },
     { for r in var.agent_token_roles : "agent-${r}-token" => "Biscuit bearer token of the ${r} agent (GLASSBOX_${upper(r)}_TOKEN_SECRET_ID)" }

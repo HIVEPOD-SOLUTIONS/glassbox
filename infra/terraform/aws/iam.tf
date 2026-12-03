@@ -19,13 +19,13 @@ locals {
       sign_keys   = concat(["api", "rules"], var.dashboard_treasury_controls ? ["me-treasury-admin"] : [])
       unwrap      = ["vault", "charity-wrap"]
       pubkey_keys = []
-      secrets     = concat(["internal-token", "staff-token", "database-url"], var.valkey_enabled ? ["valkey-url"] : [], var.nats_enabled ? ["nats-url"] : [])
+      secrets     = concat(["internal-token", "staff-token", "database-url", "payout-token"], var.valkey_enabled ? ["valkey-url"] : [], var.nats_enabled ? ["nats-url"] : [])
     }
     gateway = {
       sign_keys   = ["gateway", "payout", "me-agent"]
       unwrap      = []
       pubkey_keys = []
-      secrets     = concat(["internal-token"], keys(local.provider_secrets), var.valkey_enabled ? ["valkey-url"] : [], var.nats_enabled ? ["nats-url"] : [])
+      secrets     = concat(["internal-token", "payout-token"], keys(local.provider_secrets), var.valkey_enabled ? ["valkey-url"] : [], var.nats_enabled ? ["nats-url"] : [])
     }
     anchor = {
       sign_keys   = ["anchor", "me-operator"]

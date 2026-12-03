@@ -70,6 +70,9 @@ type Call struct {
 type Verified struct {
 	Approval     *lib.Approval
 	DelegationID string
+	// The delegation's rolling cap, from its token, so the API can enforce it under its lock when the payout is
+	// reserved (the gateway's own check reads the running total in a separate call).
+	PeriodCapCents, PeriodSecs int64
 }
 
 // Runner executes an authorised call. The production runner starts the manifest's pinned image

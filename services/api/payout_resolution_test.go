@@ -107,7 +107,10 @@ func TestAStuckPayoutResolvedFailedByTwoPeopleFreesItsMoney(t *testing.T) {
 		t.Fatalf("record: %v", body)
 	}
 	raw, _ := json.Marshal(body)
-	for _, bad := range []string{"254", "phone", "amount"} {
+	if body["amount_usd"] != 180.0 {
+		t.Fatalf("the record must carry the payout's amount so the public audit can count it: %v", body)
+	}
+	for _, bad := range []string{"254", "phone"} {
 		if strings.Contains(string(raw), bad) {
 			t.Fatalf("the record holds %q: %s", bad, raw)
 		}
@@ -372,5 +375,189 @@ func TestResolveSettingsFromEnv(t *testing.T) {
 		if _, err := resolveSettingsFromEnv(get(map[string]string{k: v}), false); err == nil && k != "PAYOUT_RESOLVE_TTL_HOURS_X" {
 			t.Errorf("%s=%s should be refused", k, v)
 		}
+	}
+}
+
+// ---- the shared token cannot be two people ----
+
+func TestResolutionNeedsPasskeySessionsOutsideDevelopment(t *testing.T) {
+	e := setupPK(t, "both")
+	_, pid := e.stuckPayout()
+	lead := e.signIn(e.enrolled(staffH("stf_admin"), "stf_lead"))
+	admin := e.signIn(e.enrolled(staffH("stf_admin"), "stf_admin"))
+	e.app.dev = false // a real deployment
+
+	// Whoever holds the shared token can claim any staff id, so the token path is refused for every step.
+	code, out := e.propose(staffH("stf_lead"), pid, "failed", "provider_portal", "ref-123456")
+	if code != 403 || !strings.Contains(out["error"].(string), "passkey") {
+		t.Fatalf("a token proposing: %d %v", code, out)
+	}
+	code, prop := e.propose(sessH(lead), pid, "failed", "provider_portal", "ref-123456")
+	e.expect(201, code, prop, "propose by passkey session")
+	for _, path := range []string{"approve", "reject"} {
+		if code, out := e.call("POST", "/v1/payout-resolutions/"+prop["id"].(string)+"/"+path, staffH("stf_admin"), nil); code != 403 {
+			t.Fatalf("%s by token: %d %v", path, code, out)
+		}
+	}
+	if e.payoutStatus(pid) != "pending" {
+		t.Fatal("nothing may change through the token")
+	}
+	code, done := e.call("POST", "/v1/payout-resolutions/"+prop["id"].(string)+"/approve", sessH(admin), nil)
+	e.expect(200, code, done, "approve by a different person's passkey session")
+	if e.payoutStatus(pid) != "failed" {
+		t.Fatalf("payout %s", e.payoutStatus(pid))
+	}
+}
+
+// ---- a provider that says "paid" after the payout was called failed ----
+
+// lateSuccess makes the provider contradict a failed request, as a delayed M-Pesa callback would.
+func (e *env) lateSuccess(payoutID string) {
+	e.t.Helper()
+	code, out := e.call("POST", "/internal/payouts/"+payoutID+"/provider/update", internalH, map[string]any{"attempt": 1, "state": "confirmed", "provider_ref": "R9LATE"})
+	e.expect(200, code, out, "the provider contradicts the failure")
+	var conflict bool
+	if err := e.app.db.QueryRow(context.Background(), `SELECT conflict FROM payout_provider_events WHERE payout_id=$1 AND attempt=1`, payoutID).Scan(&conflict); err != nil || !conflict {
+		e.t.Fatalf("the contradiction must set the conflict flag: %v %v", conflict, err)
+	}
+}
+
+// resolveFailed runs a stuck payout through propose and approve as failed.
+func (e *env) resolve(payoutID, outcome, with, ref string) {
+	e.t.Helper()
+	code, prop := e.propose(staffH("stf_lead"), payoutID, outcome, with, ref)
+	e.expect(201, code, prop, "propose "+outcome)
+	code, done := e.call("POST", "/v1/payout-resolutions/"+prop["id"].(string)+"/approve", staffH("stf_admin"), nil)
+	e.expect(200, code, done, "approve "+outcome)
+}
+
+func TestALateProviderSuccessBlocksPayingAgain(t *testing.T) {
+	e := setup(t)
+	caseID, pid := e.stuckPayout()
+	e.resolve(pid, "failed", "provider_portal", "portal-says-no-txn")
+	e.lateSuccess(pid)
+
+	// The payout agent would now re-arm it and pay a second time. It must be refused.
+	code, out := e.reserve(caseID, "k1", "mpesa")
+	if code != 409 || !strings.Contains(out["error"].(string), "may already have been paid") {
+		t.Fatalf("re-arming a payout the provider says was paid: %d %v", code, out)
+	}
+	if e.payoutStatus(pid) != "failed" {
+		t.Fatal("the payout stays failed until two people record what happened")
+	}
+	// And it is in front of a person, not buried.
+	rows := e.list("/v1/payouts/stuck", staffH("stf_rev"))
+	if len(rows) != 1 || rows[0]["payout_id"] != pid || rows[0]["payout_status"] != "failed" || rows[0]["eligible"] != true || rows[0]["conflict"] != true {
+		t.Fatalf("stuck list: %v", rows)
+	}
+}
+
+func TestALatePaymentIsRecordedAsSentByTwoPeople(t *testing.T) {
+	e := setup(t)
+	caseID, pid := e.stuckPayout()
+	e.resolve(pid, "failed", "provider_portal", "portal-says-no-txn")
+	e.lateSuccess(pid)
+	e.resolve(pid, "sent", "bank_statement", "UL3030GN88")
+
+	if e.payoutStatus(pid) != "sent" || e.eventState(pid) != "confirmed" {
+		t.Fatalf("payout %s, request %s", e.payoutStatus(pid), e.eventState(pid))
+	}
+	var ref string
+	var conflict bool
+	if err := e.app.db.QueryRow(context.Background(), `SELECT provider_ref, conflict FROM payout_provider_events WHERE payout_id=$1 AND attempt=1`, pid).Scan(&ref, &conflict); err != nil {
+		t.Fatal(err)
+	}
+	if ref != "staff:UL3030GN88" || conflict {
+		t.Fatalf("provider ref %q conflict %v: the typed reference must be marked as staff-entered so it never collides with a real receipt", ref, conflict)
+	}
+	if e.pendingIDs()[caseID] {
+		t.Fatal("a sent payout must not be offered again")
+	}
+	if rows := e.list("/v1/payouts/stuck", staffH("stf_rev")); len(rows) != 0 {
+		t.Fatalf("it is settled: %v", rows)
+	}
+}
+
+func TestALateSuccessThatDidNotReachTheRecipientClearsTheBlock(t *testing.T) {
+	e := setup(t)
+	caseID, pid := e.stuckPayout()
+	e.resolve(pid, "failed", "provider_portal", "portal-says-no-txn")
+	e.lateSuccess(pid)
+	e.resolve(pid, "failed", "provider_support", "ticket-9001-no-money-moved")
+	if e.payoutStatus(pid) != "failed" {
+		t.Fatalf("payout %s", e.payoutStatus(pid))
+	}
+	code, out := e.reserve(caseID, "k1", "mpesa")
+	e.expect(200, code, out, "it may be paid again once two people say the money never moved")
+}
+
+// ---- other ways a payout must not be called failed or paid past a cap ----
+
+func TestAPayoutCannotBeCalledFailedWhileItsRequestIsOpen(t *testing.T) {
+	e := setup(t)
+	_, pid := e.stuckPayout() // the provider request is unknown: money may have moved
+	code, out := e.call("POST", "/internal/payouts/"+pid+"/complete", internalH, map[string]any{"status": "failed", "reason": "caller says so"})
+	if code != 409 || !strings.Contains(out["error"].(string), "not failed") {
+		t.Fatalf("%d %v", code, out)
+	}
+	if e.payoutStatus(pid) != "pending" {
+		t.Fatal("still pending")
+	}
+	// Once the provider request itself is failed, completing the payout failed is fine.
+	code, out = e.call("POST", "/internal/payouts/"+pid+"/provider/update", internalH, map[string]any{"attempt": 1, "state": "failed", "reason": "refused"})
+	e.expect(200, code, out, "the provider failed it")
+	code, out = e.call("POST", "/internal/payouts/"+pid+"/complete", internalH, map[string]any{"status": "failed", "reason": "refused"})
+	e.expect(200, code, out, "complete failed")
+}
+
+func approvedAgain(e *env) string {
+	e.t.Helper()
+	caseID, hdr := e.applyWith(nil)
+	e.decide(caseID, hdr)
+	return caseID
+}
+
+func TestTheDelegationPeriodCapHoldsUnderTheReserveLock(t *testing.T) {
+	e := setup(t)
+	c1, _ := e.approvedCase() // $180 approved
+	c2 := approvedAgain(e)
+	reserve := func(caseID, key string, capCents, secs int64) (int, map[string]any) {
+		return e.call("POST", "/internal/payouts/reserve", internalH, map[string]any{"case_id": caseID, "idempotency_key": key, "rail": "mpesa", "period_cap_cents": capCents, "period_secs": secs})
+	}
+	if code, out := reserve(c1, "k1", 30000, 3600); code != 200 {
+		t.Fatalf("the first fits under $300: %d %v", code, out)
+	}
+	// The gateway read the same running total for both calls; the API now checks it under the lock.
+	if code, out := reserve(c2, "k2", 30000, 3600); code != 409 || !strings.Contains(out["error"].(string), "period cap") {
+		t.Fatalf("a second $180 payout breaks a $300 period cap: %d %v", code, out)
+	}
+	if code, out := reserve(c2, "k2", 40000, 3600); code != 200 {
+		t.Fatalf("under a $400 cap it fits: %d %v", code, out)
+	}
+}
+
+func TestMoneyTokensNeedARealPeriod(t *testing.T) {
+	e := setup(t)
+	agent := lib.DevSigner("payout-agent")
+	for secs, want := range map[int]int{0: 400, 1: 400, 3599: 400, 3600: 201, 31622400: 201, 31622401: 400} {
+		code, out := e.call("POST", "/v1/delegations", staffH("stf_admin"), map[string]any{"agent_did": agent.DID, "tools": []string{"treasury.pay"}, "per_tx_usd": 100, "per_period_usd": 500, "period_secs": secs})
+		if code != want {
+			t.Errorf("period_secs %d: want %d got %d %v", secs, want, code, out)
+		}
+	}
+}
+
+func TestTheSimulatedRailsAreDevelopmentOnly(t *testing.T) {
+	e := setup(t)
+	caseID, _ := e.approvedCase()
+	e.app.dev = false
+	for _, rail := range []string{"simulated", "simulated-async"} {
+		if code, out := e.reserve(caseID, "k-"+rail, rail); code != 400 {
+			t.Errorf("%s outside development: %d %v", rail, code, out)
+		}
+	}
+	e.app.dev = true
+	if code, out := e.reserve(caseID, "k1", "simulated-async"); code != 200 {
+		t.Fatalf("in development: %d %v", code, out)
 	}
 }

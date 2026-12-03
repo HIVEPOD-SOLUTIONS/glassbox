@@ -60,12 +60,20 @@ func main() {
 	ledger := lib.NewLogClient(lib.EnvOr("LOG_URL", "http://localhost:8081"), internal)
 	ledger.TokenSource = internalSrc
 	g := &Gateway{
-		manifests: manifests, signer: signer, internal: internal, internalSrc: internalSrc, payoutToken: strings.TrimSpace(os.Getenv("PAYOUT_TOKEN")), now: time.Now,
+		manifests: manifests, signer: signer, internal: internal, internalSrc: internalSrc, now: time.Now,
 		ledger: ledger,
 		apiURL: lib.EnvOr("API_URL", "http://localhost:8080"), httpc: &http.Client{Timeout: 20 * time.Second},
 		revoked: map[string]time.Time{}, revokeTTL: 5 * time.Second,
 	}
 	g.payer = payer
+	ptok, err := res.Optional(ctx, "PAYOUT_TOKEN")
+	if err != nil {
+		log.Fatal(err)
+	}
+	g.payoutToken = strings.TrimSpace(ptok.Value())
+	if g.payoutToken == "" && os.Getenv("GLASSBOX_DEV_KEYS") != "1" {
+		log.Fatal("PAYOUT_TOKEN must be set (or PAYOUT_TOKEN_SECRET_ID with Secrets Manager): the API requires it for every payout state change outside development")
+	}
 	if g.cache, err = cache.FromEnv(os.Getenv, func() (string, error) {
 		src, err := res.Secret(ctx, "VALKEY_URL")
 		if err != nil {

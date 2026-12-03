@@ -234,6 +234,22 @@ func (a *App) createEnrollment(w http.ResponseWriter, r *http.Request, admin Sta
 	var token, name string
 	var exp time.Time
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		// An administrator who already has a passkey can be given another only by themselves (signed in, "Add a passkey
+		// for me"). Otherwise one administrator could mint a link for another, register their own authenticator under
+		// that staff id, and be both people in every two-person rule (the treasury controls, resolving a stuck payout).
+		// An administrator with no passkey yet has to be enrolled by someone: that first link is the one to watch
+		// (every enrollment is audited, docs/passkeys.md).
+		if staffID != admin.ID {
+			var role string
+			var active int
+			err := tx.QueryRow(r.Context(), `SELECT role, (SELECT count(*) FROM staff_credentials c WHERE c.staff_id=staff.id AND c.revoked_at IS NULL AND NOT c.clone_flagged) FROM staff WHERE id=$1`, staffID).Scan(&role, &active)
+			if err == nil && role == "admin" && active > 0 {
+				return fail(http.StatusForbidden, "an administrator who already has a passkey can only add another for themselves: ask them to sign in and use \"Add a passkey for me\"")
+			}
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
 		var err error
 		token, exp, name, err = enrollment.Create(r.Context(), tx, a.charityID, staffID, admin.ID, a.authCfg.enrollmentTTL)
 		return err

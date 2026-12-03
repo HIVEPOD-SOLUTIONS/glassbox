@@ -125,6 +125,18 @@ func VerifySig(did, sig string, msg []byte) error {
 	return nil
 }
 
+// MainnetChainID is the ME mainnet's chain id. Keys held in the environment (dev keys, seed
+// variables, raw hex chain keys) are refused when ME_CHAIN_ID equals it: mainnet keys live in KMS.
+const MainnetChainID = "me-chain"
+
+// onMainnet reports whether the environment is configured for the ME mainnet.
+func onMainnet(getenv func(string) string) bool {
+	return strings.TrimSpace(getenv("ME_CHAIN_ID")) == MainnetChainID
+}
+
+// OnMainnet is onMainnet for other packages.
+func OnMainnet(getenv func(string) string) bool { return onMainnet(getenv) }
+
 // devKeysRefused says why GLASSBOX_DEV_KEYS=1 cannot be used with this configuration. Dev keys are
 // derived from the role name, so anyone can compute them and sign a payout approval; they are for a
 // local stack and for testnets. They are refused wherever real money is configured: a mobile-money
@@ -135,7 +147,7 @@ func devKeysRefused(getenv func(string) string) error {
 			return fmt.Errorf("GLASSBOX_DEV_KEYS=1 is refused when %s=production: dev keys are public, so anyone could sign a payout approval", v)
 		}
 	}
-	if strings.TrimSpace(getenv("ME_CHAIN_ID")) == "me-chain" {
+	if onMainnet(getenv) {
 		return errors.New("GLASSBOX_DEV_KEYS=1 is refused when ME_CHAIN_ID is the ME mainnet (me-chain): dev keys are public")
 	}
 	return nil
@@ -167,6 +179,9 @@ func SignerFromConfig(ctx context.Context, role string, getenv func(string) stri
 			return nil, fmt.Errorf("%s is set but %s is not %q: refusing to ignore it and fall back to a local key", kmsVar, kms.EnvProvider, kms.ProviderAWSKMS)
 		}
 		if v := getenv(keyVar); v != "" {
+			if onMainnet(getenv) {
+				return nil, fmt.Errorf("%s is refused when ME_CHAIN_ID is the ME mainnet (%s): use AWS KMS (%s=%s and %s)", keyVar, MainnetChainID, kms.EnvProvider, kms.ProviderAWSKMS, kmsVar)
+			}
 			seed, err := base64.StdEncoding.DecodeString(v)
 			if err != nil || len(seed) != ed25519.SeedSize {
 				return nil, fmt.Errorf("%s must be a base64 32-byte seed", keyVar)

@@ -1,5 +1,6 @@
 # Local stack. Infra plus the Go services; agents, web and a model server get added as they become runnable.
 # The API applies its own migrations on start. GLASSBOX_DEV_KEYS=1 (from .env) derives insecure dev keys.
+# Every published port is bound to 127.0.0.1 (postgres, valkey and nats have default or no credentials). Publish web on 0.0.0.0 only if the demo must be reachable from other machines.
 name: glassbox
 
 services:
@@ -9,7 +10,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-glassbox}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-glassbox-dev}
       POSTGRES_DB: ${POSTGRES_DB:-glassbox}
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -19,12 +20,12 @@ services:
 
   valkey:
     image: valkey/valkey:8
-    ports: ["6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]
 
   nats:
     image: nats:2
     command: ["-js"]
-    ports: ["4222:4222", "8222:8222"]
+    ports: ["127.0.0.1:4222:4222", "127.0.0.1:8222:8222"]
 
   minio:
     image: minio/minio
@@ -32,7 +33,7 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-glassbox}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-glassbox-dev}
-    ports: ["9000:9000", "9001:9001"]
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: [miniodata:/data]
 
   log:
@@ -40,7 +41,7 @@ services:
       context: .
       dockerfile: services/log/Dockerfile
     env_file: [.env]
-    ports: ["8081:8081"]
+    ports: ["127.0.0.1:8081:8081"]
     volumes: [logdata:/data]
     environment: { LOG_DATA_DIR: /data }
     depends_on: [minio, nats]
@@ -50,7 +51,7 @@ services:
       context: .
       dockerfile: services/api/Dockerfile
     env_file: [.env]
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]
     depends_on:
       postgres: { condition: service_healthy }
       log: { condition: service_started }
@@ -60,7 +61,7 @@ services:
       context: .
       dockerfile: services/gateway/Dockerfile
     env_file: [.env]
-    ports: ["8082:8082"]
+    ports: ["127.0.0.1:8082:8082"]
     depends_on: [valkey, log]
 
   anchor:
@@ -70,7 +71,7 @@ services:
     env_file: [.env]
     volumes: [anchordata:/data]
     environment: { ANCHOR_DATA_DIR: /data }
-    ports: ["8083:8083"] # the browser asks it what the chain holds for an anchor tx
+    ports: ["127.0.0.1:8083:8083"] # the browser asks it what the chain holds for an anchor tx
     depends_on: [log]
 
   web:
@@ -87,7 +88,7 @@ services:
       API_URL: http://api:8080
       LOG_URL: http://log:8081
       GATEWAY_URL: http://gateway:8082
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     depends_on: [api, log, gateway]
 
 volumes:

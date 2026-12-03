@@ -70,6 +70,9 @@ type Staff struct {
 	Name       string `json:"display_name"`
 	Role       string `json:"role"`
 	SigningDID string `json:"signing_did"`
+	// Via is how this request signed in: "session" for a passkey session, "token" for the shared staff token plus an
+	// X-Staff-Id header (which proves nobody's identity: whoever holds the token can claim any staff member).
+	Via string `json:"-"`
 }
 
 // ---- errors and handler plumbing ----

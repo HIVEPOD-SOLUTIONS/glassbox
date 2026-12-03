@@ -180,6 +180,9 @@ a config that sets both. `threshold` is a total voting weight; members, weights,
 the multisig is instantiated and there is no message to change them. The multisig's own code has no CosmWasm admin (it is
 fixed). `deployment.json` records it as `contracts.multisig`, `admin`, and `ME_MULTISIG_CONTRACT` in `env`. Members must be
 accounts that exist on chain (an address that has never been funded can still vote once it has been, but check each one).
+A `threshold` of half the total weight or less is refused (two disjoint groups could each pass proposals) unless
+`multisig.allow_low_threshold` is `true`. The membership is fixed and the code is not migratable, so losing enough member keys to
+meet the threshold locks the treasury for good (no unpause, no sweep, no migrate); the deployment plan says so.
 
 ### ME ID in the app (API and apply page), and ME Pass
 
@@ -698,7 +701,8 @@ treasury or chain being refused (it is tested against the contract in `contracts
 accounts, weight 1 each, voting period 7 days; it has no CosmWasm admin of its own) now holds:
 - the **CosmWasm admin** (the right to migrate to any code) of the anchor, delegations and treasury contracts, handed over with the new
   `chainctl update-admin` (`MsgUpdateAdmin`, checked against wasmd's own types; it refuses an empty new admin, which would make a
-  contract immutable);
+  contract immutable, a new admin that is not a contract on the chain, and a `--confirm-new-admin` that differs from `--new-admin`:
+  the handover cannot be undone);
 - the **treasury's contract admin** (pause, delays, ME ID policy, sweeps), by `treasury propose-admin` and a multisig proposal that
   executed `accept_admin` (proposal 1);
 - a seat among the **delegations admins**. The old admin key stays one on purpose: `chainsync` and the demo register delegations

@@ -11,13 +11,22 @@
 # scripts/me-live-demo.sh (read its header). Stays running until Ctrl-C. Not run by its author.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+die() { echo "me-live-web.sh: $*" >&2; exit 2; }
+[ "${ME_CHAIN_ID:-}" != me-chain ] && [ "${ME_EXPECT_CHAIN_ID:-}" != me-chain ] || die "refusing to run against the ME mainnet (me-chain): this script uses throwaway testnet keys"
 mode="${1:-}"
 
 # --reset-db (anywhere after the mode): the stack wants an EMPTY database, so drop and recreate the public (and drizzle) schema first.
 # DESTRUCTIVE and irreversible: it removes every table in DATABASE_URL's database. It prints the host and database and waits for you to type
 # the database name before doing anything. Never use it on a database you want to keep.
+# It also refuses unless the database host in DATABASE_URL is loopback (localhost, 127.0.0.1, ::1); set ALLOW_REMOTE_RESET=1 to reset a remote database.
 reset_db() {
   : "${DATABASE_URL:?--reset-db needs DATABASE_URL}"; command -v psql >/dev/null || { echo "psql not found" >&2; exit 2; }
+  if [ "${ALLOW_REMOTE_RESET:-}" != 1 ]; then
+    local hostpart="${DATABASE_URL#*://}"; hostpart="${hostpart%%[/?]*}"; hostpart="${hostpart##*@}"
+    case "$hostpart" in \[*) hostpart="${hostpart%%]*}"; hostpart="${hostpart#[}" ;; *) hostpart="${hostpart%%:*}" ;; esac
+    case "$hostpart" in localhost|127.0.0.1|::1) ;; *) die "--reset-db refuses a database host that is not loopback (got '${hostpart:-none}'): set ALLOW_REMOTE_RESET=1 to reset a remote database" ;; esac
+    case "$DATABASE_URL" in *host=*) die "--reset-db refuses a DATABASE_URL with a host= parameter: set ALLOW_REMOTE_RESET=1 to reset it anyway" ;; esac
+  fi
   local info; info="$(psql "$DATABASE_URL" -Atc "select current_database() || ' on ' || coalesce(inet_server_addr()::text, 'a local socket') || ' (' || (select count(*) from pg_tables where schemaname not in ('pg_catalog','information_schema')) || ' tables)'")"
   echo "--reset-db will DROP EVERYTHING in: $info" >&2
   local db="${info%% on *}" typed; read -r -p "type the database name ($db) to confirm: " typed

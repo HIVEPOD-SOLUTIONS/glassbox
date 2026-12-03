@@ -370,6 +370,11 @@ func (a *App) createDelegation(w http.ResponseWriter, r *http.Request, s Staff) 
 		if perTx > perPeriod {
 			return fail(http.StatusBadRequest, "per_tx_usd cannot exceed per_period_usd")
 		}
+		// The period cap is a rolling total over period_secs: a period of a second would make it meaningless, and a
+		// period of years would overflow the listing's arithmetic.
+		if in.PeriodSecs < minPeriodSecs || in.PeriodSecs > maxPeriodSecs {
+			return fail(http.StatusBadRequest, "period_secs must be from %d (an hour) to %d (a year) for a token that moves money", minPeriodSecs, maxPeriodSecs)
+		}
 	}
 	caps := delegation.Caps{Tools: in.Tools, PerTxCents: perTx, PerPeriodCents: perPeriod, PeriodSecs: in.PeriodSecs}
 	expiry := time.Now().Add(time.Duration(in.TTLSecs) * time.Second).UTC().Truncate(time.Second)
@@ -400,6 +405,12 @@ func (a *App) createDelegation(w http.ResponseWriter, r *http.Request, s Staff) 
 	lib.WriteJSON(w, http.StatusCreated, map[string]any{"id": id, "token": base64.URLEncoding.EncodeToString(token), "token_hash": th, "expires_at": expiry, "log_index": idx})
 	return nil
 }
+
+// The bounds of a money token's rolling cap period, in seconds.
+const (
+	minPeriodSecs = 3600
+	maxPeriodSecs = 366 * 24 * 3600
+)
 
 func (a *App) revokeDelegation(w http.ResponseWriter, r *http.Request, s Staff) error {
 	id := r.PathValue("id")
@@ -714,6 +725,12 @@ type reserveIn struct {
 	// DailyCapCents, when positive, is the most that may be paid out or pending across every rail in
 	// 24 hours. It is checked here, under a lock, so two payouts reserved together cannot both pass.
 	DailyCapCents int64 `json:"daily_cap_cents"`
+	// PeriodCapCents and PeriodSecs are the delegation's own rolling cap, read by the gateway from the token. The
+	// gateway already refuses a payout that would break it, but it reads the running total in one call and
+	// reserves in another, so several payouts for different cases could all pass together. Checked here, under
+	// the same lock as the daily cap, they cannot.
+	PeriodCapCents int64 `json:"period_cap_cents"`
+	PeriodSecs     int64 `json:"period_secs"`
 }
 
 // reservePayout creates the one payout row a decision can ever have. The amount comes from the
@@ -726,10 +743,11 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 	if in.CaseID == "" || in.IdempotencyKey == "" || in.Rail == "" {
 		return fail(http.StatusBadRequest, "case_id, idempotency_key and rail are required")
 	}
-	if in.Rail == "simulated" && !a.dev {
-		// The simulated rail is not checked when it is completed (it moves nothing), so it must not be
-		// something a caller can choose in order to get a payout marked sent without any money moving.
-		return fail(http.StatusBadRequest, "the simulated rail is only available in development (GLASSBOX_DEV_KEYS=1)")
+	if (in.Rail == "simulated" || in.Rail == "simulated-async") && !a.dev {
+		// The simulated rails move nothing and are not checked against a real provider when they are completed
+		// (simulated-async confirms any reference), so they must not be something a caller can choose in order to
+		// get a payout marked sent without any money moving.
+		return fail(http.StatusBadRequest, "the simulated rails are only available in development (GLASSBOX_DEV_KEYS=1)")
 	}
 	out := map[string]any{}
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
@@ -751,21 +769,30 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 		if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "pool:"+program); err != nil {
 			return err
 		}
-		if in.DailyCapCents > 0 {
+		if in.DailyCapCents > 0 || in.PeriodCapCents > 0 {
 			if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(727275)`); err != nil {
 				return err
 			}
 		}
 		overCap := func(exclude string) error {
-			if in.DailyCapCents <= 0 {
-				return nil
+			if in.DailyCapCents > 0 {
+				total, err := dailyTotalCents(r, tx, exclude)
+				if err != nil {
+					return err
+				}
+				if total+cents(ap.AmountUSD) > in.DailyCapCents {
+					return fail(http.StatusConflict, "the daily payout cap would be exceeded")
+				}
 			}
-			total, err := dailyTotalCents(r, tx, exclude)
-			if err != nil {
-				return err
-			}
-			if total+cents(ap.AmountUSD) > in.DailyCapCents {
-				return fail(http.StatusConflict, "the daily payout cap would be exceeded")
+			if in.PeriodCapCents > 0 && in.PeriodSecs > 0 {
+				var total int64
+				if err := tx.QueryRow(r.Context(), `SELECT COALESCE(ROUND(SUM(amount)*100),0) FROM payouts WHERE status IN ('sent','pending') AND id <> $2 AND created_at > now() - make_interval(secs => $1)`,
+					float64(in.PeriodSecs), exclude).Scan(&total); err != nil {
+					return err
+				}
+				if total+cents(ap.AmountUSD) > in.PeriodCapCents {
+					return fail(http.StatusConflict, "the delegation's period cap would be exceeded")
+				}
 			}
 			return nil
 		}
@@ -792,6 +819,16 @@ func (a *App) reservePayout(w http.ResponseWriter, r *http.Request) error {
 		case err == nil:
 			existing := true
 			if status == "failed" {
+				// A provider that reported success AFTER this payout was called failed set the conflict flag on its
+				// request: the money may already have been paid. Paying again would pay twice. A person must check
+				// with the provider and record what happened (two people, docs/payout-rails.md) first.
+				var conflicted bool
+				if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM payout_provider_events WHERE payout_id=$1 AND conflict)`, id).Scan(&conflicted); err != nil {
+					return err
+				}
+				if conflicted {
+					return fail(http.StatusConflict, "the provider reported success after this payout was called failed, so it may already have been paid: a person must check with the provider and record what happened before it is paid again")
+				}
 				if err := overCap(id); err != nil {
 					return err
 				}
@@ -901,6 +938,19 @@ func (a *App) finishPayoutTx(ctx context.Context, tx pgx.Tx, id, newStatus, txRe
 	if status == "sent" {
 		return 0, nil // idempotent
 	}
+	if newStatus == "failed" {
+		// A payout on a provider rail is failed only once its latest provider request is failed: if it is still
+		// open or confirmed, the money may have moved, and calling the payout failed would free its approval and
+		// pool for a second payment.
+		var state string
+		err := tx.QueryRow(ctx, `SELECT state FROM payout_provider_events WHERE payout_id=$1 ORDER BY attempt DESC LIMIT 1`, id).Scan(&state)
+		if err == nil && state != "failed" {
+			return 0, fail(http.StatusConflict, "the provider request for this payout is %s, not failed: it cannot be called failed while the money may have moved", state)
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return 0, err
+		}
+	}
 	if status != newStatus { // a repeated "failed" updates the reason but is not news
 		finished = cents(amount)
 	}
@@ -953,6 +1003,11 @@ func (a *App) finishPayoutTx(ctx context.Context, tx pgx.Tx, id, newStatus, txRe
 			return 0, err
 		}
 		left -= take
+	}
+	if left > 0 {
+		// The money has moved, so the payout is recorded as sent regardless; but the donations no longer hold all
+		// of it (the pool was drawn down by other payouts while this one was marked failed). Say so loudly.
+		log.Printf("ALERT payout %s: %d cents of this payment are not covered by any donation (the pool was overdrawn)", id, left)
 	}
 	return finished, nil
 }

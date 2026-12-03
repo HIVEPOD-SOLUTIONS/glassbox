@@ -120,6 +120,11 @@ func parseFX(raw, defaultAsOf string, maxAgeHours string) (*FX, error) {
 		if err != nil {
 			return nil, fmt.Errorf("PAYOUT_FX_RATES %s needs an as_of time (RFC 3339), in the entry or in PAYOUT_FX_AS_OF", cur)
 		}
+		if t.After(time.Now().Add(10 * time.Minute)) {
+			// A rate dated in the future would never go stale (age is now minus as_of), so a typo in the date would
+			// freeze the rate for good.
+			return nil, fmt.Errorf("PAYOUT_FX_RATES %s: as_of %s is in the future", cur, asOf)
+		}
 		fx.Rates[strings.ToUpper(cur)] = fxEntry{Rate: r, Text: strings.TrimSpace(rate), AsOf: t}
 	}
 	return fx, nil

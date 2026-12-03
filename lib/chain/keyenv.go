@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"glassbox/lib"
 	"glassbox/lib/kms"
 )
 
@@ -25,7 +26,7 @@ func (k KeySource) Apply(cfg *Config) {
 // The KMS variable is the production setting. When it is set the hex variable is refused if it
 // is set too: there is one source of truth. When GLASSBOX_KEY_PROVIDER is aws-kms the KMS
 // variable is required and the hex variable is refused. Errors name variables and never repeat
-// a value.
+// a value. A raw hex key is also refused when ME_CHAIN_ID is the ME mainnet: mainnet keys live in KMS.
 func KeyFromEnv(getenv func(string) string, kmsVar, hexVar string) (KeySource, error) {
 	selected, err := kms.Selected(getenv)
 	if err != nil {
@@ -43,6 +44,9 @@ func KeyFromEnv(getenv func(string) string, kmsVar, hexVar string) (KeySource, e
 	}
 	if hexKey == "" {
 		return KeySource{}, fmt.Errorf("%s is required (or %s to sign through AWS KMS)", hexVar, kmsVar)
+	}
+	if lib.OnMainnet(getenv) {
+		return KeySource{}, fmt.Errorf("%s is refused when ME_CHAIN_ID is the ME mainnet (%s): use AWS KMS (%s=%s and %s)", hexVar, lib.MainnetChainID, kms.EnvProvider, kms.ProviderAWSKMS, kmsVar)
 	}
 	key, err := hex.DecodeString(hexKey)
 	if err != nil || len(key) != 32 {

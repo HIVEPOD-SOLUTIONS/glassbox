@@ -23,6 +23,7 @@ if [ -n "${ME_DEPLOYER_KMS_KEY:-}" ] && [ -n "${ME_DEPLOYER_KEY_HEX:-}" ]; then
   die "ME_DEPLOYER_KMS_KEY and ME_DEPLOYER_KEY_HEX are both set: use only one"
 fi
 [ -n "${ME_DEPLOYER_KMS_KEY:-}" ] || [ -n "${ME_DEPLOYER_KEY_HEX:-}" ] || die "set ME_DEPLOYER_KMS_KEY (production) or ME_DEPLOYER_KEY_HEX (a throwaway testnet key)"
+[ "${ME_CHAIN_ID:-}" != me-chain ] && [ "${ME_EXPECT_CHAIN_ID:-}" != me-chain ] || die "refusing to run against the ME mainnet (me-chain): this script uses throwaway testnet keys"
 [ "$ME_CHAIN_ID" = "$ME_EXPECT_CHAIN_ID" ] || die "ME_CHAIN_ID ($ME_CHAIN_ID) differs from ME_EXPECT_CHAIN_ID ($ME_EXPECT_CHAIN_ID)"
 [ -f "$DEPLOY_CONFIG" ] || die "DEPLOY_CONFIG=$DEPLOY_CONFIG is not a file"
 

@@ -45,11 +45,18 @@ data:
   # INTERNAL_TOKEN_SECRET_ID: arn:aws:secretsmanager:<region>:<account>:secret:glassbox/prod/internal-token-XXXXXX
   # STAFF_TOKEN_SECRET_ID: arn:aws:secretsmanager:<region>:<account>:secret:glassbox/prod/staff-token-XXXXXX      # api only
   # DATABASE_URL_SECRET_ID: arn:aws:secretsmanager:<region>:<account>:secret:glassbox/prod/database-url-XXXXXX    # api only
+  # PAYOUT_TOKEN_SECRET_ID: arn:aws:secretsmanager:<region>:<account>:secret:glassbox/prod/payout-token-XXXXXX    # api and gateway only; REQUIRED outside development
   # ME ID check before chain payouts (off unless ME_ID_REQUIRED is "1"; API-side, not on chain). ME_REST_URL has no default.
   # ME_ID_REQUIRED: "1"
   # ME_ID_MIN_KYC: KYC_LEVEL_ONE
   # ME_ID_REGIONS: me_earth
   ANCHOR_EVERY_SECONDS: "300"
   ANCHOR_EVERY_RECORDS: "100"
+  # Staff sign in with passkeys. The shared staff token plus an X-Staff-Id header cannot tell two people apart, so it breaks every
+  # two-person rule (treasury controls, resolving a stuck payout, human review). Set these to your real host (docs/passkeys.md).
+  STAFF_AUTH: passkey
+  WEBAUTHN_RP_ID: glassbox.example.org
+  WEBAUTHN_RP_NAME: Glassbox
+  WEBAUTHN_ORIGINS: https://glassbox.example.org
   CORS_ORIGIN: https://glassbox.example.org
   # Set NEXT_PUBLIC_* at image build time; API_URL/LOG_URL above are what the web server uses.

@@ -138,6 +138,7 @@ func (a *App) authenticateStaff(r *http.Request) (Staff, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Staff{}, fail(http.StatusUnauthorized, "unknown staff member")
 	}
+	s.Via = "token"
 	return s, err
 }
 
@@ -163,6 +164,7 @@ func (a *App) staffFromSession(ctx context.Context, token string) (Staff, error)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Staff{}, fail(http.StatusUnauthorized, "your session has ended; sign in again")
 	}
+	s.Via = "session"
 	return s, err
 }
 

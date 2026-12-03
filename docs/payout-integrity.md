@@ -45,8 +45,11 @@ change payout state from the shared internal token.
 
 ## M-Pesa
 The status callback is the one webhook whose body is believed. Its URL secret is derived from the payout reference
-(HMAC under `MPESA_CALLBACK_SECRET`), so a URL seen in a log confirms nothing else, and the shared secret no longer
-appears in it. `MPESA_CALLBACK_IPS` is required when `MPESA_ENV=production`.
+(HMAC under `MPESA_CALLBACK_SECRET`), so a URL seen in a log confirms nothing else. **The raw `MPESA_CALLBACK_SECRET` now
+appears in no URL at all** (third review below): the result and timeout URLs carry their own derived tokens too. Before, they
+carried the raw secret, which went to Safaricom in every request and sits in proxy logs, and the status secret was an HMAC
+keyed by that same secret, so anyone who had seen one result URL could compute the status URL of any payout and forge the one
+callback that is believed. `MPESA_CALLBACK_IPS` is required when `MPESA_ENV=production`.
 
 ## Startup refusals
 - Dev keys (public, derived from the role name) are refused when a mobile-money provider is in production mode or
@@ -95,6 +98,57 @@ the operational code, found more. Fixed, with tests (each mutation-checked where
   checks conservation after every step (mutation-checked: pays one unit too many, replay protection removed, spend not
   recorded all fail it); more Go/Rust amount vectors (0.01 to 499.99); and the failure cases above.
 
+## Third review (2026-12-03): the resolution tool, the gateway and the rest
+
+Six read-only reviewers went through the payout state machine and the new two-person resolution, the gateway, the API's decisions
+and auth, the Rust contracts, the chain library and scripts, and the infrastructure. Each finding was checked against the code before
+anything was changed. **Fixed, each with a test:**
+- **M-Pesa callback secrets** (above): the raw secret is in no URL; each callback kind has its own one-way token.
+- **The two-person rule was not enforced under `STAFF_AUTH=token`** (the default) **or `both`**: the shared staff token plus an
+  `X-Staff-Id` header names any staff member, so one holder could propose as one and approve as another. Resolving a stuck payout now needs
+  a passkey session outside development. The treasury controls already refused to start with an admin key unless `STAFF_AUTH=passkey`.
+- **A provider confirming after a payout was called failed** only set a flag; the payout agent could still re-arm and pay again. Re-arming
+  and opening a new provider request are refused while any request of the payout is flagged, the payout is listed for a person, and two people
+  record what happened (it was paid: marked sent; it was not: the flag is cleared and it may be paid again).
+- **A payout can no longer be completed `failed` while its latest provider request is open or confirmed** (the money may have moved).
+- **A payout resolved as sent** now carries its amount in the `payout.resolution` record and counts in the public audit of what was paid
+  (before it was in the database but not in the ledger's spend figure); the evidence reference typed by a person is stored as
+  `staff:<ref>` so it can never be mistaken for another payout's real receipt; the log call is bounded to 10 seconds while locks are held.
+- **The delegation's period cap is enforced under the reserve lock** (the gateway read the running total and reserved in separate calls, so
+  several payouts for different cases could all pass); `period_secs` of a money token must be an hour to a year.
+- **A kill switch that could not be read failed open** (a permission error meant "not paused"); it now stays paused. `simulated-async`
+  confirms any reference as paid: it is refused outside development, in the gateway and the API. `PAYOUT_NOTFOUND_GRACE_SECONDS` has a
+  floor of 120 seconds, and an FX rate dated in the future (which would never go stale) is refused.
+- **`DONATION_MODE=demo` is refused outside development** (it only logged a warning), and **`PAYOUT_TOKEN` is required outside development**
+  (the shared internal token is held by eight roles; with it alone a leak could mark a payout sent, fake a provider confirmation or record
+  a donation). It is in the Terraform (`payout-token`, the API and gateway roles only). The log, the anchor and chainsync refuse an empty
+  `INTERNAL_TOKEN` outside development.
+- **One administrator could become another** by minting that person's passkey enrollment link and registering their own authenticator
+  under that staff id. An administrator who already has a passkey can now only add another for themselves.
+- **Chain tools:** raw hex chain keys and `GLASSBOX_<ROLE>_KEY` seeds are refused when `ME_CHAIN_ID` is the mainnet (use KMS);
+  `chainctl update-admin` (irreversible) needs the new admin to be a contract and `--confirm-new-admin`; a multisig whose threshold is half
+  the weight or less is refused unless acknowledged, and the plan warns that its membership is fixed; the live scripts refuse the mainnet
+  and `--reset-db` refuses a non-local database.
+- **Repo and deployment hygiene:** a 14 MB built binary and `glassbox.env` are no longer tracked, `.gitignore` covers `*.env`, `*.hex`,
+  `*.tfvars` and the built binaries; docker-compose publishes ports on `127.0.0.1` only; the KMS wrap keys (the charity root seed and the vault
+  key) deny `kms:Decrypt` to every principal but the API role; the staff proxy rejects path segments with `/`, `\`, `%`, `?`, `#` or control
+  characters; the production manifest sets `STAFF_AUTH=passkey`.
+
+**Found, not fixed: they need a decision, or a contract release** (see the Still open list below):
+- A reviewer can resolve an appeal alone, overturning a denial for any amount up to the engine's ceiling (`resolveAppeal`).
+- A programme lead can create and publish a rule alone, and the rule's amount and review threshold are unconstrained by the engine.
+- The donation endpoint trusts the shared internal token or any one administrator, and records no payment reference, so a retried provider
+  webhook counts a gift twice (the payment integration is not built).
+- Contracts (the live ones would need a new release): the pausers cannot cancel a pending sweep, reserve change or rate change (only the admin,
+  which is the multisig on the testnet), and the sweep goes to the reserve as it is at execution, not as it was when proposed; the instantiate
+  of the treasury does not bound its delays or rate-change limit (`ProposeDelays` can shorten both to zero after waiting); the signed approval
+  names no delegation, so an agent can use whichever delegation has the highest caps; `delegations` registers any caps with no delay; and
+  the spend history grows without bound, so `Pay` can run out of gas after many payments in a long window. The CosmWasm code admin bypasses every
+  delay by design: on the testnet it is the multisig; keep it so.
+- Infra: one `agents` IAM role reads every agent token; the k8s manifests leave the per-service ServiceAccounts commented out; the Valkey and NATS
+  network rules allow the whole VPC CIDR; the MPESA_CALLBACK_IPS allowlist matches the connection address, which behind a proxy is the proxy's.
+- `chainctl migrate` and multisig migrate proposals do not pin the code's hash, and `multisig vote` shows the voter no message.
+
 ## Raw `chainctl` commands are gated (closed)
 
 Formerly "raw `chainctl` commands send immediately". Every `chainctl` command that signs and broadcasts (`register-delegation`,
@@ -115,10 +169,9 @@ node-mismatched chain id; sends with `--yes`). The live scripts pass `--yes`.
 - **Closed on the testnet: the CosmWasm admin is a 2-of-3 multisig** (see docs/me-testnet.md, "Admin handover to a multisig, live").
   No single key can migrate a contract to other code any more. What remains is who the three members are: they are all keys on one
   machine today, so for real use they must be different people.
-- **Mobile-money rails have never run against a real provider.** Nothing in code can close that: it needs sandbox credentials and a
-  run. M-Pesa has no automatic resolution of a request that timed out (a person resolves it, and there is no staff endpoint for that:
-  one would let a person mark a payout failed and free the pool, a double-pay path if they are wrong, so it needs a two-person design
-  first, not a quick endpoint). Flutterwave's lookup by our reference is unconfirmed, so a miss no longer proves that no money moved
+- **Mobile-money rails: M-Pesa has run once against the Daraja sandbox** (docs/payout-rails.md, "Verified live"); MTN, Flutterwave and
+  Paystack have not. M-Pesa has no automatic resolution of a request that timed out: a person resolves it, and that is now a
+  **two-person** staff flow (docs/payout-rails.md, "Resolving a payout the provider never answered"), not a quick endpoint. Flutterwave's lookup by our reference is unconfirmed, so a miss no longer proves that no money moved
   (`NotFoundIsFinal` is false, like M-Pesa): a payout that never reached it stays open for a person instead of being sent again.
 - **Closed as a default: the API role no longer holds the treasury admin key unless you opt in** (`dashboard_treasury_controls`,
   default false, in `infra/terraform/aws`). With it on, the rules key and the admin key are in one role and the two-person rule is

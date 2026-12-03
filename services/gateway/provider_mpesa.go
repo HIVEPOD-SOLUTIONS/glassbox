@@ -139,23 +139,23 @@ func (p *MPesa) securityCredential() (string, error) {
 	return base64.StdEncoding.EncodeToString(ct), nil
 }
 
-// statusSecret is the path secret of one status callback URL: an HMAC of the payout reference under
-// the callback secret. The status callback is the one webhook whose body is believed (it is the
-// answer to our own Transaction Status query), so its URL must not be a secret shared with the
-// others (which appear in more logs) nor valid for any other reference: knowing one URL, from a log
-// or a proxy, lets nobody confirm a different payout.
-func (p *MPesa) statusSecret(ref string) string {
+// urlSecret is the path secret of one callback URL: an HMAC, under MPESA_CALLBACK_SECRET, of the kind of
+// callback and (for the status callback) the payout reference. The raw secret itself appears in NO URL: the
+// result and timeout URLs go to Safaricom in every request and sit in proxy logs, and if they carried the raw
+// secret, anyone who had seen one could compute the status secret of any payout. The status callback is the one
+// webhook whose body is believed (it is the answer to our own Transaction Status query), so its URL must not be
+// derivable from any other URL, nor valid for any other reference: a derived token is one-way, so knowing the
+// result URL, or one status URL, lets nobody confirm a different payout.
+func (p *MPesa) urlSecret(kind, ref string) string {
 	mac := hmac.New(sha256.New, []byte(p.CallbackSecret.Value()))
-	mac.Write([]byte("status/" + ref))
+	mac.Write([]byte(kind + "/" + ref))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+func (p *MPesa) statusSecret(ref string) string { return p.urlSecret("status", ref) }
+
 func (p *MPesa) url(kind, ref string) string {
-	secret := p.CallbackSecret.Value()
-	if kind == "status" {
-		secret = p.statusSecret(ref)
-	}
-	u := strings.TrimRight(p.CallbackBase, "/") + "/webhooks/mpesa/" + kind + "/" + secret
+	u := strings.TrimRight(p.CallbackBase, "/") + "/webhooks/mpesa/" + kind + "/" + p.urlSecret(kind, ref)
 	if ref != "" {
 		u += "/" + ref
 	}
@@ -324,10 +324,7 @@ func (p *MPesa) sourceAllowed(r *http.Request) bool {
 }
 
 func (p *MPesa) Webhook(kind string, r *http.Request, body []byte) (Hint, error) {
-	sec := p.CallbackSecret.Value()
-	if kind == "status" {
-		sec = p.statusSecret(r.PathValue("ref"))
-	}
+	sec := p.urlSecret(kind, r.PathValue("ref"))
 	if p.CallbackSecret.Value() == "" || subtle.ConstantTimeCompare([]byte(r.PathValue("secret")), []byte(sec)) != 1 || !p.sourceAllowed(r) {
 		return Hint{}, errForged
 	}

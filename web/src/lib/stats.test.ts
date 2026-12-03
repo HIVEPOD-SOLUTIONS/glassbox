@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LogEntry } from "../lib/demo-data";
+import { paidAmount } from "../lib/records";
 import { duration, fairness, modelFigures, treasuryDifferences, treasuryFromLog } from "../lib/stats";
 
 let i = 0;
@@ -73,5 +74,25 @@ describe("treasuryFromLog with cent amounts", () => {
     expect(treasuryDifferences({ donated: 1479.48, paid_out: 250.25, programs: [{ id: "rent", donated: 1479.48 }] }, mine)).toEqual([]);
     // a real difference of one cent is still caught
     expect(treasuryDifferences({ donated: 1479.49, paid_out: 250.25, programs: [{ id: "rent", donated: 1479.49 }] }, mine).length).toBeGreaterThan(0);
+  });
+});
+
+describe("a payout settled by two people", () => {
+  it("counts as paid in the treasury figures when it was resolved as sent, and not when it was resolved as not paid", () => {
+    const log = [
+      e("donation.received", "don_1", "2026-01-01T00:00:00Z", { amount: 500, program: "rent", currency: "USD" }),
+      e("case.decision", "case_a", "2026-01-01T00:10:00Z", { outcome: "approved", program: "rent" }),
+      e("payout.resolution", "case_a", "2026-01-01T02:00:00Z", { outcome: "sent", amount_usd: 180, evidence_ref: "UL3030GN88", checked_with: "bank_statement" }),
+      e("case.decision", "case_b", "2026-01-01T00:20:00Z", { outcome: "approved", program: "rent" }),
+      e("payout.resolution", "case_b", "2026-01-01T03:00:00Z", { outcome: "failed", amount_usd: 90, evidence_ref: "ticket-9001", checked_with: "provider_support" }),
+    ];
+    expect(treasuryFromLog(log)).toMatchObject({ donated: 500, paid_out: 180 });
+    expect(fairness(log)).toMatchObject({ paid: 1 });
+  });
+  it("describes the record in words", () => {
+    expect(paidAmount("payout.resolution", { outcome: "sent", amount_usd: 12.5 })).toBe(12.5);
+    expect(paidAmount("payout.resolution", { outcome: "failed", amount_usd: 12.5 })).toBeNull();
+    expect(paidAmount("payout.sent", { amount: 7 })).toBe(7);
+    expect(paidAmount("donation.received", { amount: 7 })).toBeNull();
   });
 });

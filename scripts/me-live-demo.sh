@@ -22,6 +22,7 @@ case "$mode" in check|run) ;; *) die "usage: $0 check | run --yes" ;; esac
 yes=0; for a in "$@"; do [ "$a" = "--yes" ] && yes=1 || die "unknown argument $a"; done
 [ "$mode" = run ] && [ "$yes" = 1 ] || [ "$mode" = check ] || die "run spends testnet funds: pass --yes"
 
+[ "${ME_CHAIN_ID:-}" != me-chain ] && [ "${ME_EXPECT_CHAIN_ID:-}" != me-chain ] || die "refusing to run against the ME mainnet (me-chain): this script uses throwaway testnet keys"
 for c in curl jq go; do command -v "$c" >/dev/null || die "$c not found on PATH"; done
 for v in ME_REST_URL ME_CHAIN_ID ME_EXPECT_CHAIN_ID; do [ -n "${!v:-}" ] || die "$v is required (no default)"; done
 [ "$ME_CHAIN_ID" = "$ME_EXPECT_CHAIN_ID" ] || die "ME_CHAIN_ID ($ME_CHAIN_ID) differs from ME_EXPECT_CHAIN_ID ($ME_EXPECT_CHAIN_ID)"

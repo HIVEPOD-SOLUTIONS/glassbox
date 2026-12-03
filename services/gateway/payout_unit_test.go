@@ -173,7 +173,7 @@ func TestMpesaTimeoutCallbackLeavesPaymentUnresolvedUntilQueried(t *testing.T) {
 	o := f.last()
 	body := jsonBody(map[string]any{"Result": map[string]any{"ResultCode": 1, "OriginatorConversationID": o.wire}})
 	r.advance(10 * time.Second)
-	if code := r.post("/webhooks/mpesa/timeout/"+mpesaSecret, nil, body); code != 200 {
+	if code := r.post("/webhooks/mpesa/timeout/"+mpesaURLSecret("timeout", ""), nil, body); code != 200 {
 		t.Fatalf("timeout callback: %d", code)
 	}
 	if r.api.status("case_1") != "pending" || r.api.payoutSent() != 0 {
@@ -403,8 +403,23 @@ func TestMPesaStatusCallbackSecretIsPerReference(t *testing.T) {
 	if u := p.url("status", "ref-A"); strings.Contains(u, mpesaSecret) || !strings.HasSuffix(u, "/"+good+"/ref-A") {
 		t.Errorf("the status URL must carry the derived secret and not the shared one: %s", u)
 	}
-	// the result and timeout callbacks (only a prompt, nothing in them is believed) keep the shared secret
-	if u := p.url("result", ""); !strings.HasSuffix(u, "/"+mpesaSecret) {
+	// The raw secret appears in no URL, and the result and timeout tokens are one-way: they cannot be used to
+	// compute a status secret (the status callback is the one whose body is believed).
+	for _, kind := range []string{"result", "timeout", "status"} {
+		if u := p.url(kind, "ref-A"); strings.Contains(u, mpesaSecret) {
+			t.Errorf("%s URL carries the raw callback secret: %s", kind, u)
+		}
+	}
+	if u := p.url("result", ""); !strings.HasSuffix(u, "/"+mpesaURLSecret("result", "")) {
 		t.Errorf("result URL: %s", u)
+	}
+	if p.url("result", "") == p.url("timeout", "") || strings.Contains(p.url("timeout", ""), p.urlSecret("result", "")) {
+		t.Error("each kind of callback has its own token")
+	}
+	// A token seen in a result or timeout URL does not authenticate any other callback.
+	for _, other := range []string{p.urlSecret("result", ""), p.urlSecret("timeout", "")} {
+		if err := status(other, "ref-A"); err == nil {
+			t.Error("a result or timeout token confirmed a status callback")
+		}
 	}
 }

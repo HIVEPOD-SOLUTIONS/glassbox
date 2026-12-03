@@ -729,6 +729,7 @@ func runDeploy(ctx context.Context, df deployFlags, configPath, outPath string, 
 	}
 	if cfg.Multisig != nil {
 		fmt.Fprintf(out, "  admin:         a %s multisig, deployed first, becomes the admin of all three contracts (it can migrate them) and a delegations admin\n", cfg.Multisig.describe())
+		fmt.Fprintf(out, "  WARNING:       %s\n", multisigLockWarning)
 	} else if cfg.Admin != "" {
 		fmt.Fprintf(out, "  admin:         %s (may migrate all three contracts)\n", cfg.Admin)
 	} else {

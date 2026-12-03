@@ -60,7 +60,7 @@ request is answered 401 and does nothing, not even a status query.
 
 | Path | Authentication | What happens next |
 |---|---|---|
-| `/webhooks/mpesa/result/{secret}` and `/webhooks/mpesa/timeout/{secret}` | path secret `MPESA_CALLBACK_SECRET` (constant time), optional source allowlist `MPESA_CALLBACK_IPS` | a Transaction Status query is sent |
+| `/webhooks/mpesa/result/{token}` and `/webhooks/mpesa/timeout/{token}` | a path token derived (HMAC) from `MPESA_CALLBACK_SECRET`, which itself appears in no URL (constant time), optional source allowlist `MPESA_CALLBACK_IPS` | a Transaction Status query is sent |
 | `/webhooks/mpesa/status/{secret}/{reference}` | same; the reference is ours | the answer to that query is applied, only when its amount equals what we sent |
 | `/webhooks/mtn-momo/{key}` (PUT or POST) | path key `MTN_CALLBACK_KEY` (MTN cannot add headers) | a status GET is made |
 | `/webhooks/flutterwave` | `verif-hash` header equals `FLW_WEBHOOK_HASH` (constant time) | a fetch transfer is made |
@@ -362,7 +362,8 @@ people. The dashboard's "Payouts that need a person" panel (on `/charity`) does 
 
 The rules, all enforced by the API and not only the screen:
 
-- **Two different people.** The person who proposes cannot approve. `PAYOUT_RESOLVE_ALLOW_SELF_APPROVAL=1` lets one person do both, and only
+- **Two different people, and passkeys.** Outside development both must have signed in with a passkey (`STAFF_AUTH=passkey` or `both`): the shared
+  staff token plus an `X-Staff-Id` header cannot tell two people apart. The person who proposes cannot approve. `PAYOUT_RESOLVE_ALLOW_SELF_APPROVAL=1` lets one person do both, and only
   with `GLASSBOX_DEV_KEYS=1`: the API refuses to start with it anywhere else. A charity with one administrator needs a programme lead to propose.
 - **Evidence.** `checked_with` is the provider's portal, its support, a bank statement, or the recipient. `evidence_ref` (6 to 120 printable
   characters) is the provider's receipt, a ticket or a statement id. The recipient saying nothing arrived is **not** enough to call a payout
@@ -382,5 +383,8 @@ The rules, all enforced by the API and not only the screen:
 - **Notifications.** With NATS on (docs/nats.md), `alert.payout_resolution` is published when a proposal is made, applied or rejected, and
   `payout.sent` or `payout.failed` when applied.
 
-If the provider later contradicts a resolved payout (money arrives after it was called failed), the request's `conflict` flag is set and the
-payout needs a person. That is why the evidence and the second person matter.
+If the provider later contradicts a payout called failed (money arrives after all), the request's `conflict` flag is set and **the payout cannot be
+paid again**: re-arming it, and opening a new provider request, are refused (409). It then appears in the same "Payouts that need a person" list
+(`payout_status: failed`), with nothing to wait for, and two people record what happened: *the money did move* (it is marked sent, with the evidence
+as its receipt and the pool drawn down) or *it did not* (the flag is cleared and it may be paid again). A payout cannot be completed `failed` while
+its latest provider request is still open or confirmed.
