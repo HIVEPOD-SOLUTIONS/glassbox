@@ -61,10 +61,23 @@ resource "aws_secretsmanager_secret" "valkey_url" {
   tags                    = merge(local.tags, { role = "valkey-url" })
 }
 
+# Likewise the NATS URL secret (var.nats_enabled): easy to put back, so no prevent_destroy. The URL may carry a
+# password (nats://user:password@host:4222); a .creds file, if you use one, is mounted from a Kubernetes secret
+# and named by NATS_CREDS_FILE (docs/nats.md).
+resource "aws_secretsmanager_secret" "nats_url" {
+  count = var.nats_enabled ? 1 : 0
+
+  name                    = "${var.name_prefix}/${var.environment}/nats-url"
+  description             = "NATS_URL: nats:// or tls:// URL of the NATS JetStream server, for the API, gateway and log (NATS_URL_SECRET_ID)"
+  recovery_window_in_days = var.secret_recovery_window_days
+  tags                    = merge(local.tags, { role = "nats-url" })
+}
+
 locals {
-  # Every secret's ARN by name, the Valkey one included when it exists.
+  # Every secret's ARN by name, the optional ones included when they exist.
   secret_arns = merge(
     { for k, v in aws_secretsmanager_secret.this : k => v.arn },
     var.valkey_enabled ? { "valkey-url" = aws_secretsmanager_secret.valkey_url[0].arn } : {},
+    var.nats_enabled ? { "nats-url" = aws_secretsmanager_secret.nats_url[0].arn } : {},
   )
 }

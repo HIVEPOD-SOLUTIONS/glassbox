@@ -18,6 +18,7 @@ import (
 	"glassbox/lib"
 	"glassbox/lib/cache"
 	"glassbox/lib/delegation"
+	"glassbox/lib/events"
 	"glassbox/lib/secrets"
 )
 
@@ -55,6 +56,8 @@ type Gateway struct {
 	// How long a gateway remembers, in Valkey, that the API called a token's delegation active
 	// (VALKEY_DELEGATION_TTL_SECONDS). Zero turns this off. Only for tools other than treasury.pay.
 	delegationTTL time.Duration
+	// Optional NATS notifications (NATS_ENABLED=1); nil or disabled otherwise. Never an input to a decision.
+	events *events.Client
 }
 
 func (g *Gateway) Routes() http.Handler {
@@ -144,6 +147,7 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 			out["log_index"] = idx
 		}
 		g.audit(ctx, delegationID, tool, argsHash, "", "deny", check, idx)
+		g.events.Publish("alert.gateway_block", events.GatewayBlock{DelegationID: delegationID, Tool: tool, FailedCheck: check, LogIndex: idx})
 		return out, status
 	}
 

@@ -38,6 +38,8 @@ output "service_env" {
     { for k, e in local.provider_secrets : "${e}_SECRET_ID" => aws_secretsmanager_secret.this[k].arn },
     # the cache URL secret (var.valkey_enabled); set VALKEY_ENABLED=1 yourself once the secret has its value
     var.valkey_enabled ? { VALKEY_URL_SECRET_ID = aws_secretsmanager_secret.valkey_url[0].arn } : {},
+    # the NATS URL secret (var.nats_enabled); set NATS_ENABLED=1 yourself once the secret has its value
+    var.nats_enabled ? { NATS_URL_SECRET_ID = aws_secretsmanager_secret.nats_url[0].arn } : {},
     var.dashboard_treasury_controls ? { ME_TREASURY_ADMIN_KMS_KEY = aws_kms_alias.signing["me-treasury-admin"].name } : {}
   )
 }
@@ -109,4 +111,9 @@ output "valkey_primary_endpoint" {
 output "valkey_url_secret_arn" {
   description = "Secret shell that holds VALKEY_URL, or null when valkey_enabled is false. Terraform never sets its value."
   value       = var.valkey_enabled ? aws_secretsmanager_secret.valkey_url[0].arn : null
+}
+
+output "nats_url_secret_arn" {
+  description = "Secret shell that holds NATS_URL, or null when nats_enabled is false. Terraform never sets its value."
+  value       = var.nats_enabled ? aws_secretsmanager_secret.nats_url[0].arn : null
 }

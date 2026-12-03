@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"glassbox/lib"
+	"glassbox/lib/events"
 	"glassbox/lib/secrets"
 )
 
@@ -31,6 +32,9 @@ type Server struct {
 	// is then only the value at start.
 	appendSrc *secrets.Source
 	signers   string // file persisting signers registered at runtime ("" = memory only)
+	// Optional NATS notifications (NATS_ENABLED=1); nil or disabled otherwise. A notification says that a
+	// record exists; nothing reads it back to decide anything.
+	events *events.Client
 }
 
 // permits reports whether the signer is bound to the record type.
@@ -178,6 +182,11 @@ func (s *Server) handleAppend(w http.ResponseWriter, r *http.Request) {
 		status := http.StatusCreated
 		if dup {
 			status = http.StatusOK
+		}
+		if !dup {
+			if subj := events.LogSubject(rec.Type); subj != "" {
+				s.events.Publish(subj, events.LogAppended{Index: e.Index, Type: rec.Type, Subject: rec.Subject, LeafHash: e.LeafHash, Signer: rec.Signer})
+			}
 		}
 		lib.WriteJSON(w, status, lib.AppendResult{Index: e.Index, LeafHash: e.LeafHash})
 	}

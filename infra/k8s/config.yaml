@@ -11,6 +11,7 @@ data:
   VALKEY_ENABLED: "0"           # 1 turns the optional Valkey cache on (docs/valkey.md). It also needs VALKEY_URL_SECRET_ID,
                                 # which the Terraform service_env output gives when valkey_enabled = true.
   # VALKEY_DELEGATION_TTL_SECONDS: "5"   # gateway: seconds an "active" delegation answer is reused; 0 turns that off
+  NATS_ENABLED: "0"             # 1 turns the optional NATS JetStream notifications on (docs/nats.md); also needs NATS_URL_SECRET_ID
   PAYOUT_RAIL: simulated        # simulated | me
   ANCHOR_CHAIN: mock            # mock | me
   # For PAYOUT_RAIL=me / ANCHOR_CHAIN=me also set ME_REST_URL, ME_CHAIN_ID, ME_BECH32_PREFIX, ME_FEE_DENOM,

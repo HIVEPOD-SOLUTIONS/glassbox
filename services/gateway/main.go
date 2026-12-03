@@ -26,6 +26,7 @@ import (
 
 	"glassbox/lib"
 	"glassbox/lib/cache"
+	"glassbox/lib/events"
 	"glassbox/lib/secrets"
 )
 
@@ -75,6 +76,16 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("valkey: %s", g.cache.State())
+	if g.events, err = events.FromEnv(os.Getenv, "gateway", func() (string, error) {
+		src, err := res.Secret(ctx, "NATS_URL")
+		if err != nil {
+			return "", err
+		}
+		return src.Value(), nil
+	}); err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("nats events: %s", g.events.State())
 	if g.delegationTTL, err = delegationCacheTTL(os.Getenv("VALKEY_DELEGATION_TTL_SECONDS")); err != nil {
 		log.Fatal(err)
 	}

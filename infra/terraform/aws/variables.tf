@@ -199,3 +199,11 @@ variable "valkey_engine_version" {
   type        = string
   default     = "8.0"
 }
+
+# ---- NATS JetStream events (optional, docs/nats.md) ----
+
+variable "nats_enabled" {
+  description = "Create a secret shell for the NATS server URL (NATS_URL_SECRET_ID) and let the API, gateway and log read it, for the optional event notifications (docs/nats.md). AWS has no managed NATS: use Synadia Cloud or run NATS yourself (the official Helm chart); this module only holds the URL. Off by default."
+  type        = bool
+  default     = false
+}

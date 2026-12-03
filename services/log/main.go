@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"glassbox/lib"
+	"glassbox/lib/events"
 	"glassbox/lib/kms"
 	"glassbox/lib/secrets"
 )
@@ -54,6 +55,16 @@ func main() {
 	}
 
 	srv := &Server{log: l, allowed: allowed, fixed: fixed, dev: os.Getenv("GLASSBOX_DEV_KEYS") == "1", appendTk: appendTk.Value(), appendSrc: appendTk, signers: signersFile, attestedTk: os.Getenv("LOG_ATTESTED_TOKEN")}
+	if srv.events, err = events.FromEnv(os.Getenv, "log", func() (string, error) {
+		src, err := res.Secret(ctx, "NATS_URL")
+		if err != nil {
+			return "", err
+		}
+		return src.Value(), nil
+	}); err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("nats events: %s", srv.events.State())
 	log.Printf("log %q signer %s size %d", lib.EnvOr("LOG_ID", "glassbox"), signer.DID, l.Size())
 	if pub := strings.TrimSpace(os.Getenv("LOG_PUBLIC_ADDR")); pub != "" {
 		// the internet-facing, read-only listener (see PublicRoutes): route the ingress here, never to LOG_ADDR

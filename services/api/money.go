@@ -19,6 +19,7 @@ import (
 	"glassbox/lib"
 	"glassbox/lib/cache"
 	"glassbox/lib/delegation"
+	"glassbox/lib/events"
 )
 
 func cents(usd float64) int64 { return lib.Cents(usd) }
@@ -435,6 +436,7 @@ func (a *App) revokeDelegation(w http.ResponseWriter, r *http.Request, s Staff) 
 			log.Printf("valkey: could not publish the revocation of %s: %v", id, err)
 		}
 	}
+	a.events.Publish("alert.delegation_revoked", events.DelegationRevoked{DelegationID: id, RevokedBy: s.ID, LogIndex: idx})
 	lib.WriteJSON(w, http.StatusOK, map[string]any{"id": id, "status": "revoked", "log_index": idx})
 	return nil
 }
@@ -865,6 +867,7 @@ func (a *App) completePayout(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	var finishedCents int64 // set when this call is what moved the payout to sent or failed
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		var decisionID, status, appID, program string
 		var amount float64
@@ -875,6 +878,9 @@ func (a *App) completePayout(w http.ResponseWriter, r *http.Request) error {
 		}
 		if status == "sent" {
 			return nil // idempotent
+		}
+		if status != in.Status { // a repeated "failed" updates the reason but is not news
+			finishedCents = cents(amount)
 		}
 		if in.Status == "failed" {
 			reason := in.Reason
@@ -931,6 +937,10 @@ func (a *App) completePayout(w http.ResponseWriter, r *http.Request) error {
 	})
 	if err != nil {
 		return err
+	}
+	if finishedCents > 0 {
+		// A notification after the commit; never the reason text, which may come from a provider.
+		a.events.Publish("payout."+in.Status, events.Payout{PayoutID: id, Status: in.Status, AmountCents: finishedCents})
 	}
 	lib.WriteJSON(w, http.StatusOK, map[string]string{"status": in.Status})
 	return nil

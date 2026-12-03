@@ -23,6 +23,7 @@ import (
 
 	"glassbox/lib"
 	"glassbox/lib/cache"
+	"glassbox/lib/events"
 	"glassbox/lib/secrets"
 )
 
@@ -56,6 +57,7 @@ type App struct {
 	pk                                *passkeys       // nil when STAFF_AUTH=token
 	attest                            attestState     // trust root for hardware attestation (attest.go)
 	tadmin                            *treasuryAdmin  // nil unless ME_TREASURY_CONTRACT is set (treasury_admin.go)
+	events                            *events.Client  // optional NATS notifications (NATS_ENABLED=1); nil or disabled otherwise. Never an input to a decision
 	cache                             *cache.Client   // optional Valkey (VALKEY_ENABLED=1); nil or disabled otherwise. Never a source of truth
 
 	schemaMu sync.Mutex

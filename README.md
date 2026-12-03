@@ -51,7 +51,7 @@ and donors can trace every dollar.
 - **Deviations from the spec**: Biscuit tokens are issued and checked in Go (`lib/delegation`) instead of the Rust
   crate, and amounts in tokens are integer cents (`amount_cents`). The log is a local append-only file, not
   Tessera on S3. The tool runner is in-process (timeout and secret scoping only); gVisor isolation, Cedar
-  policy and NATS events are not implemented. Valkey is an optional cache, off by default ([docs/valkey.md](docs/valkey.md)). Staff sign in with a passkey (`STAFF_AUTH=passkey|both`, see [docs/passkeys.md](docs/passkeys.md)) or, by default, a shared token plus `X-Staff-Id`.
+  policy is not implemented. Valkey (a cache, [docs/valkey.md](docs/valkey.md)) and NATS JetStream (event notifications, [docs/nats.md](docs/nats.md)) are optional and off by default. Staff sign in with a passkey (`STAFF_AUTH=passkey|both`, see [docs/passkeys.md](docs/passkeys.md)) or, by default, a shared token plus `X-Staff-Id`.
 - **ME Network is built but unverified**: `MEAnchorer` (`ANCHOR_CHAIN=me`) and `MEConnector` (`PAYOUT_RAIL=me`) sign and
   submit CosmWasm transactions through `lib/chain`, and `lib/chain/cmd/chainctl` registers and revokes delegations on chain (every sending command prints a plan and needs `--yes` and `ME_EXPECT_CHAIN_ID`).
   They have only run against an in-process fake node and `cw-multi-test`, never a real chain; the items in

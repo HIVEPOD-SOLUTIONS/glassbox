@@ -20,6 +20,7 @@ import (
 
 	"glassbox/lib"
 	"glassbox/lib/cache"
+	"glassbox/lib/events"
 	"glassbox/lib/secrets"
 	"glassbox/services/api/migrations"
 )
@@ -128,6 +129,17 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 		return nil, err
 	}
 	log.Printf("api: valkey %s", a.cache.State())
+	// Optional NATS notifications: off unless NATS_ENABLED=1 (docs/nats.md).
+	if a.events, err = events.FromEnv(os.Getenv, "api", func() (string, error) {
+		src, err := res.Secret(ctx, "NATS_URL")
+		if err != nil {
+			return "", err
+		}
+		return src.Value(), nil
+	}); err != nil {
+		return nil, err
+	}
+	log.Printf("api: nats events %s", a.events.State())
 	if err := a.initStaffAuth(os.Getenv); err != nil {
 		return nil, err
 	}
