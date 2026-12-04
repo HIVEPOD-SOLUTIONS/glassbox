@@ -67,6 +67,22 @@ messages stay compatible; the signed approval bytes are unchanged):
   up to the next hour so a payment leaves the cap window up to an hour later than before, never earlier. This keeps `Pay`'s gas bounded;
   totals and the caps themselves are unchanged. Entries written before the release keep their exact times.
 
+### Delegations ceilings (live on the testnet since 2026-12-04)
+
+Today any single delegations admin can `Register` a delegation with any caps and any expiry. The delegations contract release adds
+**ceilings** on what `Register` accepts: a maximum `per_tx_cents`, a maximum `per_period_cents` and a maximum lifetime
+(`max_lifetime_secs`, measured from the block that registers it to `expires`). No ceiling is set until the code admin sets one, so
+the contract behaves exactly as before after the upgrade alone.
+
+- **Set or raise: only the CosmWasm code admin**, through the delegations `migrate` message (the multisig on the testnet), for example
+  `{"max_per_tx_cents":100000,"max_per_period_cents":1000000,"max_lifetime_secs":7776000}` (100000 cents per payment, 1000000 cents per period, 90 days). `{}` still works and changes nothing; a field that is
+  present overwrites that ceiling; zero is refused, and so is a per-tx ceiling above the per-period one.
+- **Tighten: any delegations admin**, with `TightenCeilings { max_per_tx_cents, max_per_period_cents, max_lifetime_secs }`. Each given
+  value must be strictly lower than the current ceiling (or there must be no ceiling yet); raising, equal, zero or an empty message is
+  refused. A compromised delegations admin can therefore shrink what can be registered, never widen it.
+- `{"ceilings":{}}` reads the ceilings. Existing delegations are never changed or revoked by a ceiling. A delegation that exceeds a
+  ceiling is refused at `Register` (`CeilingExceeded` / `LifetimeCeilingExceeded`).
+
 ## Trying it without a chain
 
 ```

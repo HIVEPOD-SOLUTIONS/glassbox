@@ -60,8 +60,12 @@ variable "service_accounts" {
   description = <<-EOT
     Kubernetes service account name per service. A role is created only for services listed here (and
     only when oidc_provider_arn is set). log, api, gateway, anchor and chainsync run in infra/k8s; inference,
-    publisher and agents are outside this repository, so they get a role only if you add them:
-    { inference = "glassbox-inference", publisher = "glassbox-publisher", agents = "glassbox-agents" }.
+    publisher and the agents are outside this repository, so they get a role only if you add them. Each agent
+    role has its OWN key, agent-<role> (underscores become dashes), and its own role that reads only its own
+    token: { inference = "glassbox-inference", publisher = "glassbox-publisher",
+    agent-intake = "glassbox-agent-intake", agent-payout = "glassbox-agent-payout",
+    agent-support = "glassbox-agent-support", agent-payout-reader = "glassbox-agent-payout-reader" }.
+    Keys that match no service are ignored.
   EOT
   type        = map(string)
   default = {
@@ -75,9 +79,27 @@ variable "service_accounts" {
 }
 
 variable "agent_token_roles" {
-  description = "Agent roles whose Biscuit bearer token gets a Secrets Manager secret shell (GLASSBOX_<ROLE>_TOKEN_SECRET_ID for the Python agents)."
+  description = "Agent roles whose Biscuit bearer token gets a Secrets Manager secret shell (GLASSBOX_<ROLE>_TOKEN_SECRET_ID for the Python agents) and, each, an IAM policy (and, if listed in service_accounts, an IRSA role) that reads only that one token."
   type        = list(string)
   default     = ["intake", "payout", "support", "payout_reader"]
+}
+
+variable "agent_internal_token_roles" {
+  description = <<-EOT
+    Agent roles that may ALSO read the shared internal-token. Default: intake only. Reason (agents/glassbox_agents):
+    the payout, payout_reader and support agents talk only to the gateway with their own Biscuit token. The intake
+    process records inference receipts (ReceiptSink / LogClient append to the log and POST /internal/receipts on the
+    API) with INTERNAL_TOKEN. If you run the receipt sink in a separate process, set this to [] and give that process
+    its own role. The internal token must never go to the payout role: the payout agent would then hold a credential
+    that every internal service accepts.
+  EOT
+  type        = list(string)
+  default     = ["intake"]
+
+  validation {
+    condition     = !contains(var.agent_internal_token_roles, "payout") && !contains(var.agent_internal_token_roles, "payout_reader")
+    error_message = "agent_internal_token_roles must not include payout or payout_reader: the payout agent's role never reads internal-token."
+  }
 }
 
 variable "secret_recovery_window_days" {

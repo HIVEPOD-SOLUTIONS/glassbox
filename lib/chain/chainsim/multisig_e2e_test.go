@@ -228,11 +228,11 @@ func TestMultisigHoldsAdminAuthorityOnTheRealChain(t *testing.T) {
 		for _, m := range []string{"m1", "m2", "m3"} {
 			s.refused(m, "only the admin may do this", "treasury", "propose-sweep", "--amount", "1")
 			s.refused(m, "only the admin may do this", "treasury", "propose-rules-key", "--pubkey", rulesNew.DID)
-			s.refused(m, "only the admin or a pauser may pause", "treasury", "pause")
+			s.refused(m, "only the admin or a pauser may do this", "treasury", "pause")
 			s.refused(m, "only the admin may do this", "treasury", "update-pausers", "--add", acc["m1"].Addr)
 		}
 		s.refused("m1", "unauthorized", "anchor", "update-operators", "--add", acc["newoperator"].Addr)
-		s.refused("m1", "unauthorized", "migrate", "--contract", treasury, "--code-id", "1", "--msg-file", unpauseMsg)
+		s.refused("m1", "unauthorized", "migrate", "--contract", treasury, "--code-id", fmt.Sprint(s.dep.Contracts["treasury"].CodeID), "--code-sha256", s.dep.Contracts["treasury"].WasmSHA256, "--msg-file", unpauseMsg)
 	})
 
 	t.Run("rules key rotation governed by the multisig, then applied by anyone", func(t *testing.T) {
@@ -277,15 +277,17 @@ func TestMultisigHoldsAdminAuthorityOnTheRealChain(t *testing.T) {
 
 	t.Run("the multisig migrates a contract (it is the CosmWasm admin)", func(t *testing.T) {
 		dep := clientFor(t, s.c, "deployer", storeGas)
-		newCode, _, err := dep.StoreCode(ctx(t), workingArtifact(t, "glassbox_treasury.wasm"))
+		wasm := workingArtifact(t, "glassbox_treasury.wasm")
+		newSHA := chain.WasmSHA256(wasm)
+		newCode, _, err := dep.StoreCode(ctx(t), wasm)
 		if err != nil {
 			t.Fatal(err)
 		}
 		mig := fileOf("migrate-msg")([]byte("{}"), nil)
-		out := s.ok("multisig propose --migrate-contract (treasury)", "m1", "multisig", "propose", "--migrate-contract", treasury, "--code-id", fmt.Sprint(newCode), "--msg-file", mig)
+		out := s.ok("multisig propose --migrate-contract (treasury)", "m1", "multisig", "propose", "--migrate-contract", treasury, "--code-id", fmt.Sprint(newCode), "--code-sha256", newSHA, "--msg-file", mig)
 		id := strings.TrimPrefix(strings.Fields(out)[1], "proposal_id=")
 		// the deployer is no longer the migrate admin
-		s.refused("deployer", "unauthorized", "migrate", "--contract", treasury, "--code-id", fmt.Sprint(newCode), "--msg-file", mig)
+		s.refused("deployer", "unauthorized", "migrate", "--contract", treasury, "--code-id", fmt.Sprint(newCode), "--code-sha256", newSHA, "--msg-file", mig)
 		vote("", "m2", id, "yes")
 		execute("multisig execute (migrate treasury)", "outsider", id)
 		if got, admin := s.contractInfo(treasury); got != newCode || admin != ms {

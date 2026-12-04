@@ -32,6 +32,16 @@ pub enum ContractError {
     NotAnAdmin(String),
     #[error("the admin list cannot become empty")]
     NoAdminsLeft,
+    #[error("{field} {value} exceeds the ceiling {ceiling}")]
+    CeilingExceeded {
+        field: String,
+        value: u64,
+        ceiling: u64,
+    },
+    #[error("expiry is more than the ceiling of {max_lifetime_secs} seconds from now")]
+    LifetimeCeilingExceeded { max_lifetime_secs: u64 },
+    #[error("invalid ceilings: {0}")]
+    InvalidCeilings(String),
 }
 
 #[cw_serde]
@@ -54,6 +64,21 @@ pub struct Delegation {
 #[cw_serde]
 pub struct Config {
     pub admins: Vec<Addr>,
+}
+
+/// Ceilings on what `Register` accepts. `None` = no ceiling (the state of every contract that was
+/// deployed before ceilings existed). Only the code admin (through `migrate`) can set or raise
+/// them; a delegations admin can only tighten them (`TightenCeilings`).
+#[cw_serde]
+#[derive(Default)]
+pub struct Ceilings {
+    #[serde(default)]
+    pub max_per_tx_cents: Option<u64>,
+    #[serde(default)]
+    pub max_per_period_cents: Option<u64>,
+    /// Longest allowed time from the registering block to `expires`, in seconds.
+    #[serde(default)]
+    pub max_lifetime_secs: Option<u64>,
 }
 
 #[cw_serde]
@@ -79,6 +104,14 @@ pub enum ExecuteMsg {
         add: Vec<String>,
         remove: Vec<String>,
     },
+    /// Any current admin may only LOWER the registration ceilings: each `Some` value must be
+    /// strictly below the current ceiling (or there must be no ceiling yet). `None` fields are
+    /// left alone and at least one field must be `Some`. Raising is the code admin's `migrate`.
+    TightenCeilings {
+        max_per_tx_cents: Option<u64>,
+        max_per_period_cents: Option<u64>,
+        max_lifetime_secs: Option<u64>,
+    },
 }
 
 #[cw_serde]
@@ -88,9 +121,13 @@ pub enum QueryMsg {
     Get { id: String },
     #[returns(Config)]
     Config {},
+    #[returns(Ceilings)]
+    Ceilings {},
 }
 
 const CONFIG: Item<Config> = Item::new("config");
+/// New in this release. Absent in the state of older deployments, which means "no ceilings".
+const CEILINGS: Item<Ceilings> = Item::new("ceilings");
 const DELEGATIONS: Map<&str, Delegation> = Map::new("delegations");
 
 /// `sha256:` followed by exactly 64 lowercase hex characters.
@@ -109,10 +146,59 @@ pub fn valid_hash_string(s: &str) -> bool {
 pub const CONTRACT_NAME: &str = env!("CARGO_PKG_NAME");
 pub const CONTRACT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Carries nothing yet: there is no state change between versions so far. A future version adds
-/// fields here (or branches on the stored version) when it needs to change stored data.
+/// Optionally sets or raises the registration ceilings (only the code admin can run a migrate).
+/// Every field is optional, so `{}` is still accepted and changes nothing. A `Some` field
+/// overwrites the stored ceiling; it must be non-zero.
 #[cw_serde]
-pub struct MigrateMsg {}
+#[derive(Default)]
+pub struct MigrateMsg {
+    #[serde(default)]
+    pub max_per_tx_cents: Option<u64>,
+    #[serde(default)]
+    pub max_per_period_cents: Option<u64>,
+    #[serde(default)]
+    pub max_lifetime_secs: Option<u64>,
+}
+
+fn load_ceilings(storage: &dyn cosmwasm_std::Storage) -> StdResult<Ceilings> {
+    Ok(CEILINGS.may_load(storage)?.unwrap_or_default())
+}
+
+/// A ceiling must be non-zero (zero would make `Register` impossible) and, when both are set,
+/// the per-tx ceiling cannot exceed the per-period one (Register already requires the same of caps).
+fn validate_ceilings(c: &Ceilings) -> Result<(), ContractError> {
+    for (name, v) in [
+        ("max_per_tx_cents", c.max_per_tx_cents),
+        ("max_per_period_cents", c.max_per_period_cents),
+        ("max_lifetime_secs", c.max_lifetime_secs),
+    ] {
+        if v == Some(0) {
+            return Err(ContractError::InvalidCeilings(format!(
+                "{name} must be non-zero"
+            )));
+        }
+    }
+    if let (Some(t), Some(p)) = (c.max_per_tx_cents, c.max_per_period_cents) {
+        if t > p {
+            return Err(ContractError::InvalidCeilings(
+                "max_per_tx_cents exceeds max_per_period_cents".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `Some(new)` is a tightening when there is no current ceiling or `new` is strictly lower.
+fn tighten(name: &str, cur: Option<u64>, new: Option<u64>) -> Result<Option<u64>, ContractError> {
+    match (cur, new) {
+        (_, None) => Ok(cur),
+        (None, Some(n)) => Ok(Some(n)),
+        (Some(c), Some(n)) if n < c => Ok(Some(n)),
+        (Some(c), Some(n)) => Err(ContractError::InvalidCeilings(format!(
+            "{name} {n} is not below the current ceiling {c}; only the code admin can raise it"
+        ))),
+    }
+}
 
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn instantiate(
@@ -179,6 +265,36 @@ pub fn execute(
             if expires <= env.block.time {
                 return Err(ContractError::Invalid("expiry is in the past".into()));
             }
+            let ceilings = load_ceilings(deps.storage)?;
+            if let Some(max) = ceilings.max_per_tx_cents {
+                if caps.per_tx_cents > max {
+                    return Err(ContractError::CeilingExceeded {
+                        field: "per_tx_cents".into(),
+                        value: caps.per_tx_cents,
+                        ceiling: max,
+                    });
+                }
+            }
+            if let Some(max) = ceilings.max_per_period_cents {
+                if caps.per_period_cents > max {
+                    return Err(ContractError::CeilingExceeded {
+                        field: "per_period_cents".into(),
+                        value: caps.per_period_cents,
+                        ceiling: max,
+                    });
+                }
+            }
+            if let Some(max) = ceilings.max_lifetime_secs {
+                // An overflowing limit is beyond any representable expiry, so it never binds.
+                let limit = max
+                    .checked_mul(1_000_000_000)
+                    .and_then(|n| env.block.time.nanos().checked_add(n));
+                if matches!(limit, Some(l) if expires.nanos() > l) {
+                    return Err(ContractError::LifetimeCeilingExceeded {
+                        max_lifetime_secs: max,
+                    });
+                }
+            }
             if DELEGATIONS.has(deps.storage, &id) {
                 return Err(ContractError::AlreadyExists(id));
             }
@@ -230,6 +346,54 @@ pub fn execute(
             }
             Ok(Response::new().add_event(ev))
         }
+        ExecuteMsg::TightenCeilings {
+            max_per_tx_cents,
+            max_per_period_cents,
+            max_lifetime_secs,
+        } => {
+            if max_per_tx_cents.is_none()
+                && max_per_period_cents.is_none()
+                && max_lifetime_secs.is_none()
+            {
+                return Err(ContractError::InvalidCeilings(
+                    "give at least one ceiling to tighten".into(),
+                ));
+            }
+            let cur = load_ceilings(deps.storage)?;
+            let new = Ceilings {
+                max_per_tx_cents: tighten(
+                    "max_per_tx_cents",
+                    cur.max_per_tx_cents,
+                    max_per_tx_cents,
+                )?,
+                max_per_period_cents: tighten(
+                    "max_per_period_cents",
+                    cur.max_per_period_cents,
+                    max_per_period_cents,
+                )?,
+                max_lifetime_secs: tighten(
+                    "max_lifetime_secs",
+                    cur.max_lifetime_secs,
+                    max_lifetime_secs,
+                )?,
+            };
+            validate_ceilings(&new)?;
+            CEILINGS.save(deps.storage, &new)?;
+            let mut ev = Event::new("glassbox_admin")
+                .add_attribute("contract", "delegations")
+                .add_attribute("action", "tighten_ceilings")
+                .add_attribute("by", info.sender.as_str());
+            for (k, v) in [
+                ("max_per_tx_cents", max_per_tx_cents),
+                ("max_per_period_cents", max_per_period_cents),
+                ("max_lifetime_secs", max_lifetime_secs),
+            ] {
+                if let Some(v) = v {
+                    ev = ev.add_attribute(k, v.to_string());
+                }
+            }
+            Ok(Response::new().add_event(ev))
+        }
         ExecuteMsg::Revoke { id } => {
             let mut d = DELEGATIONS
                 .may_load(deps.storage, &id)?
@@ -244,21 +408,44 @@ pub fn execute(
 }
 
 /// Admin-of-the-code (the CosmWasm migrate admin set at instantiate) upgrades the contract to a
-/// new code id. Refuses another contract's state and any downgrade; changes no data yet.
+/// new code id. Refuses another contract's state and any downgrade. The only data it can change is
+/// the registration ceilings (set or raise), and only for the fields the message carries.
 #[cfg_attr(not(feature = "library"), entry_point)]
-pub fn migrate(deps: DepsMut, _env: Env, _msg: MigrateMsg) -> Result<Response, ContractError> {
+pub fn migrate(deps: DepsMut, _env: Env, msg: MigrateMsg) -> Result<Response, ContractError> {
     let from = cw2::get_contract_version(deps.storage).ok();
     glassbox_common::check_migration(deps.storage, CONTRACT_NAME, CONTRACT_VERSION)?;
-    Ok(Response::new()
+    let mut res = Response::new()
         .add_attribute("action", "migrate")
         .add_attribute("from_version", from.map_or_else(String::new, |v| v.version))
-        .add_attribute("to_version", CONTRACT_VERSION))
+        .add_attribute("to_version", CONTRACT_VERSION);
+    if msg.max_per_tx_cents.is_some()
+        || msg.max_per_period_cents.is_some()
+        || msg.max_lifetime_secs.is_some()
+    {
+        let mut c = load_ceilings(deps.storage)?;
+        if let Some(v) = msg.max_per_tx_cents {
+            c.max_per_tx_cents = Some(v);
+            res = res.add_attribute("max_per_tx_cents", v.to_string());
+        }
+        if let Some(v) = msg.max_per_period_cents {
+            c.max_per_period_cents = Some(v);
+            res = res.add_attribute("max_per_period_cents", v.to_string());
+        }
+        if let Some(v) = msg.max_lifetime_secs {
+            c.max_lifetime_secs = Some(v);
+            res = res.add_attribute("max_lifetime_secs", v.to_string());
+        }
+        validate_ceilings(&c)?;
+        CEILINGS.save(deps.storage, &c)?;
+    }
+    Ok(res)
 }
 
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
     match msg {
         QueryMsg::Config {} => to_json_binary(&CONFIG.load(deps.storage)?),
+        QueryMsg::Ceilings {} => to_json_binary(&load_ceilings(deps.storage)?),
         QueryMsg::Get { id } => {
             let d = DELEGATIONS
                 .may_load(deps.storage, &id)?
@@ -581,7 +768,7 @@ mod migrate_tests {
     #[test]
     fn migrating_to_the_same_version_succeeds_and_reports_it() {
         let mut deps = fresh();
-        let res = migrate(deps.as_mut(), mock_env(), MigrateMsg {}).unwrap();
+        let res = migrate(deps.as_mut(), mock_env(), MigrateMsg::default()).unwrap();
         let get = |k: &str| {
             res.attributes
                 .iter()
@@ -600,7 +787,7 @@ mod migrate_tests {
     fn migrating_from_an_older_version_succeeds_and_records_the_new_one() {
         let mut deps = fresh();
         cw2::set_contract_version(&mut deps.storage, CONTRACT_NAME, "0.0.1").unwrap();
-        let res = migrate(deps.as_mut(), mock_env(), MigrateMsg {}).unwrap();
+        let res = migrate(deps.as_mut(), mock_env(), MigrateMsg::default()).unwrap();
         assert!(res
             .attributes
             .iter()
@@ -612,7 +799,7 @@ mod migrate_tests {
     fn downgrades_are_refused_and_change_nothing() {
         let mut deps = fresh();
         cw2::set_contract_version(&mut deps.storage, CONTRACT_NAME, "99.0.0").unwrap();
-        let err = migrate(deps.as_mut(), mock_env(), MigrateMsg {}).unwrap_err();
+        let err = migrate(deps.as_mut(), mock_env(), MigrateMsg::default()).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -627,7 +814,7 @@ mod migrate_tests {
     fn another_contracts_state_is_refused() {
         let mut deps = fresh();
         cw2::set_contract_version(&mut deps.storage, "glassbox-something-else", "0.0.1").unwrap();
-        let err = migrate(deps.as_mut(), mock_env(), MigrateMsg {}).unwrap_err();
+        let err = migrate(deps.as_mut(), mock_env(), MigrateMsg::default()).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -641,13 +828,13 @@ mod migrate_tests {
     #[test]
     fn an_instance_with_no_version_or_a_garbled_one_is_refused() {
         let mut deps = mock_dependencies();
-        let err = migrate(deps.as_mut(), mock_env(), MigrateMsg {}).unwrap_err();
+        let err = migrate(deps.as_mut(), mock_env(), MigrateMsg::default()).unwrap_err();
         assert_eq!(
             err,
             ContractError::Migrate(glassbox_common::MigrateError::NoVersion)
         );
         cw2::set_contract_version(&mut deps.storage, CONTRACT_NAME, "1.0").unwrap();
-        assert!(migrate(deps.as_mut(), mock_env(), MigrateMsg {}).is_err());
+        assert!(migrate(deps.as_mut(), mock_env(), MigrateMsg::default()).is_err());
     }
 
     #[test]
@@ -672,8 +859,13 @@ mod migrate_tests {
         // a stranger, and the deployer (who is not the CosmWasm admin), cannot migrate
         for who in ["stranger", "deployer"] {
             assert!(
-                app.migrate_contract(Addr::unchecked(who), addr.clone(), &MigrateMsg {}, code2)
-                    .is_err(),
+                app.migrate_contract(
+                    Addr::unchecked(who),
+                    addr.clone(),
+                    &MigrateMsg::default(),
+                    code2
+                )
+                .is_err(),
                 "{who}"
             );
         }
@@ -681,7 +873,7 @@ mod migrate_tests {
         app.migrate_contract(
             Addr::unchecked("owner"),
             addr.clone(),
-            &MigrateMsg {},
+            &MigrateMsg::default(),
             code2,
         )
         .unwrap();
@@ -690,5 +882,435 @@ mod migrate_tests {
             .wrap()
             .query_wasm_smart(addr, &QueryMsg::Config {})
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod ceilings_tests {
+    use super::*;
+    use cosmwasm_std::testing::{mock_dependencies, mock_env, mock_info};
+    use cosmwasm_std::{Empty, Storage};
+    use cw_multi_test::{App, AppResponse, Contract, ContractWrapper, Executor};
+
+    const HASH: &str = "sha256:abababababababababababababababababababababababababababababababab";
+    const DAY: u64 = 86_400;
+
+    fn wrapper() -> Box<dyn Contract<Empty>> {
+        Box::new(ContractWrapper::new(execute, instantiate, query).with_migrate(migrate))
+    }
+
+    struct E {
+        app: App,
+        addr: Addr,
+        code2: u64,
+    }
+
+    /// Deployed with `{"admins":["admin"]}` and "owner" as the CosmWasm (code) admin, exactly the
+    /// shape of the live contract: no ceilings have ever been written.
+    fn setup() -> E {
+        let mut app = App::default();
+        let code = app.store_code(wrapper());
+        let code2 = app.store_code(wrapper());
+        let addr = app
+            .instantiate_contract(
+                code,
+                Addr::unchecked("deployer"),
+                &InstantiateMsg {
+                    admins: vec!["admin".into()],
+                },
+                &[],
+                "d",
+                Some("owner".into()),
+            )
+            .unwrap();
+        E { app, addr, code2 }
+    }
+
+    fn reg(
+        e: &mut E,
+        id: &str,
+        per_tx: u64,
+        per_period: u64,
+        lifetime: u64,
+    ) -> anyhow::Result<AppResponse> {
+        let exp = e.app.block_info().time.plus_seconds(lifetime);
+        e.app.execute_contract(
+            Addr::unchecked("admin"),
+            e.addr.clone(),
+            &ExecuteMsg::Register {
+                id: id.into(),
+                agent: "agent".into(),
+                token_hash: HASH.into(),
+                caps: Caps {
+                    per_tx_cents: per_tx,
+                    per_period_cents: per_period,
+                    period_secs: DAY,
+                },
+                expires: exp,
+            },
+            &[],
+        )
+    }
+
+    fn migrate_with(e: &mut E, m: MigrateMsg) -> anyhow::Result<AppResponse> {
+        let code2 = e.code2;
+        e.app
+            .migrate_contract(Addr::unchecked("owner"), e.addr.clone(), &m, code2)
+    }
+
+    fn mig(t: Option<u64>, p: Option<u64>, l: Option<u64>) -> MigrateMsg {
+        MigrateMsg {
+            max_per_tx_cents: t,
+            max_per_period_cents: p,
+            max_lifetime_secs: l,
+        }
+    }
+
+    fn tighten_as(
+        e: &mut E,
+        who: &str,
+        t: Option<u64>,
+        p: Option<u64>,
+        l: Option<u64>,
+    ) -> anyhow::Result<AppResponse> {
+        e.app.execute_contract(
+            Addr::unchecked(who),
+            e.addr.clone(),
+            &ExecuteMsg::TightenCeilings {
+                max_per_tx_cents: t,
+                max_per_period_cents: p,
+                max_lifetime_secs: l,
+            },
+            &[],
+        )
+    }
+
+    fn ceilings(e: &E) -> Ceilings {
+        e.app
+            .wrap()
+            .query_wasm_smart(e.addr.clone(), &QueryMsg::Ceilings {})
+            .unwrap()
+    }
+
+    fn err_text(r: anyhow::Result<AppResponse>) -> String {
+        r.unwrap_err().root_cause().to_string()
+    }
+
+    #[test]
+    fn no_ceilings_by_default_and_register_behaves_as_before() {
+        let mut e = setup();
+        assert_eq!(ceilings(&e), Ceilings::default());
+        // huge caps and a ~century lifetime are accepted, as on the live contract today
+        reg(&mut e, "big", u64::MAX / 2, u64::MAX, 100 * 365 * DAY).unwrap();
+        // the old validation still applies
+        assert!(reg(&mut e, "bad", 5, 2, 100).is_err());
+    }
+
+    #[test]
+    fn migrate_sets_ceilings_and_register_is_bounded_by_each() {
+        let mut e = setup();
+        migrate_with(&mut e, mig(Some(100_000), Some(1_000_000), Some(90 * DAY))).unwrap();
+        assert_eq!(
+            ceilings(&e),
+            Ceilings {
+                max_per_tx_cents: Some(100_000),
+                max_per_period_cents: Some(1_000_000),
+                max_lifetime_secs: Some(90 * DAY),
+            }
+        );
+        // exactly at every ceiling is fine
+        reg(&mut e, "edge", 100_000, 1_000_000, 90 * DAY).unwrap();
+        // each ceiling refuses on its own
+        let m = err_text(reg(&mut e, "a", 100_001, 200_000, DAY));
+        assert!(
+            m.contains("per_tx_cents 100001 exceeds the ceiling 100000"),
+            "{m}"
+        );
+        let m = err_text(reg(&mut e, "b", 100_000, 1_000_001, DAY));
+        assert!(m.contains("per_period_cents"), "{m}");
+        let m = err_text(reg(&mut e, "c", 1, 2, 90 * DAY + 1));
+        assert!(
+            m.contains("90 days") || m.contains("7776000 seconds"),
+            "{m}"
+        );
+        // a refused register stores nothing
+        let r: StdResult<Delegation> = e
+            .app
+            .wrap()
+            .query_wasm_smart(e.addr.clone(), &QueryMsg::Get { id: "a".into() });
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn migrate_emits_attributes_only_for_the_ceilings_it_set() {
+        let mut e = setup();
+        let r = migrate_with(&mut e, mig(Some(5), None, Some(9))).unwrap();
+        let attrs: Vec<(String, String)> = r
+            .events
+            .iter()
+            .flat_map(|ev| ev.attributes.iter())
+            .map(|a| (a.key.clone(), a.value.clone()))
+            .collect();
+        assert!(attrs.contains(&("max_per_tx_cents".into(), "5".into())));
+        assert!(attrs.contains(&("max_lifetime_secs".into(), "9".into())));
+        assert!(!attrs.iter().any(|(k, _)| k == "max_per_period_cents"));
+    }
+
+    #[test]
+    fn an_empty_migrate_leaves_ceilings_alone_and_old_json_still_parses() {
+        let m: MigrateMsg = serde_json::from_str("{}").unwrap();
+        assert_eq!(m, MigrateMsg::default());
+        let mut e = setup();
+        migrate_with(&mut e, m.clone()).unwrap();
+        assert_eq!(ceilings(&e), Ceilings::default());
+        migrate_with(&mut e, mig(Some(7), Some(9), Some(11))).unwrap();
+        migrate_with(&mut e, m).unwrap();
+        assert_eq!(ceilings(&e).max_per_tx_cents, Some(7));
+        assert_eq!(ceilings(&e).max_lifetime_secs, Some(11));
+    }
+
+    #[test]
+    fn the_documented_testnet_migrate_json_parses() {
+        let j = r#"{"max_per_tx_cents":100000,"max_per_period_cents":1000000,"max_lifetime_secs":7776000}"#;
+        let m: MigrateMsg = serde_json::from_str(j).unwrap();
+        assert_eq!(m, mig(Some(100_000), Some(1_000_000), Some(90 * DAY)));
+        assert_eq!(90 * DAY, 7_776_000);
+    }
+
+    #[test]
+    fn migrate_refuses_zero_and_inconsistent_ceilings_and_changes_nothing() {
+        let mut e = setup();
+        migrate_with(&mut e, mig(Some(10), Some(20), Some(30))).unwrap();
+        for m in [
+            mig(Some(0), None, None),
+            mig(None, Some(0), None),
+            mig(None, None, Some(0)),
+            mig(Some(21), None, None), // above the stored period ceiling
+            mig(None, Some(9), None),  // below the stored per-tx ceiling
+            mig(Some(50), Some(40), None),
+        ] {
+            let r = migrate_with(&mut e, m.clone());
+            assert!(r.is_err(), "{m:?}");
+        }
+        assert_eq!(
+            ceilings(&e),
+            Ceilings {
+                max_per_tx_cents: Some(10),
+                max_per_period_cents: Some(20),
+                max_lifetime_secs: Some(30),
+            }
+        );
+    }
+
+    #[test]
+    fn migrate_can_raise_again_and_only_the_code_admin_can_migrate() {
+        let mut e = setup();
+        migrate_with(&mut e, mig(Some(10), Some(20), Some(30))).unwrap();
+        // a delegations admin cannot migrate (they are not the code admin)
+        let code2 = e.code2;
+        assert!(e
+            .app
+            .migrate_contract(
+                Addr::unchecked("admin"),
+                e.addr.clone(),
+                &mig(Some(99), Some(99), Some(99)),
+                code2
+            )
+            .is_err());
+        assert_eq!(ceilings(&e).max_per_tx_cents, Some(10));
+        migrate_with(&mut e, mig(Some(1_000), Some(2_000), Some(3_000))).unwrap();
+        assert_eq!(ceilings(&e).max_per_period_cents, Some(2_000));
+        reg(&mut e, "ok", 1_000, 2_000, 3_000).unwrap();
+    }
+
+    #[test]
+    fn tighten_lowers_but_never_raises_equals_zeroes_or_is_empty() {
+        let mut e = setup();
+        migrate_with(&mut e, mig(Some(100), Some(1_000), Some(1_000))).unwrap();
+        tighten_as(&mut e, "admin", Some(50), None, Some(500)).unwrap();
+        assert_eq!(
+            ceilings(&e),
+            Ceilings {
+                max_per_tx_cents: Some(50),
+                max_per_period_cents: Some(1_000), // untouched
+                max_lifetime_secs: Some(500),
+            }
+        );
+        for (t, p, l) in [
+            (Some(51), None, None),    // raise
+            (Some(50), None, None),    // equal
+            (None, Some(1_001), None), // raise
+            (None, None, Some(500)),   // equal
+            (Some(0), None, None),     // zero
+            (None, Some(0), None),
+            (None, None, Some(0)),
+            (None, None, None),               // empty
+            (None, Some(40), None),           // would drop period below per-tx (50)
+            (Some(10), Some(900), Some(501)), // one bad field refuses the whole message
+        ] {
+            assert!(
+                tighten_as(&mut e, "admin", t, p, l).is_err(),
+                "{t:?} {p:?} {l:?}"
+            );
+        }
+        assert_eq!(ceilings(&e).max_per_tx_cents, Some(50));
+        assert_eq!(ceilings(&e).max_per_period_cents, Some(1_000));
+        assert_eq!(ceilings(&e).max_lifetime_secs, Some(500));
+        // the tightened ceiling is enforced
+        assert!(reg(&mut e, "x", 51, 60, 100).is_err());
+        reg(&mut e, "y", 50, 60, 500).unwrap();
+    }
+
+    #[test]
+    fn tighten_from_no_ceiling_sets_one_and_a_non_admin_cannot() {
+        let mut e = setup();
+        let m = err_text(tighten_as(&mut e, "other", Some(5), None, None));
+        assert!(m.contains("unauthorized"), "{m}");
+        assert_eq!(ceilings(&e), Ceilings::default());
+        let r = tighten_as(&mut e, "admin", Some(5_000), None, None).unwrap();
+        assert!(r.events.iter().any(|ev| ev
+            .attributes
+            .iter()
+            .any(|a| a.key == "action" && a.value == "tighten_ceilings")));
+        assert_eq!(ceilings(&e).max_per_tx_cents, Some(5_000));
+        assert_eq!(ceilings(&e).max_per_period_cents, None);
+        // a period ceiling below the per-tx ceiling is refused even from None
+        assert!(tighten_as(&mut e, "admin", None, Some(4_999), None).is_err());
+    }
+
+    #[test]
+    fn existing_delegations_are_untouched_by_ceilings() {
+        let mut e = setup();
+        reg(&mut e, "old", 50_000, 900_000, 365 * DAY).unwrap();
+        let before: Delegation = e
+            .app
+            .wrap()
+            .query_wasm_smart(e.addr.clone(), &QueryMsg::Get { id: "old".into() })
+            .unwrap();
+        migrate_with(&mut e, mig(Some(10), Some(20), Some(30))).unwrap();
+        tighten_as(&mut e, "admin", Some(5), None, None).unwrap();
+        let after: Delegation = e
+            .app
+            .wrap()
+            .query_wasm_smart(e.addr.clone(), &QueryMsg::Get { id: "old".into() })
+            .unwrap();
+        assert_eq!(before, after);
+        // and it can still be revoked
+        e.app
+            .execute_contract(
+                Addr::unchecked("admin"),
+                e.addr.clone(),
+                &ExecuteMsg::Revoke { id: "old".into() },
+                &[],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn legacy_state_without_a_ceilings_key_works() {
+        // State exactly as the deployed code left it: cw2 version + config, no "ceilings" key.
+        let mut deps = mock_dependencies();
+        cw2::set_contract_version(&mut deps.storage, CONTRACT_NAME, "0.0.1").unwrap();
+        CONFIG
+            .save(
+                &mut deps.storage,
+                &Config {
+                    admins: vec![Addr::unchecked("admin")],
+                },
+            )
+            .unwrap();
+        assert!(deps.storage.get(b"ceilings").is_none());
+        let q: Ceilings = cosmwasm_std::from_json(
+            query(deps.as_ref(), mock_env(), QueryMsg::Ceilings {}).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(q, Ceilings::default());
+        let env = mock_env();
+        let register = |id: &str, per_tx: u64| ExecuteMsg::Register {
+            id: id.into(),
+            agent: "agent".into(),
+            token_hash: HASH.into(),
+            caps: Caps {
+                per_tx_cents: per_tx,
+                per_period_cents: u64::MAX,
+                period_secs: 1,
+            },
+            expires: env.block.time.plus_seconds(10 * 365 * DAY),
+        };
+        execute(
+            deps.as_mut(),
+            mock_env(),
+            mock_info("admin", &[]),
+            register("a", u64::MAX),
+        )
+        .unwrap();
+        // migrate from the legacy state with the old `{}` body, then with ceilings
+        migrate(
+            deps.as_mut(),
+            mock_env(),
+            serde_json::from_str("{}").unwrap(),
+        )
+        .unwrap();
+        assert!(deps.storage.get(b"ceilings").is_none());
+        migrate(
+            deps.as_mut(),
+            mock_env(),
+            mig_msg(Some(10), Some(20), Some(30)),
+        )
+        .unwrap();
+        assert!(execute(
+            deps.as_mut(),
+            mock_env(),
+            mock_info("admin", &[]),
+            register("b", 11)
+        )
+        .is_err());
+        // the pre-existing delegation is intact
+        let d: Delegation = cosmwasm_std::from_json(
+            query(deps.as_ref(), mock_env(), QueryMsg::Get { id: "a".into() }).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(d.caps.per_tx_cents, u64::MAX);
+    }
+
+    fn mig_msg(t: Option<u64>, p: Option<u64>, l: Option<u64>) -> MigrateMsg {
+        MigrateMsg {
+            max_per_tx_cents: t,
+            max_per_period_cents: p,
+            max_lifetime_secs: l,
+        }
+    }
+
+    #[test]
+    fn the_config_query_response_is_unchanged() {
+        let mut e = setup();
+        let raw = |e: &E| -> serde_json::Value {
+            e.app
+                .wrap()
+                .query_wasm_smart(e.addr.clone(), &QueryMsg::Config {})
+                .unwrap()
+        };
+        let expected = serde_json::json!({ "admins": ["admin"] });
+        assert_eq!(raw(&e), expected);
+        migrate_with(&mut e, mig(Some(1), Some(2), Some(3))).unwrap();
+        tighten_as(&mut e, "admin", Some(1), None, None).unwrap_err();
+        assert_eq!(raw(&e), expected);
+        // the Get response shape (what the treasury reads) is unchanged too
+        reg(&mut e, "g", 1, 2, 3).unwrap();
+        let g: serde_json::Value = e
+            .app
+            .wrap()
+            .query_wasm_smart(e.addr.clone(), &QueryMsg::Get { id: "g".into() })
+            .unwrap();
+        let mut keys: Vec<_> = g.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["agent", "caps", "expires", "revoked", "token_hash"]);
+    }
+
+    #[test]
+    fn a_ceiling_that_overflows_the_clock_never_binds() {
+        let mut e = setup();
+        migrate_with(&mut e, mig(None, None, Some(u64::MAX))).unwrap();
+        reg(&mut e, "far", 1, 2, 100 * 365 * DAY).unwrap();
     }
 }

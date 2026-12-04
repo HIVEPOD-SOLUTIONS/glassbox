@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"glassbox/lib"
+	"glassbox/lib/chain"
 )
 
 // TestUpgradesSettingsAndMeIDOnTheRealChain drives, on the real wasmd 0.43 / wasmvm 1.4.1 chain,
@@ -44,12 +45,15 @@ func TestUpgradesSettingsAndMeIDOnTheRealChain(t *testing.T) {
 		}
 		dep := clientFor(t, s.c, "deployer", storeGas)
 		second := map[string]uint64{}
+		secondSHA := map[uint64]string{} // what chainctl migrate pins each code id to
 		for _, n := range []string{"anchor", "delegations", "treasury"} {
-			id, _, err := dep.StoreCode(ctx(t), workingArtifact(t, "glassbox_"+n+".wasm"))
+			wasm := workingArtifact(t, "glassbox_"+n+".wasm")
+			id, _, err := dep.StoreCode(ctx(t), wasm)
 			if err != nil {
 				t.Fatalf("second store-code %s: %v", n, err)
 			}
 			second[n] = id
+			secondSHA[id] = chain.WasmSHA256(wasm)
 			if first := s.dep.Contracts[n].CodeID; id == first {
 				t.Fatalf("%s: second store-code returned the same code id", n)
 			}
@@ -59,11 +63,11 @@ func TestUpgradesSettingsAndMeIDOnTheRealChain(t *testing.T) {
 			t.Fatal(err)
 		}
 		migrate := func(label, who, name string, codeID uint64) string {
-			return s.ok(label, who, "migrate", "--contract", s.addr(name), "--code-id", fmt.Sprint(codeID), "--msg-file", msgFile)
+			return s.ok(label, who, "migrate", "--contract", s.addr(name), "--code-id", fmt.Sprint(codeID), "--code-sha256", secondSHA[codeID], "--msg-file", msgFile)
 		}
 		migrateRefused := func(who, name string, codeID uint64, want string) {
 			t.Helper()
-			_, err := s.as(who, "migrate", "--contract", s.addr(name), "--code-id", fmt.Sprint(codeID), "--msg-file", msgFile)
+			_, err := s.as(who, "migrate", "--contract", s.addr(name), "--code-id", fmt.Sprint(codeID), "--code-sha256", secondSHA[codeID], "--msg-file", msgFile)
 			if err == nil || !strings.Contains(err.Error(), "failed in block") || !strings.Contains(err.Error(), want) {
 				t.Fatalf("migrate %s as %s: want %q, got %v", name, who, want, err)
 			}
@@ -109,7 +113,7 @@ func TestUpgradesSettingsAndMeIDOnTheRealChain(t *testing.T) {
 	t.Run("update-pausers", func(t *testing.T) {
 		s.refused("stranger", "only the admin may do this", "treasury", "update-pausers", "--add", acc["pauser2"].Addr)
 		s.refused("pauser", "only the admin may do this", "treasury", "update-pausers", "--add", acc["pauser2"].Addr)
-		s.refused("pauser2", "only the admin or a pauser may pause", "treasury", "pause")
+		s.refused("pauser2", "only the admin or a pauser may do this", "treasury", "pause")
 		s.ok("treasury update-pausers (add)", "tadmin", "treasury", "update-pausers", "--add", acc["pauser2"].Addr)
 		if c := s.tconfig(); len(c.Pausers) != 2 {
 			t.Fatalf("pausers %v", c.Pausers)
@@ -119,7 +123,7 @@ func TestUpgradesSettingsAndMeIDOnTheRealChain(t *testing.T) {
 		s.refused("pauser2", "only the admin may do this", "treasury", "unpause")
 		s.ok("", "tadmin", "treasury", "unpause")
 		s.ok("treasury update-pausers (remove)", "tadmin", "treasury", "update-pausers", "--remove", acc["pauser"].Addr)
-		s.refused("pauser", "only the admin or a pauser may pause", "treasury", "pause")
+		s.refused("pauser", "only the admin or a pauser may do this", "treasury", "pause")
 		s.refused("tadmin", "is not a pauser", "treasury", "update-pausers", "--remove", acc["stranger"].Addr)
 	})
 

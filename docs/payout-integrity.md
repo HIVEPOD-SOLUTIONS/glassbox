@@ -150,7 +150,7 @@ anything was changed. **Fixed, each with a test:**
   token, may record a gift; an administrator still can, with a reference.
 
 **Found, not fixed:**
-- Contracts, **fixed in the next treasury release (not yet deployed; the live treasury still has the old behaviour until it is migrated)**,
+- Contracts, **fixed in the treasury release deployed to the testnet on 2026-12-04 (code 68; a deployment still on an older code keeps the old behaviour until it is migrated)**,
   each with a test: a pauser can now cancel any pending change (sweep, reserve, rate, global cap, rules key, delays, ME ID policy) as well as
   pause, so a compromised admin key is no longer the only party able to stop what it proposed (a pauser still cannot unpause, propose or apply);
   a sweep is bound to the reserve it was proposed under and is refused (`SweepReserveChanged`) if the reserve changed meanwhile (a sweep
@@ -159,11 +159,11 @@ anything was changed. **Fixed, each with a test:**
   and the spend histories (treasury-wide and per delegation) are coalesced into hourly buckets, rounded up so a payment is released from a
   cap later, never earlier, so `Pay` no longer grows with the number of payments. **Remains:** the signed approval names no delegation, so
   an agent can use whichever delegation has the highest caps (binding it is impractical: the approval is signed at decision time, before a
-  delegation is chosen); `delegations` registers any caps with no delay; the CosmWasm code admin bypasses every delay by design (on the
+  delegation is chosen); `delegations` still registers caps with no delay, but the release deployed on 2026-12-04 (code 69) bounds what it accepts: ceilings on per-tx cents, per-period cents and delegation lifetime that only the code admin can set or raise (through `migrate`) and a delegations admin can only lower (`TightenCeilings`); until the code admin sets them there are none; the CosmWasm code admin bypasses every delay by design (on the
   testnet it is the multisig; keep it so); and a cw3 proposal that has passed stays executable after it expires, so close stale proposals.
-- Infra: one `agents` IAM role reads every agent token; the k8s manifests leave the per-service ServiceAccounts commented out; the Valkey and NATS
+- Infra: **now fixed in the definitions (never applied):** each agent role has its own IAM role that reads only its own token, and the internal token goes only to the intake agent; `infra/k8s/serviceaccounts.yaml` declares the per-service ServiceAccounts and the Deployments use them (see [`deploy-checklist.md`](deploy-checklist.md), which also lists `scripts/check-deploy-config.py`). **Remains:** the Valkey and NATS
   network rules allow the whole VPC CIDR; the MPESA_CALLBACK_IPS allowlist matches the connection address, which behind a proxy is the proxy's.
-- `chainctl migrate` and multisig migrate proposals do not pin the code's hash, and `multisig vote` shows the voter no message.
+- Fixed in chainctl: `chainctl migrate` and `multisig propose --migrate-contract` now require `--code-sha256` and refuse unless the chain's recorded checksum for the code id equals it; `multisig vote` and `multisig execute` now read the proposal from the multisig, print its messages (a migrate with its code id and the code's hash) and send nothing if it cannot be read.
 
 ## Raw `chainctl` commands are gated (closed)
 

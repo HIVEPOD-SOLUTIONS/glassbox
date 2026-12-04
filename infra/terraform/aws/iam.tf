@@ -8,7 +8,7 @@
 
 locals {
   # What each service may use. unwrap lists wrap keys; secrets lists keys of local.secret_arns.
-  services = {
+  base_services = {
     log = {
       sign_keys   = ["log"]
       unwrap      = []
@@ -54,13 +54,24 @@ locals {
       pubkey_keys = []
       secrets     = ["internal-token"]
     }
-    agents = {
+    # (the Python agents get one role EACH, see agent_services below)
+  }
+
+  # One role per agent role (docs/kms.md, "Python: provenance and agents"). Each reads ONLY its own
+  # agent-<role>-token, so an agent that handles applicant text (intake) cannot read the payout agent's Biscuit
+  # token. The shared internal-token goes only to roles in var.agent_internal_token_roles: of the four,
+  # only the intake agent's receipt sink calls /internal/* with it (see the variable). No KMS access.
+  # The key is agent-<role> with underscores turned into dashes (agent-payout-reader).
+  agent_services = {
+    for r in var.agent_token_roles : "agent-${replace(r, "_", "-")}" => {
       sign_keys   = []
       unwrap      = []
       pubkey_keys = []
-      secrets     = concat(["internal-token"], [for r in var.agent_token_roles : "agent-${r}-token"])
+      secrets     = concat(contains(var.agent_internal_token_roles, r) ? ["internal-token"] : [], ["agent-${r}-token"])
     }
   }
+
+  services = merge(local.base_services, local.agent_services)
 
   unwrap_statement = {
     vault        = { sid = "VaultKeyUnwrap", purpose = "vault" }

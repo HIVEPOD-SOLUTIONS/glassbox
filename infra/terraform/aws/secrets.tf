@@ -26,7 +26,7 @@ locals {
 
   secret_descriptions = merge(
     {
-      "internal-token" = "INTERNAL_TOKEN: bearer shared by the log, API, gateway, anchor and the agents (INTERNAL_TOKEN_SECRET_ID)"
+      "internal-token" = "INTERNAL_TOKEN: bearer shared by the log, API, gateway, anchor and the intake agent (INTERNAL_TOKEN_SECRET_ID)"
       "staff-token"    = "STAFF_TOKEN: the API's staff shared token (STAFF_TOKEN_SECRET_ID)"
       "database-url"   = "DATABASE_URL: PostgreSQL URL or RDS-style JSON secret for the API (DATABASE_URL_SECRET_ID)"
       "donation-token" = "DONATION_TOKEN: the only bearer that may record a gift when set, so the shared internal token cannot (DONATION_TOKEN_SECRET_ID)"

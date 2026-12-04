@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -111,6 +112,8 @@ type Node struct {
 	// QuotedSearch makes the node behave like the ME Hub's: a tx-search value must be single-quoted, and the bare form is refused with
 	// a parse error (vanilla SDK 0.47, the default here, wants the bare form and refuses the quoted one).
 	QuotedSearch bool
+	// CodeListStatus, when non-zero, makes GET /cosmwasm/wasm/v1/code (the code list) fail with this HTTP status.
+	CodeListStatus int
 	// Searches records the `events` parameter of every tx search received.
 	Searches []string
 	// ExtraEvents, when set, adds events to every accepted execute transaction (for example a
@@ -201,6 +204,14 @@ func (n *Node) SetContractInfo(address string, f ContractInfoFact) {
 	n.infos[address] = f
 }
 
+// SetCode makes the node store a code with this id and wasm sha256 (hex), as if it had been uploaded.
+func (n *Node) SetCode(id uint64, sha256Hex string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.codes[id] = codeInfo{sha: sha256Hex}
+}
+
+// SetSmart makes the node answer smart queries to contract with h.
 func (n *Node) SetSmart(contract string, h func(query []byte) ([]byte, error)) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -294,6 +305,8 @@ func (n *Node) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"params": map[string]any{
 			"code_upload_access":             map[string]any{"permission": n.UploadAccess, "addresses": append([]string{}, n.UploadAddresses...)},
 			"instantiate_default_permission": "Everybody"}})
+	case r.Method == http.MethodGet && r.URL.Path == "/cosmwasm/wasm/v1/code":
+		n.codeList(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/cosmos/bank/v1beta1/balances/") && strings.HasSuffix(r.URL.Path, "/by_denom"):
 		addr := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/cosmos/bank/v1beta1/balances/"), "/by_denom")
 		denom := r.URL.Query().Get("denom")
@@ -498,6 +511,48 @@ func (n *Node) search(w http.ResponseWriter, r *http.Request) {
 func (n *Node) txResponse(hash string, evs []event) map[string]any {
 	return map[string]any{"height": "12", "txhash": hash, "code": n.DeliverCode, "raw_log": n.DeliverLog, "gas_wanted": "300000", "gas_used": "150000",
 		"timestamp": "2026-12-01T01:02:03Z", "events": evs}
+}
+
+// codeList serves the stored codes the way wasmd does: code infos with the uploaded wasm's hash (upper-case hex) and
+// no bytes, paged by pagination.limit, pagination.reverse and pagination.key (the next code id, base64).
+func (n *Node) codeList(w http.ResponseWriter, r *http.Request) {
+	if n.CodeListStatus != 0 {
+		writeJSON(w, n.CodeListStatus, map[string]any{"code": 2, "message": "code list unavailable"})
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("pagination.limit"))
+	if limit <= 0 {
+		limit = 100
+	}
+	ids := make([]uint64, 0, len(n.codes))
+	for id := range n.codes {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	if q.Get("pagination.reverse") == "true" {
+		for i, j := 0, len(ids)-1; i < j; i, j = i+1, j-1 {
+			ids[i], ids[j] = ids[j], ids[i]
+		}
+	}
+	if k := q.Get("pagination.key"); k != "" {
+		raw, _ := base64.StdEncoding.DecodeString(k)
+		from, _ := strconv.ParseUint(string(raw), 10, 64)
+		for len(ids) > 0 && ids[0] != from {
+			ids = ids[1:]
+		}
+	}
+	var next any
+	if len(ids) > limit {
+		next = base64.StdEncoding.EncodeToString([]byte(strconv.FormatUint(ids[limit], 10)))
+		ids = ids[:limit]
+	}
+	infos := []map[string]any{}
+	for _, id := range ids {
+		infos = append(infos, map[string]any{"code_id": strconv.FormatUint(id, 10), "creator": "", "data_hash": strings.ToUpper(n.codes[id].sha),
+			"instantiate_permission": map[string]any{"permission": "Everybody", "addresses": []string{}}})
+	}
+	writeJSON(w, 200, map[string]any{"code_infos": infos, "pagination": map[string]any{"next_key": next, "total": "0"}})
 }
 
 func (n *Node) smartQuery(w http.ResponseWriter, r *http.Request) {

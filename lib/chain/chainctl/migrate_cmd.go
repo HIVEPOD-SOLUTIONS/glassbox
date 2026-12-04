@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -77,6 +78,34 @@ func readJSONFile(flagName, path string) ([]byte, error) {
 	return json.RawMessage(strings.TrimSpace(string(b))), nil
 }
 
+var sha256Hex = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+
+const codeHashHelp = "the sha256 of the wasm that code id holds, e.g. sha256sum contracts/artifacts/glassbox_treasury.wasm (store-code records it as wasm_sha256 in deployment.json)"
+
+// verifyCodeHash pins a migrate to the code the operator means: the chain's recorded checksum for the code id
+// must equal the --code-sha256 given (case-insensitively). A migrate bypasses every on-chain delay, so this runs
+// before the plan is printed and before anything is signed. It returns the plan line naming the verified hash.
+func verifyCodeHash(ctx context.Context, client *chain.Client, codeID uint64, want string) (string, error) {
+	want = strings.TrimSpace(want)
+	if want == "" {
+		return "", errors.New("--code-sha256 is required: " + codeHashHelp)
+	}
+	if !sha256Hex.MatchString(want) {
+		return "", errors.New("--code-sha256 must be 64 hex characters: " + codeHashHelp)
+	}
+	got, err := client.CodeChecksum(ctx, codeID)
+	if errors.Is(err, chain.ErrNoSuchCode) {
+		return "", fmt.Errorf("code id %d does not exist on this chain", codeID)
+	}
+	if err != nil {
+		return "", fmt.Errorf("cannot read the checksum of code id %d: %w", codeID, err)
+	}
+	if !strings.EqualFold(got, want) {
+		return "", fmt.Errorf("code id %d holds sha256 %s, not the --code-sha256 %s: refusing to migrate to other code", codeID, got, strings.ToLower(want))
+	}
+	return fmt.Sprintf("code: id %d, sha256 %s (matches --code-sha256)", codeID, got), nil
+}
+
 // runMigrate moves a contract to another stored code id.
 func runMigrate(ctx context.Context, rest []string, getenv func(string) string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("chainctl migrate", flag.ContinueOnError)
@@ -85,6 +114,7 @@ func runMigrate(ctx context.Context, rest []string, getenv func(string) string, 
 	contract := fs.String("contract", "", "address of the contract to migrate")
 	codeID := fs.Uint64("code-id", 0, "code id to migrate to (already stored on chain)")
 	msgFile := fs.String("msg-file", "", "file with the MigrateMsg JSON")
+	codeSHA := fs.String("code-sha256", "", "sha256 (64 hex) the code id must hold on chain; required")
 	yes := yesFlag(fs)
 	if err := fs.Parse(rest); err != nil {
 		return err
@@ -110,7 +140,11 @@ func runMigrate(ctx context.Context, rest []string, getenv func(string) string, 
 	if err != nil {
 		return fmt.Errorf("chain configuration: %w", err)
 	}
-	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+*contract, fmt.Sprintf("action:   migrate to code %d with %s", *codeID, msg)); err != nil {
+	codeLine, err := verifyCodeHash(ctx, client, *codeID, *codeSHA)
+	if err != nil {
+		return err
+	}
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+*contract, fmt.Sprintf("action:   migrate to code %d with %s", *codeID, msg), codeLine); err != nil {
 		return err
 	}
 	r, err := client.Migrate(ctx, *contract, *codeID, msg)

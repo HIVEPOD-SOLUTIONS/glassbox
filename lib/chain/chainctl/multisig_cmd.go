@@ -22,10 +22,12 @@ prints the transaction hash once the chain reports it included; status only read
   chainctl multisig propose --contract ADDR --execute-contract ADDR --msg-file F [--title T] [--description D]
         propose that the multisig execute F (the target contract's ExecuteMsg JSON, e.g. {"pause":{}}) on ADDR.
         Your own vote counts as a yes. Prints the hash, then proposal_id=N.
-  chainctl multisig propose --contract ADDR --migrate-contract ADDR --code-id N --msg-file F
+  chainctl multisig propose --contract ADDR --migrate-contract ADDR --code-id N --code-sha256 HEX --msg-file F
         propose that the multisig migrate ADDR to a stored code id (the multisig must be its CosmWasm admin).
+        HEX is the sha256 of that code's wasm; the chain's recorded checksum for N must equal it.
   chainctl multisig vote    --contract ADDR --proposal N --vote yes|no|abstain|veto
   chainctl multisig execute --contract ADDR --proposal N      (anyone may send it once the proposal has passed)
+        vote and execute first read the proposal from the multisig and print what it does; if it cannot be read, nothing is sent.
   chainctl multisig close   --contract ADDR --proposal N      (anyone, once an unpassed proposal has expired)
   chainctl multisig status  --contract ADDR [--proposal N]    (threshold, members and recent proposals; or one proposal and its votes)
 `
@@ -46,14 +48,15 @@ func runMultisig(ctx context.Context, args []string, getenv func(string) string,
 	contract := fs.String("contract", "", "address of the multisig (default: ME_MULTISIG_CONTRACT)")
 	yes := yesFlag(fs) // status only reads and ignores it
 	var (
-		execContract, migrateContract, msgFile, title, desc, voteStr *string
-		codeID, proposal                                             *uint64
+		execContract, migrateContract, msgFile, title, desc, voteStr, codeSHA *string
+		codeID, proposal                                                      *uint64
 	)
 	switch sub {
 	case "propose":
 		execContract = fs.String("execute-contract", "", "contract the multisig will execute the message on")
 		migrateContract = fs.String("migrate-contract", "", "contract the multisig will migrate")
 		codeID = fs.Uint64("code-id", 0, "with --migrate-contract: the code id to migrate to")
+		codeSHA = fs.String("code-sha256", "", "with --migrate-contract: sha256 (64 hex) the code id must hold on chain; required")
 		msgFile = fs.String("msg-file", "", "file with the JSON message (ExecuteMsg, or MigrateMsg with --migrate-contract)")
 		title = fs.String("title", "", "proposal title (default: names the action and the contract)")
 		desc = fs.String("description", "", "proposal description (default: the exact message)")
@@ -99,10 +102,15 @@ func runMultisig(ctx context.Context, args []string, getenv func(string) string,
 	if err := checkAddress(addr, cfg.Bech32Prefix); err != nil {
 		return fmt.Errorf("--contract: %w", err)
 	}
+	client, err := chain.NewClient(cfg)
+	if err != nil {
+		return fmt.Errorf("chain configuration: %w", err)
+	}
 	var msg []byte
+	var planLines []string // what the vote or execute is about, read from the multisig
 	switch sub {
 	case "propose":
-		msg, err = buildProposal(cfg.Bech32Prefix, *execContract, *migrateContract, *codeID, *msgFile, *title, *desc, errOut)
+		msg, err = buildProposal(ctx, client, cfg.Bech32Prefix, *execContract, *migrateContract, *codeID, *codeSHA, *msgFile, *title, *desc, errOut)
 	case "vote":
 		if *proposal == 0 {
 			return errors.New("--proposal is required (ids start at 1)")
@@ -111,12 +119,18 @@ func runMultisig(ctx context.Context, args []string, getenv func(string) string,
 		if *voteStr == "" {
 			err = errors.New("--vote is required: yes, no, abstain or veto")
 		}
+		if err == nil {
+			planLines, err = proposalPlan(ctx, client, addr, *proposal, sub)
+		}
 	case "execute", "close":
 		if *proposal == 0 {
 			return errors.New("--proposal is required (ids start at 1)")
 		}
 		if sub == "execute" {
 			msg, err = chain.MultisigExecuteMsg(*proposal)
+			if err == nil {
+				planLines, err = proposalPlan(ctx, client, addr, *proposal, sub)
+			}
 		} else {
 			msg, err = chain.MultisigCloseMsg(*proposal)
 		}
@@ -124,11 +138,8 @@ func runMultisig(ctx context.Context, args []string, getenv func(string) string,
 	if err != nil {
 		return err
 	}
-	client, err := chain.NewClient(cfg)
-	if err != nil {
-		return fmt.Errorf("chain configuration: %w", err)
-	}
-	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+addr, "action:   multisig "+sub+" "+string(msg)); err != nil {
+	lines := append([]string{"contract: " + addr, "action:   multisig " + sub + " " + string(msg)}, planLines...)
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, lines...); err != nil {
 		return err
 	}
 	r, err := client.ExecuteTx(ctx, addr, msg, nil)
@@ -144,7 +155,7 @@ func runMultisig(ctx context.Context, args []string, getenv func(string) string,
 	return nil
 }
 
-func buildProposal(prefix, execContract, migrateContract string, codeID uint64, msgFile, title, desc string, errOut io.Writer) ([]byte, error) {
+func buildProposal(ctx context.Context, client *chain.Client, prefix, execContract, migrateContract string, codeID uint64, codeSHA, msgFile, title, desc string, errOut io.Writer) ([]byte, error) {
 	if (execContract == "") == (migrateContract == "") {
 		return nil, errors.New("give exactly one of --execute-contract and --migrate-contract")
 	}
@@ -157,13 +168,16 @@ func buildProposal(prefix, execContract, migrateContract string, codeID uint64, 
 		return nil, err
 	}
 	var cosmos json.RawMessage
-	var what string
+	var what, codeLine string
 	if execContract != "" {
 		if err := checkAddress(execContract, prefix); err != nil {
 			return nil, fmt.Errorf("--execute-contract: %w", err)
 		}
 		if codeID != 0 {
 			return nil, errors.New("--code-id is only for --migrate-contract")
+		}
+		if codeSHA != "" {
+			return nil, errors.New("--code-sha256 is only for --migrate-contract")
 		}
 		if cosmos, err = chain.WasmExecuteCosmosMsg(execContract, compact.Bytes()); err != nil {
 			return nil, err
@@ -175,6 +189,9 @@ func buildProposal(prefix, execContract, migrateContract string, codeID uint64, 
 		}
 		if codeID == 0 {
 			return nil, errors.New("--code-id is required with --migrate-contract")
+		}
+		if codeLine, err = verifyCodeHash(ctx, client, codeID, codeSHA); err != nil {
+			return nil, err
 		}
 		if cosmos, err = chain.WasmMigrateCosmosMsg(migrateContract, codeID, compact.Bytes()); err != nil {
 			return nil, err
@@ -188,7 +205,52 @@ func buildProposal(prefix, execContract, migrateContract string, codeID uint64, 
 		desc = compact.String()
 	}
 	fmt.Fprintf(errOut, "proposing: %s\n  message: %s\n", what, compact.String())
+	if codeLine != "" {
+		fmt.Fprintf(errOut, "  %s\n", codeLine)
+	}
 	return chain.MultisigProposeMsg(title, desc, cosmos)
+}
+
+// proposalPlan reads proposal id from the multisig and describes it for the plan, so a voter or executor sees what the
+// multisig will do rather than only the id. A proposal that cannot be read refuses the command: nobody votes blind.
+func proposalPlan(ctx context.Context, client *chain.Client, multisig string, id uint64, sub string) ([]string, error) {
+	p, err := client.MultisigProposal(ctx, multisig, id)
+	if err != nil {
+		return nil, fmt.Errorf("multisig %s: cannot read proposal %d, so not sent: %w", sub, id, err)
+	}
+	lines := []string{fmt.Sprintf("proposal: %d %q, status %s", p.ID, p.Title, p.Status)}
+	if p.Description != "" {
+		lines = append(lines, "  description: "+p.Description)
+	}
+	for i, m := range p.Msgs {
+		n := fmt.Sprintf("  message %d: ", i+1)
+		switch m.Kind {
+		case "execute":
+			lines = append(lines, n+"execute on "+m.Contract+" with "+compactJSON(m.Msg))
+		case "migrate":
+			lines = append(lines, n+fmt.Sprintf("migrate %s to code %d with %s", m.Contract, m.CodeID, compactJSON(m.Msg)))
+			if sum, err := client.CodeChecksum(ctx, m.CodeID); err != nil {
+				lines = append(lines, fmt.Sprintf("    code: id %d, sha256 UNKNOWN (lookup failed: %v)", m.CodeID, err))
+			} else {
+				lines = append(lines, fmt.Sprintf("    code: id %d, sha256 %s", m.CodeID, sum))
+			}
+		default:
+			lines = append(lines, n+"(not decoded) "+compactJSON(m.Raw))
+		}
+	}
+	if len(p.Msgs) == 0 {
+		lines = append(lines, "  (the proposal carries no messages)")
+	}
+	return lines, nil
+}
+
+// compactJSON is b on one line; text that is not JSON is shown as it is.
+func compactJSON(b []byte) string {
+	var c bytes.Buffer
+	if json.Compact(&c, b) != nil {
+		return string(b)
+	}
+	return c.String()
 }
 
 // variantName is the name of a one-key JSON object, for the default proposal title.

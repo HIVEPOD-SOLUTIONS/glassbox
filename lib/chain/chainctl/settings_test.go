@@ -104,10 +104,12 @@ func TestMigrateCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, _, err := cl.StoreCode(context.Background(), []byte("\x00asm\x01\x00\x00\x00new"))
+	wasm := []byte("\x00asm\x01\x00\x00\x00new")
+	id, _, err := cl.StoreCode(context.Background(), wasm)
 	if err != nil {
 		t.Fatal(err)
 	}
+	sha := chain.WasmSHA256(wasm)
 	dir := t.TempDir()
 	msgFile := filepath.Join(dir, "migrate.json")
 	os.WriteFile(msgFile, []byte(" {}\n"), 0o644)
@@ -115,9 +117,12 @@ func TestMigrateCommand(t *testing.T) {
 	os.WriteFile(badFile, []byte("{nope"), 0o644)
 	before := len(r.node.Submitted())
 
-	out, errOut, err := r.run("migrate", "--contract", target, "--code-id", itoa(id), "--msg-file", msgFile)
+	out, errOut, err := r.run("migrate", "--contract", target, "--code-id", itoa(id), "--code-sha256", sha, "--msg-file", msgFile)
 	if err != nil {
 		t.Fatal(err, errOut)
+	}
+	if want := "code: id " + itoa(id) + ", sha256 " + sha + " (matches --code-sha256)"; !strings.Contains(errOut, want) {
+		t.Fatalf("plan lacks %q:\n%s", want, errOut)
 	}
 	txs := r.node.Submitted()
 	if len(txs) != before+1 {
@@ -151,13 +156,16 @@ func TestMigrateCommand(t *testing.T) {
 	if len(r.node.Submitted()) != n {
 		t.Fatal("a refused migrate was sent")
 	}
-	// a code id the chain does not have is refused by the node, with its message
-	if _, _, err := r.run("migrate", "--contract", target, "--code-id", "99", "--msg-file", msgFile); err == nil || !strings.Contains(err.Error(), "no such code") {
+	// a code id the chain does not have is refused before anything is signed
+	if _, _, err := r.run("migrate", "--contract", target, "--code-id", "99", "--code-sha256", sha, "--msg-file", msgFile); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("unknown code id: %v", err)
+	}
+	if len(r.node.Submitted()) != n {
+		t.Fatal("a migrate to an unknown code was sent")
 	}
 	// without an admin key there is nothing to sign with
 	delete(r.env, "ME_ADMIN_KEY_HEX")
-	if _, _, err := r.run("migrate", "--contract", target, "--code-id", "1", "--msg-file", msgFile); err == nil {
+	if _, _, err := r.run("migrate", "--contract", target, "--code-id", itoa(id), "--code-sha256", sha, "--msg-file", msgFile); err == nil {
 		t.Fatal("migrate without a key")
 	}
 }
@@ -180,6 +188,7 @@ func TestMultisigCommands(t *testing.T) {
 	migr := filepath.Join(dir, "migrate.json")
 	os.WriteFile(migr, []byte(`{}`), 0o644)
 
+	serveProposals(r.node, msAddr, 7, []json.RawMessage{pauseCosmosMsg(t, target)})
 	last := func() chaintest.Tx { txs := r.node.Submitted(); return txs[len(txs)-1] }
 	run := func(args ...string) string {
 		t.Helper()
@@ -227,7 +236,8 @@ func TestMultisigCommands(t *testing.T) {
 		t.Fatalf("close: %s", last().Msg)
 	}
 	// a migration proposal
-	run("multisig", "propose", "--contract", msAddr, "--migrate-contract", target, "--code-id", "3", "--msg-file", migr)
+	r.node.SetCode(3, strings.Repeat("cd", 32))
+	run("multisig", "propose", "--contract", msAddr, "--migrate-contract", target, "--code-id", "3", "--code-sha256", strings.Repeat("cd", 32), "--msg-file", migr)
 	mig, _ := chain.WasmMigrateCosmosMsg(target, 3, []byte(`{}`))
 	want, _ = chain.MultisigProposeMsg("migrate "+target+" to code 3", `{}`, mig)
 	if string(last().Msg) != string(want) {
@@ -243,7 +253,7 @@ func TestMultisigCommands(t *testing.T) {
 		"no contract":              {"multisig", "vote", "--proposal", "1", "--vote", "yes"},
 		"contract wrong hrp":       {"multisig", "vote", "--contract", "cosmos1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9", "--proposal", "1", "--vote", "yes"},
 		"propose no target":        {"multisig", "propose", "--contract", msAddr, "--msg-file", pause},
-		"propose both targets":     {"multisig", "propose", "--contract", msAddr, "--execute-contract", target, "--migrate-contract", target, "--code-id", "1", "--msg-file", pause},
+		"propose both targets":     {"multisig", "propose", "--contract", msAddr, "--execute-contract", target, "--migrate-contract", target, "--code-id", "1", "--code-sha256", strings.Repeat("cd", 32), "--msg-file", pause},
 		"propose no msg":           {"multisig", "propose", "--contract", msAddr, "--execute-contract", target},
 		"propose bad target":       {"multisig", "propose", "--contract", msAddr, "--execute-contract", "nobody", "--msg-file", pause},
 		"propose code id on exec":  {"multisig", "propose", "--contract", msAddr, "--execute-contract", target, "--code-id", "1", "--msg-file", pause},

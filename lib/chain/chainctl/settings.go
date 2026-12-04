@@ -25,7 +25,7 @@ Upgrading a contract (signs with the admin key; the sender must be the CosmWasm 
 which with a multisig deployment is the multisig itself: use "multisig propose --migrate-contract" instead):
 
   chainctl update-admin --contract ADDR --new-admin ADDR --confirm-new-admin ADDR        (irreversible: the CosmWasm admin hands the right to migrate the contract to another account, which must be a contract, normally the multisig; signed by the CURRENT CosmWasm admin)
-  chainctl migrate --contract ADDR --code-id N --msg-file F     (F: the MigrateMsg JSON, "{}" today; the code id must already be stored)
+  chainctl migrate --contract ADDR --code-id N --code-sha256 HEX --msg-file F     (F: the MigrateMsg JSON, "{}" today; the code id must already be stored and HEX, the sha256 of its wasm, must equal the checksum the chain recorded for it: a migrate bypasses every delay)
 `
 
 func init() {

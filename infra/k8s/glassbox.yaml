@@ -3,21 +3,15 @@
 # real cluster; render with `kubectl kustomize infra/k8s` and review before use.
 #
 # AWS KMS (production, see docs/kms.md): no signing key is an environment variable or a file.
-# Each of log, api, gateway and anchor runs as its own ServiceAccount, bound by IRSA to an IAM role
-# that may call kms:Sign / kms:GetPublicKey on exactly that service's keys. Placeholders only:
-#
-# apiVersion: v1
-# kind: ServiceAccount
-# metadata:
-#   name: glassbox-log        # likewise glassbox-api, glassbox-gateway, glassbox-anchor
-#   annotations:
-#     eks.amazonaws.com/role-arn: arn:aws:iam::<ACCOUNT_ID>:role/glassbox-log
-# ---
+# Each of log, api, gateway and anchor (and chainsync, in chainsync.yaml) runs as its own ServiceAccount,
+# declared in serviceaccounts.yaml and bound by IRSA to an IAM role (infra/terraform/aws, output
+# service_role_arns) that may call kms:Sign / kms:GetPublicKey on exactly that service's keys. The role ARNs
+# there are <ACCOUNT_ID> placeholders: replace them (scripts/check-deploy-config.py fails while they remain).
+# web has no ServiceAccount: it holds no AWS access.
 # Secrets Manager (GLASSBOX_SECRETS_PROVIDER=aws-secretsmanager) uses the same service accounts and roles:
 # the role's policy adds secretsmanager:GetSecretValue on that service's secrets only (infra/terraform/aws).
 # With IRSA the pod gets AWS_ROLE_ARN and AWS_WEB_IDENTITY_TOKEN_FILE injected and the AWS SDK's
-# default credential chain picks them up; set AWS_REGION in config.yaml. Uncomment the
-# `serviceAccountName` line in each Deployment below.
+# default credential chain picks them up; set AWS_REGION in config.yaml.
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -43,8 +37,8 @@ spec:
   template:
     metadata: {labels: {app: log}}
     spec:
-      # AWS KMS (production): run as the ServiceAccount whose IAM role may use this service's keys only.
-      # serviceAccountName: glassbox-log
+      # Runs as the ServiceAccount (serviceaccounts.yaml) whose IAM role may use this service's keys only.
+      serviceAccountName: glassbox-log
       # No pod calls the Kubernetes API. IRSA does not need this token: its own projected token is injected separately.
       automountServiceAccountToken: false
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
@@ -95,8 +89,8 @@ spec:
   template:
     metadata: {labels: {app: api}}
     spec:
-      # AWS KMS (production): run as the ServiceAccount whose IAM role may use this service's keys only.
-      # serviceAccountName: glassbox-api
+      # Runs as the ServiceAccount (serviceaccounts.yaml) whose IAM role may use this service's keys only.
+      serviceAccountName: glassbox-api
       # No pod calls the Kubernetes API. IRSA does not need this token: its own projected token is injected separately.
       automountServiceAccountToken: false
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
@@ -137,8 +131,8 @@ spec:
   template:
     metadata: {labels: {app: gateway}}
     spec:
-      # AWS KMS (production): run as the ServiceAccount whose IAM role may use this service's keys only.
-      # serviceAccountName: glassbox-gateway
+      # Runs as the ServiceAccount (serviceaccounts.yaml) whose IAM role may use this service's keys only.
+      serviceAccountName: glassbox-gateway
       # No pod calls the Kubernetes API. IRSA does not need this token: its own projected token is injected separately.
       automountServiceAccountToken: false
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
@@ -177,8 +171,8 @@ spec:
   template:
     metadata: {labels: {app: anchor}}
     spec:
-      # AWS KMS (production): run as the ServiceAccount whose IAM role may use this service's keys only.
-      # serviceAccountName: glassbox-anchor
+      # Runs as the ServiceAccount (serviceaccounts.yaml) whose IAM role may use this service's keys only.
+      serviceAccountName: glassbox-anchor
       # No pod calls the Kubernetes API. IRSA does not need this token: its own projected token is injected separately.
       automountServiceAccountToken: false
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: {type: RuntimeDefault}}

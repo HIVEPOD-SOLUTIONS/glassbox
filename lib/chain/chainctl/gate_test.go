@@ -2,6 +2,7 @@ package chainctl
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,13 +17,15 @@ func gatedCommands(t *testing.T, r *rig) map[string][]string {
 		t.Fatal(err)
 	}
 	target := otherAddr(t, 31)
+	r.node.SetCode(1, strings.Repeat("ab", 32))
+	serveProposals(r.node, target, 1, []json.RawMessage{pauseCosmosMsg(t, target)})
 	return map[string][]string{
 		"register-delegation": r.registerArgs(nil),
 		"revoke-delegation":   {"revoke-delegation", "--id", "dlg_1"},
 		"treasury pause":      {"treasury", "pause"},
 		"anchor":              {"anchor", "cancel-log-key"},
 		"treasury deposit":    {"treasury", "deposit", "--amount", "5", "--donation-ref", "d", "--program", "p"},
-		"migrate":             {"migrate", "--contract", target, "--code-id", "1", "--msg-file", msg},
+		"migrate":             {"migrate", "--contract", target, "--code-id", "1", "--code-sha256", strings.Repeat("ab", 32), "--msg-file", msg},
 		"multisig vote":       {"multisig", "vote", "--contract", target, "--proposal", "1", "--vote", "yes"},
 		"multisig propose":    {"multisig", "propose", "--contract", target, "--execute-contract", target, "--msg-file", msg},
 	}

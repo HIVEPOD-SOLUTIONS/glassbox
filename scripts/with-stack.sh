@@ -13,7 +13,12 @@ command -v go >/dev/null || { echo "go not found on PATH" >&2; exit 1; }
 
 work="$(mktemp -d)"
 pids=()
-cleanup() { for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; }
+# STACK_LOG_DIR=dir keeps each service's output there when the run ends, to read why a run failed.
+cleanup() {
+  for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null || true; done
+  if [ -n "${STACK_LOG_DIR:-}" ]; then mkdir -p "$STACK_LOG_DIR" && cp "$work"/*.out "$STACK_LOG_DIR"/ 2>/dev/null || true; fi
+  rm -rf "$work"
+}
 trap cleanup EXIT
 
 export DONATION_MODE=demo   # the demo funds its pool through the public donate endpoint; the API default (verified) refuses that

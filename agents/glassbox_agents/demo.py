@@ -105,6 +105,10 @@ def main() -> None:
                 break
             time.sleep(0.5)
     check(len(mine) == 1 and "tx_ref" in mine[0], f"paid, reference {mine[0].get('tx_ref', '?') if mine else '?'}")
+    for case_id, failed_check, log_index in run.refused:
+        print(f"      refused {case_id}: {failed_check} (gateway.block #{log_index})")
+    for case_id, why in run.failed:
+        print(f"      failed {case_id}: {why}")
 
     # The gateway identifies a delegation by the hash of the token's bytes.
     payout_hash = seed["payout"]["token_hash"] if seed else sha256_hex(base64.urlsafe_b64decode(payout_token.value()))

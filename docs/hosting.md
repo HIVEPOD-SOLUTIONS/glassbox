@@ -1,5 +1,7 @@
 # Hosting Glassbox in production
 
+Operator checklist of what to supply and in which order: [`deploy-checklist.md`](deploy-checklist.md).
+
 One page for the whole picture: what runs, where, in what order to stand it up, what it costs (roughly), how to back it up and
 restore it, and what is not covered.
 
@@ -54,8 +56,9 @@ Do each step to completion before the next; each one has a place to stop and che
 6. **Kubernetes** (`infra/k8s`). `aws eks update-kubeconfig`, create the namespace, install an Ingress controller (the manifest
    assumes ingress-nginx in namespace `ingress-nginx`) and cert handling, fill `config.yaml` from the `service_env` output, the
    `did:key` values (`LOG_ALLOWED_SIGNERS` as `did=type|type` bindings from the `log_allowed_signer_types` output, `LOG_SIGNER_DID`), the wrapped ciphertexts, annotate each service account with its
-   `service_role_arns` entry (chainsync's ServiceAccount is already in `chainsync.yaml`; the other four are commented in
-   `glassbox.yaml`: uncomment them and each `serviceAccountName`). Create `glassbox-secrets` from `secrets.example.yaml`'s
+   `service_role_arns` entry (the ServiceAccounts are declared in `serviceaccounts.yaml` and, for chainsync, `chainsync.yaml`, and each
+   Deployment already names its `serviceAccountName`; replace `<ACCOUNT_ID>`; then run `scripts/check-deploy-config.py`, see
+   [`deploy-checklist.md`](deploy-checklist.md)). Create `glassbox-secrets` from `secrets.example.yaml`'s
    instructions. Set the Postgres CIDR in `networkpolicy.yaml` to your `vpc_cidr`. `kubectl apply -k infra/k8s`. Leave
    `chainsync.yaml`'s `REPLACE_` values until step 8: it will crash-loop, by design, until they are real. Confirm the
    NetworkPolicies are actually enforced (see section 7) before trusting them.

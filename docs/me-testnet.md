@@ -251,6 +251,27 @@ query to the treasury (`/metaearth.kyc.Query/SubAccountDid`, code 63) and a live
 (code 64, the final source, same behaviour as 62: checked live, a payment to an address with no ME ID refused with "the recipient has no ME ID" (`072F1D86…`), a $2 payment to an ME ID holder paid (`A7AACA64…`, treasury 86,000,000 -> 84,000,000)). A sub-account is therefore refused for payouts at both layers, with the API telling the
 recipient to use their main ME address, instead of being accepted by the API and failing on chain.
 
+**Upgrade to the policy-controls release, and a live payout (2026-12-04).** Both contracts were upgraded through the 2-of-3
+multisig (the CosmWasm admin), each pinned by `--code-sha256`, one transaction at a time. Uploads need `--gas-limit 50000000 --fee 1000000`
+(100 gas per byte; 6,000,000 is refused by the preflight).
+
+| step | result | tx |
+|---|---|---|
+| store-code treasury (403,244 B, sha256 `5981f7af…`) | code 68 | `A4088ADE…` |
+| store-code delegations (sha256 `f8f9d6ab…`) | code 69 | `279EC0FC…` |
+| multisig proposal 3: migrate treasury 66 -> 68 with `{}` | proposed / voted / executed | `674009D3…` / `A38F34C8…` / `D780D1C5…` |
+| multisig proposal 4: migrate delegations 53 -> 69 with the ceilings | proposed / voted / executed | `EBE5C4E8…` / `55C27465…` / `D6163F3B…` |
+
+After the treasury migration its `config` query was byte-identical to the one recorded before (admin the multisig, delays 600 and 1800,
+`require_me_id` true, `min_kyc` 1) and its balance was unchanged at 77,630,000 umec. The delegations `ceilings` query returns
+100000 per tx, 1000000 per period, 7776000 seconds. **Live checks:** a delegation of 200,000 cents per tx was refused by the contract
+(`4F4758E8…`: `per_tx_cents 200000 exceeds the ceiling 100000`); the demo's delegation (25,000 per tx) registered (`66A8DADB…`) and a
+$40 payout was **paid through the new treasury** (`42EF80A0…`, treasury 77,630,000 -> 37,630,000 umec, recipient credited 40,000,000).
+Two earlier attempts the same day paid to the admin address, which has no ME ID, and were refused on chain with
+`the recipient has no ME ID`: the policy working, not a fault. The demo's anchor step wrote nothing new (a fresh log is smaller than the
+size the anchor already holds, 271); the anchor contract was not changed. The keys of all three multisig members are on one machine,
+so this upgrade shows the mechanism, not separation of duties.
+
 **What is and is not verified.** The protobuf encoding and the hand-written parser are checked against bytes produced by the
 real Go protobuf runtime from the published definitions (`github.com/openmetaearth/me-hub`, `proto/metaearth/did/query.proto`
 and `did.proto`, retrieved 2026-11-27), including the proto3 rule that a zero field is absent on the wire, unknown
@@ -352,7 +373,7 @@ chainctl treasury update-pausers [--add A,B] [--remove C]         # immediate: a
 chainctl treasury propose-reserve --address me1... ; apply-reserve ; cancel-reserve   # after sweep_delay_secs
 chainctl treasury propose-delays --delay-secs N --sweep-delay-secs N ; apply-delays ; cancel-delays
 chainctl treasury propose-me-id-policy --require true|false --min-kyc 0..5 ; apply-me-id-policy ; cancel-me-id-policy
-chainctl migrate --contract ADDR --code-id N --msg-file migrate.json   # upgrade; the sender must be the CosmWasm admin
+chainctl migrate --contract ADDR --code-id N --code-sha256 HEX --msg-file migrate.json   # upgrade; the sender must be the CosmWasm admin; HEX pins the code (see "Upgrading a contract")
 ```
 
 `apply-reserve`, `apply-delays` and `apply-me-id-policy` may be sent by anyone once the delay has passed, like the other `apply-*`.
@@ -368,8 +389,8 @@ Run with a MEMBER's key (`ME_ADMIN_KMS_KEY`, dev only `ME_ADMIN_KEY_HEX`). The c
 ```
 chainctl multisig status [--proposal N]                   # threshold, members, recent proposals; or one proposal and its votes
 chainctl multisig propose --execute-contract ADDR --msg-file msg.json [--title T] [--description D]   # prints the hash, then proposal_id=N
-chainctl multisig propose --migrate-contract ADDR --code-id N --msg-file migrate.json
-chainctl multisig vote --proposal N --vote yes|no|abstain|veto
+chainctl multisig propose --migrate-contract ADDR --code-id N --code-sha256 HEX --msg-file migrate.json
+chainctl multisig vote --proposal N --vote yes|no|abstain|veto   # first prints what the proposal does (its messages; a migrate with the code id and its hash); unreadable proposal = nothing sent
 chainctl multisig execute --proposal N                    # anyone, once passed
 chainctl multisig close --proposal N                      # anyone, once an unpassed proposal has expired
 ```
@@ -405,12 +426,23 @@ delegations-admin changes (`update-operators`, `update-admins`) are immediate. A
 
 **Upgrading a contract.** Anchor, delegations and treasury have a `migrate` entry point (`MigrateMsg{}`, empty today): it checks the
 contract's recorded name (so the anchor's code cannot be migrated over the treasury's state) and refuses a version lower than
-the stored one, and changes no data yet.
+the stored one, and changes no data yet, with one exception: the delegations `migrate` message (live on the testnet since 2026-12-04) can carry
+the three registration ceilings (see "Delegations ceilings" in `treasury-controls.md`). All fields are optional, `{}` changes nothing,
+and only the code admin (the multisig) can set or raise them:
+`echo '{"max_per_tx_cents":100000,"max_per_period_cents":1000000,"max_lifetime_secs":7776000}' > migrate.json` (per tx 100000 cents, per period 1000000 cents, 90 days = 7776000 seconds). A delegations admin can
+only lower them afterwards.
 
-1. Build and check the new wasm (`contracts/build.sh`), then `chainctl store-code ... --wasm new.wasm --yes`; note the new `code_id`.
-2. With a single-key admin: `echo '{}' > migrate.json; chainctl migrate --contract ME1... --code-id N --msg-file migrate.json`,
+A migrate bypasses every on-chain delay, so both migrate commands take a REQUIRED `--code-sha256`: the sha256 of the wasm you mean to
+run. Before the plan is printed or anything is signed, chainctl reads the checksum the chain recorded for code id N and refuses if the flag
+is missing, is not 64 hex characters, the code id does not exist, or the hash differs (upper or lower case both match). The plan then shows
+`code: id N, sha256 ... (matches --code-sha256)`.
+
+1. Build and check the new wasm (`contracts/build.sh`), then `chainctl store-code ... --wasm new.wasm --yes`; note the new `code_id`, and
+   the hash: `sha256sum contracts/artifacts/glassbox_treasury.wasm` (`store-code` also prints it as `wasm_sha256`, and `deploy` records it
+   in `deployment.json`).
+2. With a single-key admin: `echo '{}' > migrate.json; chainctl migrate --contract ME1... --code-id N --code-sha256 HASH --msg-file migrate.json`,
    signed by the CosmWasm admin (the deploy.json top-level `admin`), not by the contract's own admin.
-3. With a multisig (the multisig is the CosmWasm admin): `chainctl multisig propose --migrate-contract ME1... --code-id N --msg-file migrate.json`,
+3. With a multisig (the multisig is the CosmWasm admin): `chainctl multisig propose --migrate-contract ME1... --code-id N --code-sha256 HASH --msg-file migrate.json`,
    then members vote and anyone executes. Verify afterwards: `curl $R/cosmwasm/wasm/v1/contract/ME1... | jq .contract_info.code_id`.
 
 **Pause when the multisig is the admin.** A pauser (or any member who is also a pauser) pauses alone, at once:

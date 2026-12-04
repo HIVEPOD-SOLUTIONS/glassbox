@@ -52,12 +52,12 @@ output "secret_arns" {
 }
 
 output "service_role_arns" {
-  description = "IRSA role ARN per service (annotate the Kubernetes service account with eks.amazonaws.com/role-arn). Empty when oidc_provider_arn is null."
+  description = "IRSA role ARN per service, including one per agent (agent-intake, agent-payout, agent-support, agent-payout-reader) that is listed in service_accounts. Annotate the Kubernetes service account with eks.amazonaws.com/role-arn. Empty when oidc_provider_arn is null."
   value       = { for k, v in aws_iam_role.service : k => v.arn }
 }
 
 output "service_policy_arns" {
-  description = "Least-privilege IAM policy ARN per service, whether or not a role was created for it."
+  description = "Least-privilege IAM policy ARN per service (and per agent role: agent-<role>), whether or not a role was created for it."
   value       = { for k, v in aws_iam_policy.service : k => v.arn }
 }
 
@@ -118,4 +118,15 @@ output "valkey_url_secret_arn" {
 output "nats_url_secret_arn" {
   description = "Secret shell that holds NATS_URL, or null when nats_enabled is false. Terraform never sets its value."
   value       = var.nats_enabled ? aws_secretsmanager_secret.nats_url[0].arn : null
+}
+
+output "agent_env" {
+  description = "Per agent role, the environment of THAT agent only (outside this repository): its own token secret, plus INTERNAL_TOKEN_SECRET_ID only for roles in agent_internal_token_roles. Never give an agent another role's variables."
+  value = {
+    for r in var.agent_token_roles : r => merge(
+      { GLASSBOX_SECRETS_PROVIDER = "aws-secretsmanager" },
+      { "GLASSBOX_${upper(r)}_TOKEN_SECRET_ID" = aws_secretsmanager_secret.this["agent-${r}-token"].arn },
+      contains(var.agent_internal_token_roles, r) ? { INTERNAL_TOKEN_SECRET_ID = aws_secretsmanager_secret.this["internal-token"].arn } : {}
+    )
+  }
 }

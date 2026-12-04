@@ -1,6 +1,7 @@
 package chain
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -119,4 +120,91 @@ func MultisigListProposalsQuery() ([]byte, error) {
 	return variant("reverse_proposals", struct {
 		Limit uint32 `json:"limit"`
 	}{20})
+}
+
+// ProposalMsg is one message of a multisig proposal, decoded for display. Kind is "execute" or
+// "migrate" (Contract, Msg and, for a migrate, CodeID are set) or "other" for anything else, which
+// is shown through Raw, the CosmosMsg exactly as the contract returned it.
+type ProposalMsg struct {
+	Kind     string
+	Contract string
+	CodeID   uint64
+	Msg      []byte
+	Raw      json.RawMessage
+}
+
+// Proposal is a cw3 proposal: what the voters are being asked to approve.
+type Proposal struct {
+	ID          uint64
+	Title       string
+	Description string
+	Status      string
+	Msgs        []ProposalMsg
+}
+
+// ParseProposal decodes the answer to the cw3 `proposal` query. A message of a kind it does not
+// know is kept raw; an answer that is not a proposal is an error.
+func ParseProposal(raw []byte) (*Proposal, error) {
+	var r struct {
+		ID          uint64            `json:"id"`
+		Title       string            `json:"title"`
+		Description string            `json:"description"`
+		Status      string            `json:"status"`
+		Msgs        []json.RawMessage `json:"msgs"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil || r.ID == 0 {
+		return nil, fmt.Errorf("unreadable proposal: %s", trunc(raw))
+	}
+	p := &Proposal{ID: r.ID, Title: r.Title, Description: r.Description, Status: r.Status}
+	for _, m := range r.Msgs {
+		p.Msgs = append(p.Msgs, parseProposalMsg(m))
+	}
+	return p, nil
+}
+
+func parseProposalMsg(m json.RawMessage) ProposalMsg {
+	other := ProposalMsg{Kind: "other", Raw: m}
+	var w struct {
+		Wasm struct {
+			Execute *struct {
+				Contract string `json:"contract_addr"`
+				Msg      []byte `json:"msg"`
+			} `json:"execute"`
+			Migrate *struct {
+				Contract string `json:"contract_addr"`
+				CodeID   uint64 `json:"new_code_id"`
+				Msg      []byte `json:"msg"`
+			} `json:"migrate"`
+		} `json:"wasm"`
+	}
+	if json.Unmarshal(m, &w) != nil {
+		return other
+	}
+	switch {
+	case w.Wasm.Execute != nil && w.Wasm.Migrate == nil:
+		return ProposalMsg{Kind: "execute", Contract: w.Wasm.Execute.Contract, Msg: w.Wasm.Execute.Msg, Raw: m}
+	case w.Wasm.Migrate != nil && w.Wasm.Execute == nil:
+		return ProposalMsg{Kind: "migrate", Contract: w.Wasm.Migrate.Contract, CodeID: w.Wasm.Migrate.CodeID, Msg: w.Wasm.Migrate.Msg, Raw: m}
+	}
+	return other
+}
+
+// MultisigProposal reads and decodes one proposal of the multisig contract.
+func (c *Client) MultisigProposal(ctx context.Context, multisig string, id uint64) (*Proposal, error) {
+	q, err := MultisigProposalQuery(id)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := c.SmartQuery(ctx, multisig, q)
+	if err != nil {
+		return nil, err
+	}
+	p, err := ParseProposal(raw)
+	if err != nil {
+		return nil, err
+	}
+	if p.ID != id {
+		return nil, fmt.Errorf("asked for proposal %d, the contract answered with %d", id, p.ID)
+	}
+	return p, nil
 }

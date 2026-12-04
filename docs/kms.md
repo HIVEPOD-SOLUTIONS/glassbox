@@ -226,8 +226,8 @@ sign, `GET /checkpoint` answers `503` and appends keep working.
 
 ## Least-privilege IAM
 
-Each service runs under its own role (on EKS: its own ServiceAccount with IRSA; commented examples are in
-`infra/k8s/glassbox.yaml`). A service's role may call `kms:Sign` and `kms:GetPublicKey` on exactly its
+Each service runs under its own role (on EKS: its own ServiceAccount with IRSA, declared in
+`infra/k8s/serviceaccounts.yaml`). A service's role may call `kms:Sign` and `kms:GetPublicKey` on exactly its
 keys and nothing else: no `kms:*`, no `Encrypt`, no `Create*`, `Schedule*`, `Disable*`, `PutKeyPolicy` or
 `Tag*`. `Resource` is the key ARN (an alias in the API call is fine; the permission is checked against the
 key). `kms:GetPublicKey` is needed once at start.
@@ -267,8 +267,8 @@ pinned to its encryption context so a blob wrapped for one purpose cannot be unw
 ```
 
 With Secrets Manager, each service role also gets one statement `secretsmanager:GetSecretValue` on exactly that service's secrets
-(log, gateway, anchor: `INTERNAL_TOKEN`; api: `INTERNAL_TOKEN`, `STAFF_TOKEN`, `DATABASE_URL`; the Python agents: the internal
-token and their bearer tokens) and nothing else: no `PutSecretValue`, no `ListSecrets`, no wildcard. The secrets use the
+(log, gateway, anchor: `INTERNAL_TOKEN`; api: `INTERNAL_TOKEN`, `STAFF_TOKEN`, `DATABASE_URL`; each Python agent role has its own role: its own bearer token only, plus the internal
+token for the intake agent alone, whose receipt sink calls `/internal/*`; the payout agent never reads it) and nothing else: no `PutSecretValue`, no `ListSecrets`, no wildcard. The secrets use the
 AWS-managed key, so no `kms:Decrypt` is needed for them. `infra/terraform/aws` writes all of these policies.
 
 The services never need `kms:GenerateDataKey`. That belongs to the human who runs the one-time wrap, with
@@ -682,7 +682,7 @@ implemented: the vault holds a single key.
   Ed25519 keys available in the chosen region, quota behaviour and latency.
 - The SDK request format was checked against a local HTTP stand-in, not against AWS.
 - IAM and key policies above are written from the documentation and were not applied anywhere.
-- IRSA wiring in `infra/k8s` is commented examples only. `infra/terraform/aws` is formatted but was never validated, planned or applied.
+- IRSA wiring in `infra/k8s` is declared (`serviceaccounts.yaml`) but was never applied. `infra/terraform/aws` is formatted and passes `terraform validate`, but was never planned or applied.
 - Secrets Manager: the Go adapter was checked against a local HTTP stand-in (request and response shape of
   `GetSecretValue`), not against AWS; rotation behaviour (the AWSCURRENT stage, the refresh timings above) was tested with an
   in-memory fake. The Python KMS and Secrets Manager adapters were tested with boto3-shaped stubs; boto3 was not installed or called.
