@@ -450,13 +450,14 @@ fn size_limit() {
 fn checksums_file_matches() {
     let Some(files) = load() else { return };
     use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
     let sums = std::fs::read_to_string(artifacts_dir().join("checksums.txt"))
         .expect("artifacts/checksums.txt (written by build.sh)");
     for (name, bytes) in files {
-        let hex: String = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let hex = Sha256::digest(&bytes).iter().fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        });
         let want = format!("{hex}  {name}.wasm");
         assert!(
             sums.lines().any(|l| l == want),
