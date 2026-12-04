@@ -1,0 +1,66 @@
+# One-VM demo deployment: the four Go services, the web app and Caddy (automatic HTTPS), against an external Postgres
+# (for example Aiven). Dev keys and demo donations: for demos only, never real money. See deploy/README.md.
+#
+#   cd deploy && cp vm.env.example .env.vm && edit .env.vm && docker compose -f docker-compose.vm.yml --env-file .env.vm up -d --build
+#
+# Only Caddy publishes ports (80, 443). The services talk to each other on the compose network.
+name: glassbox-vm
+
+x-service: &service
+  env_file: [.env.vm]
+  restart: unless-stopped
+
+services:
+  log:
+    <<: *service
+    build: { context: .., dockerfile: services/log/Dockerfile }
+    volumes: [logdata:/data]
+    environment: { LOG_DATA_DIR: /data }
+
+  api:
+    <<: *service
+    build: { context: .., dockerfile: services/api/Dockerfile }
+    depends_on: [log]
+
+  gateway:
+    <<: *service
+    build: { context: .., dockerfile: services/gateway/Dockerfile }
+    depends_on: [log]
+
+  anchor:
+    <<: *service
+    build: { context: .., dockerfile: services/anchor/Dockerfile }
+    volumes: [anchordata:/data]
+    environment: { ANCHOR_DATA_DIR: /data }
+    depends_on: [log]
+
+  web:
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+      args:
+        # Where the visitor's browser reaches the API, log and anchor: the public hostnames Caddy serves.
+        NEXT_PUBLIC_API_URL: https://api.${DOMAIN}
+        NEXT_PUBLIC_LOG_URL: https://log.${DOMAIN}
+        NEXT_PUBLIC_ANCHOR_URL: https://anchor.${DOMAIN}
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:8080
+      LOG_URL: http://log:8081
+      GATEWAY_URL: http://gateway:8082
+    depends_on: [api, log, gateway]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN}" }
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on: [web, api, log, anchor]
+
+volumes:
+  logdata:
+  anchordata:
+  caddydata:

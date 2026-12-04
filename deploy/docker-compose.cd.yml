@@ -1,0 +1,55 @@
+# Server-side compose for CI/CD: pulls prebuilt images from Docker Hub (built by .github/workflows/deploy.yml) instead of
+# building. Same services as docker-compose.vm.yml. Run by the workflow with IMAGE_PREFIX and TAG set and --env-file .env.vm.
+name: glassbox-vm
+
+x-service: &service
+  env_file: [.env.vm]
+  restart: unless-stopped
+
+services:
+  log:
+    <<: *service
+    image: ${IMAGE_PREFIX}/glassbox-log:${TAG:-latest}
+    volumes: [logdata:/data]
+    environment: { LOG_DATA_DIR: /data }
+
+  api:
+    <<: *service
+    image: ${IMAGE_PREFIX}/glassbox-api:${TAG:-latest}
+    depends_on: [log]
+
+  gateway:
+    <<: *service
+    image: ${IMAGE_PREFIX}/glassbox-gateway:${TAG:-latest}
+    depends_on: [log]
+
+  anchor:
+    <<: *service
+    image: ${IMAGE_PREFIX}/glassbox-anchor:${TAG:-latest}
+    volumes: [anchordata:/data]
+    environment: { ANCHOR_DATA_DIR: /data }
+    depends_on: [log]
+
+  web:
+    image: ${IMAGE_PREFIX}/glassbox-web:${TAG:-latest}
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:8080
+      LOG_URL: http://log:8081
+      GATEWAY_URL: http://gateway:8082
+    depends_on: [api, log, gateway]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN}" }
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on: [web, api, log, anchor]
+
+volumes:
+  logdata:
+  anchordata:
+  caddydata:

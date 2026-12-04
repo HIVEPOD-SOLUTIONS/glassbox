@@ -1,0 +1,141 @@
+name: deploy
+
+# CD: once the "ci" workflow passes on main, build the five images, push them to Docker Hub tagged with the commit sha,
+# and roll them out to the VM over SSH (deploy/docker-compose.cd.yml). Secrets and variables: deploy/README.md.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: Build & push ${{ matrix.name }}
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: log, file: services/log/Dockerfile }
+          - { name: api, file: services/api/Dockerfile }
+          - { name: gateway, file: services/gateway/Dockerfile }
+          - { name: anchor, file: services/anchor/Dockerfile }
+          - { name: web, file: web/Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # The web image bakes the public URLs in at build time (where the visitor's browser reaches the API, log and anchor).
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          push: true
+          tags: |
+            ${{ secrets.DOCKER_USERNAME }}/glassbox-${{ matrix.name }}:${{ github.event.workflow_run.head_sha || github.sha }}
+            ${{ secrets.DOCKER_USERNAME }}/glassbox-${{ matrix.name }}:latest
+          build-args: |
+            ${{ matrix.name == 'web' && format('NEXT_PUBLIC_API_URL=https://api.{0}', vars.DOMAIN) || '' }}
+            ${{ matrix.name == 'web' && format('NEXT_PUBLIC_LOG_URL=https://log.{0}', vars.DOMAIN) || '' }}
+            ${{ matrix.name == 'web' && format('NEXT_PUBLIC_ANCHOR_URL=https://anchor.{0}', vars.DOMAIN) || '' }}
+          cache-from: type=gha,scope=glassbox-${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=glassbox-${{ matrix.name }}
+
+  deploy:
+    name: Deploy to the VM
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_PREFIX: ${{ secrets.DOCKER_USERNAME }}
+      TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Copy compose files to the server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USERNAME }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          source: deploy/docker-compose.cd.yml,deploy/Caddyfile
+          target: glassbox
+          strip_components: 1
+
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USERNAME }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          envs: IMAGE_PREFIX,TAG,DOCKER_USERNAME,DOCKER_PASSWORD
+          script: |
+            set -e
+            echo "=== Deployment started: $(date -u '+%Y-%m-%d %H:%M:%S UTC') (tag $TAG) ==="
+
+            cd "$HOME/glassbox"
+            if [ ! -f .env.vm ]; then
+              echo "ERROR: missing $HOME/glassbox/.env.vm (copy deploy/vm.env.example there and fill it in)"
+              exit 1
+            fi
+            DOMAIN="$(grep -E '^DOMAIN=' .env.vm | head -1 | cut -d= -f2-)"
+            export IMAGE_PREFIX TAG DOMAIN
+            COMPOSE="docker compose -f docker-compose.cd.yml --env-file .env.vm"
+
+            echo "$DOCKER_PASSWORD" | docker login -u "$DOCKER_USERNAME" --password-stdin
+            $COMPOSE pull
+            $COMPOSE up -d --remove-orphans
+
+            echo "Waiting for the API to answer through Caddy (max 2 min)..."
+            for i in $(seq 1 24); do
+              if curl -fsS "https://api.${DOMAIN}/healthz" >/dev/null 2>&1; then
+                echo "API healthy after $((i * 5))s"
+                break
+              fi
+              if [ "$i" -eq 24 ]; then
+                echo "ERROR: API did not become healthy in 120s"
+                $COMPOSE logs --tail 100
+                exit 1
+              fi
+              sleep 5
+            done
+
+            docker image prune -f
+            $COMPOSE ps
+            echo "=== Deployment complete: $(date -u '+%Y-%m-%d %H:%M:%S UTC') ==="
+
+      - name: Post-deploy health check
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USERNAME }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            set -e
+            cd "$HOME/glassbox"
+            DOMAIN="$(grep -E '^DOMAIN=' .env.vm | head -1 | cut -d= -f2-)"
+            for url in "https://${DOMAIN}/" "https://api.${DOMAIN}/healthz" "https://log.${DOMAIN}/healthz"; do
+              curl -fsS "$url" >/dev/null && echo "OK   $url" || { echo "FAIL $url"; exit 1; }
+            done
+            echo "All services healthy."

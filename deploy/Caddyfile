@@ -1,0 +1,13 @@
+# {$DOMAIN} is set in the compose file. Caddy gets and renews the certificates itself (ports 80 and 443 must be open).
+{$DOMAIN} {
+	reverse_proxy web:3000
+}
+api.{$DOMAIN} {
+	reverse_proxy api:8080
+}
+log.{$DOMAIN} {
+	reverse_proxy log:8081
+}
+anchor.{$DOMAIN} {
+	reverse_proxy anchor:8083
+}
