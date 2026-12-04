@@ -24,6 +24,10 @@ if [ "$bg_have" != "$bg_want" ]; then
   exit 1
 fi
 
+# One codegen unit: with the default 16 the order in which units are merged can vary from run to run, which swapped two
+# branches in delegation_bg.wasm between two CI builds of the same commit (same size, 10 bytes moved).
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+
 # Strip machine-specific paths out of the binary (panic messages and the like).
 export RUSTFLAGS="--remap-path-prefix=$root=/glassbox --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$(rustc --print sysroot)=/rustc"
 
