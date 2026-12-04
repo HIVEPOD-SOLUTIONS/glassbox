@@ -8,6 +8,7 @@
 *.pem
 *.hex
 secrets/
+!/lib/secrets/
 
 # Go
 /bin/
