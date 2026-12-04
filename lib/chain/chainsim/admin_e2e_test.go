@@ -256,7 +256,7 @@ func TestAdminControlsOnTheRealChain(t *testing.T) {
 	})
 
 	t.Run("pause blocks Pay and unpause restores it; only the admin may unpause", func(t *testing.T) {
-		refused("stranger", "only the admin or a pauser may pause", "treasury", "pause")
+		refused("stranger", "only the admin or a pauser may do this", "treasury", "pause")
 		refused("stranger", "only the admin may do this", "treasury", "unpause")
 		h := ok("treasury pause (by a pauser)", "pauser", "treasury", "pause")
 		if string(cfgField("paused")) != "true" {
@@ -374,7 +374,8 @@ func TestAdminControlsOnTheRealChain(t *testing.T) {
 	})
 
 	t.Run("treasury-wide cap spans delegations, then the rolling window releases it", func(t *testing.T) {
-		c.Advance(secs(window + 60)) // everything paid so far leaves the window
+		// everything paid so far leaves the window (spend times round up to the next hour: SPEND_BUCKET_SECS)
+		c.Advance(secs(window + 3600 + 60))
 		payOK("", "g1", 500, "dlg_1")
 		payOK("", "g2", 500, "dlg_2") // 100000 cents in the window
 		// dlg_2 has room under its own caps (50000 of 100000 used), but the treasury would reach 130000
@@ -388,7 +389,8 @@ func TestAdminControlsOnTheRealChain(t *testing.T) {
 		if gs.Spent != capCents {
 			t.Fatalf("global_spent %d", gs.Spent)
 		}
-		c.Advance(secs(window + 60))
+		// plus the contract's one-hour spend bucket
+		c.Advance(secs(window + 3600 + 60))
 		payOK("", "g4", 300, "dlg_2") // the window rolled
 		json.Unmarshal(status()["global_spent"], &gs)
 		if gs.Spent != 30000 {
@@ -450,7 +452,7 @@ func TestAdminControlsOnTheRealChain(t *testing.T) {
 		if v, _ := getTx(t, c, h).Attr("wasm-glassbox_admin", "previous_admin"); v != acc["tadmin"].Addr {
 			t.Fatalf("previous_admin %q", v)
 		}
-		refused("tadmin", "only the admin or a pauser may pause", "treasury", "pause")
+		refused("tadmin", "only the admin or a pauser may do this", "treasury", "pause")
 		refused("tadmin", "only the admin may do this", "treasury", "unpause")
 		ok("", "newadmin", "treasury", "pause")
 		ok("", "newadmin", "treasury", "unpause")
