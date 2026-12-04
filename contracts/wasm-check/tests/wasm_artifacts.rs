@@ -454,10 +454,12 @@ fn checksums_file_matches() {
     let sums = std::fs::read_to_string(artifacts_dir().join("checksums.txt"))
         .expect("artifacts/checksums.txt (written by build.sh)");
     for (name, bytes) in files {
-        let hex = Sha256::digest(&bytes).iter().fold(String::new(), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        });
+        let hex = Sha256::digest(&bytes)
+            .iter()
+            .fold(String::new(), |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            });
         let want = format!("{hex}  {name}.wasm");
         assert!(
             sums.lines().any(|l| l == want),
