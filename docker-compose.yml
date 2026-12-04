@@ -27,7 +27,9 @@ services:
     command: ["-js"]
     ports: ["127.0.0.1:4222:4222", "127.0.0.1:8222:8222"]
 
+  # Not used by any service today (the log is a local file). Start it with: docker compose --profile s3 up -d minio
   minio:
+    profiles: [s3]
     image: minio/minio
     command: server /data --console-address :9001
     environment:
@@ -44,7 +46,7 @@ services:
     ports: ["127.0.0.1:8081:8081"]
     volumes: [logdata:/data]
     environment: { LOG_DATA_DIR: /data }
-    depends_on: [minio, nats]
+    depends_on: [nats]
 
   api:
     build:
