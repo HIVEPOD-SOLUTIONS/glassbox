@@ -66,6 +66,16 @@ jobs:
             echo "::error::The committed WASM bindings are stale. Run 'make wasm' (see scripts/wasm.sh) and commit the result."
             exit 1
           fi
+      # When the check fails, keep what CI built: download it from the run page to commit it, or to diff it against a local build.
+      - name: Upload the rebuilt bindings
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-bindings
+          path: |
+            web/src/verifier-wasm
+            web/src/delegation-wasm
+            web/src/attest-wasm
 
   # CosmWasm contracts: their own workspace, tested in-process, then built exactly as the chain's VM
   # needs them. The ME Hub runs wasmvm 1.4.1, whose validator rejects the bulk-memory instructions that
