@@ -28,6 +28,8 @@ cd "$root/web"
 # The browser-facing URLs are baked in at build time.
 export NEXT_PUBLIC_API_URL="$API_URL" NEXT_PUBLIC_LOG_URL="$LOG_URL" NEXT_PUBLIC_ANCHOR_URL="http://localhost:${ANCHOR_ADDR##*:}"
 npm run build
+# The production build is served over plain http://localhost here, where WebKit refuses to store the Secure staff cookies.
+export STAFF_COOKIE_SECURE=0
 # Launch next directly: going through npx would leave the server running when the wrapper is killed.
 "$root/web/node_modules/.bin/next" start -p "$web_port" >"$work/web.out" 2>&1 &
 web=$!
