@@ -62,3 +62,7 @@ web/playwright-report/
 # testnet deployment inputs and results (addresses and local key paths); keep them out of commits
 /deploy.json
 /lib/deployment*.json
+
+# Personal notes and grant planning: never committed
+private/
+Glassbox-GSMA-Innovation-Fund-notes.pdf
