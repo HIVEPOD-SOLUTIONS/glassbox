@@ -14,9 +14,9 @@
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use biscuit_auth::builder::{BlockBuilder, Check};
+use biscuit_auth::builder::{AuthorizerBuilder, BlockBuilder, Check, Fact};
 use biscuit_auth::error::{self, FailedCheck as BiscuitFailedCheck, Logic};
-use biscuit_auth::macros::{authorizer, check, fact, policy, rule};
+use biscuit_auth::macros::{check, fact, policy, rule};
 use biscuit_auth::{AuthorizerLimits, Biscuit, UnverifiedBiscuit};
 use sha2::{Digest, Sha256};
 
@@ -202,6 +202,41 @@ pub fn tool_right(tool: &str) -> Result<(&str, &str), Error> {
     }
 }
 
+// The `fact!`, `check!` and `authorizer!` macros keep their parameters in a `HashMap` while they expand, so with two or more
+// parameters the order of the generated binding code changes from build to build (the wasm bindings must be byte-for-byte
+// reproducible). These build the same facts and check from the same Datalog text, binding the parameters in a fixed order.
+
+/// `right(server, op)`: one tool a delegation allows.
+fn right_fact(server: &str, op: &str) -> Result<Fact, error::Token> {
+    let mut f = Fact::try_from("right({server}, {op})")?;
+    f.set("server", server)?;
+    f.set("op", op)?;
+    Ok(f)
+}
+
+/// `operation(server, op)`: the tool a request is calling.
+fn operation_fact(server: &str, op: &str) -> Result<Fact, error::Token> {
+    let mut f = Fact::try_from("operation({server}, {op})")?;
+    f.set("server", server)?;
+    f.set("op", op)?;
+    Ok(f)
+}
+
+/// `time(now)`: the moment a request is judged at.
+fn time_fact(now: SystemTime) -> Result<Fact, error::Token> {
+    let mut f = Fact::try_from("time({now})")?;
+    f.set("now", now)?;
+    Ok(f)
+}
+
+/// `check if operation(server, op)`: restricts a token to one tool.
+fn operation_check(server: &str, op: &str) -> Result<Check, error::Token> {
+    let mut c = Check::try_from("check if operation({server}, {op})")?;
+    c.set("server", server)?;
+    c.set("op", op)?;
+    Ok(c)
+}
+
 /// `sha256:<hex>` of the token bytes: the revocation id used by the gateway's revocation set.
 pub fn token_hash(token: &[u8]) -> String {
     let h = Sha256::digest(token);
@@ -268,7 +303,7 @@ pub fn issue(
     b = b.fact(fact!("agent({agent_did})"))?;
     for tool in &caps.tools {
         let (server, op) = tool_right(tool)?;
-        b = b.fact(fact!("right({server}, {op})"))?;
+        b = b.fact(right_fact(server, op)?)?;
     }
     b = b.check(check!("check if time($t), $t <= {expiry}"))?;
     if caps.money() {
@@ -336,7 +371,10 @@ const ATTEMPTS: usize = 3;
 
 fn run(tok: &Biscuit, server: &str, op: &str, req: &Request) -> Result<Verdict, error::Token> {
     let now = req.now;
-    let mut az = authorizer!(r#"time({now}); operation({server}, {op});"#).set_limits(limits());
+    let mut az = AuthorizerBuilder::new()
+        .fact(time_fact(now)?)?
+        .fact(operation_fact(server, op)?)?
+        .set_limits(limits());
     if let Some(a) = req.amount_cents {
         az = az.fact(fact!("amount_cents({a})"))?;
     }
@@ -430,7 +468,7 @@ pub fn attenuate(token: &[u8], a: &Attenuation) -> Result<Vec<u8>, Error> {
     }
     if let Some(tool) = &a.only_tool {
         let (server, op) = tool_right(tool)?;
-        checks.push(check!("check if operation({server}, {op})"));
+        checks.push(operation_check(server, op)?);
     }
     attenuate_with_checks(token, checks)
 }
