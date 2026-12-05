@@ -1,0 +1,2 @@
+DM Sans (Colophon Foundry, Jonny Pinhorn, Indian Type Foundry) and Space Mono (Colophon Foundry) are licensed under the
+SIL Open Font License, Version 1.1: https://openfontlicense.org. Files were taken from the builds Next.js made from Google Fonts.

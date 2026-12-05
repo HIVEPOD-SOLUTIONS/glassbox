@@ -1,12 +1,9 @@
 import type { ReactNode } from "react";
 import type { Metadata, Viewport } from "next";
-import { DM_Sans, Space_Mono } from "next/font/google";
+import "./fonts.css";
 import "./globals.css";
 import { Shell } from "@/components/shell";
 import { Footer } from "@/components/footer";
-
-const sans = DM_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-dm-sans", display: "swap" });
-const mono = Space_Mono({ subsets: ["latin"], weight: ["400", "700"], variable: "--font-space-mono", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Glassbox",
@@ -20,7 +17,12 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+    <html lang="en">
+      <head>
+        {["dm-sans-latin", "space-mono-400-latin", "space-mono-700-latin"].map((f) => (
+          <link key={f} rel="preload" as="font" type="font/woff2" href={`/fonts/${f}.woff2`} crossOrigin="anonymous" />
+        ))}
+      </head>
       <body>
         <Shell>
           {children}
