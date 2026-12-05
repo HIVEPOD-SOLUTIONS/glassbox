@@ -110,6 +110,13 @@ jobs:
                 grep -qE "^$k=.+" .env.vm || missing="$missing $k"
               done
             fi
+            # Every service needs a signing key: either the demo switch or real keys.
+            if ! grep -qE '^GLASSBOX_DEV_KEYS=1$' .env.vm && ! grep -qE '^GLASSBOX_(KEY_PROVIDER|LOG_KEY)=.+' .env.vm; then
+              missing="$missing GLASSBOX_DEV_KEYS(=1, exactly)"
+            fi
+            if grep -q $'\r' .env.vm; then
+              missing="$missing (the file has Windows line endings: run sed -i 's/\\r$//' .env.vm)"
+            fi
             if [ -n "$missing" ]; then
               echo "ERROR: $HOME/glassbox/.env.vm has no value for:$missing"
               echo "Rebuild it from deploy/vm.env.example (step C in the deploy notes), not from a local .env."
