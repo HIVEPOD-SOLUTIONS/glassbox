@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Glassbox Mobile Design System</title>
+<style>
+@font-face{font-family:"DM Sans";font-weight:400 700;font-style:normal;src:url("../../web/public/fonts/dm-sans-latin.woff2") format("woff2");}
+@font-face{font-family:"Space Mono";font-weight:400;font-style:normal;src:url("../../web/public/fonts/space-mono-400-latin.woff2") format("woff2");}
+@font-face{font-family:"Space Mono";font-weight:700;font-style:normal;src:url("../../web/public/fonts/space-mono-700-latin.woff2") format("woff2");}
+
+:root{
+  --blue:#0a0ae8;--blue-deep:#0000cc;--blue-light:#8c8cff;--blue-bright:#5a5aff;
+  --sage:#8fae82;--gold:#c9a84c;--amber:#e8a838;--red:#e05252;
+  --bg0:#0f100d;--bg1:#1b1c19;--bg2:#252620;--bg3:#2e2f2a;
+  --tx0:#f2f0e8;--tx1:#a7a79a;--tx2:#6b6b62;
+  --bd:rgba(242,240,232,.1);
+  --sans:"DM Sans",system-ui,sans-serif;--mono:"Space Mono",ui-monospace,monospace;
+}
+@page{size:210mm 297mm;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg0);color:var(--tx0);font-family:var(--sans);font-size:11.5px;line-height:1.55;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{width:210mm;height:297mm;padding:15mm 15mm 13mm;position:relative;overflow:hidden;page-break-after:always;background:var(--bg0)}
+.page:last-child{page-break-after:auto}
+h1,h2,h3,p{margin:0}
+.label{font-family:var(--mono);font-size:8.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--tx1)}
+.mono{font-family:var(--mono)}
+.running{position:absolute;left:15mm;right:15mm;bottom:7mm;display:flex;justify-content:space-between;color:var(--tx2);font-family:var(--mono);font-size:8px;letter-spacing:.1em;text-transform:uppercase}
+.ph{display:flex;align-items:baseline;gap:10px;margin-bottom:4px}
+.ph .n{font-family:var(--mono);color:var(--blue-light);font-size:11px}
+.ph h2{font-size:25px;letter-spacing:-.03em;line-height:1.15}
+.lead{color:var(--tx1);font-size:12.5px;max-width:150mm;margin:4px 0 14px}
+h3{font-size:13px;letter-spacing:-.01em;margin:14px 0 6px}
+.sub{font-family:var(--mono);font-size:8.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--tx1);margin:16px 0 7px;display:flex;align-items:center;gap:8px}
+.sub::after{content:"";flex:1;height:1px;background:var(--bd)}
+.panel{background:var(--bg1);border:1px solid var(--bd);border-radius:14px;padding:12px 14px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.small{color:var(--tx1);font-size:10.5px;line-height:1.5}
+table{width:100%;border-collapse:collapse;font-size:10.5px}
+th{text-align:left;font-family:var(--mono);font-weight:400;font-size:8px;letter-spacing:.12em;text-transform:uppercase;color:var(--tx1);padding:5px 8px 5px 0;border-bottom:1px solid var(--bd)}
+td{padding:6px 8px 6px 0;border-bottom:1px solid var(--bd);vertical-align:top}
+tr:last-child td{border-bottom:0}
+code,.code{font-family:var(--mono);font-size:9.5px}
+pre.code{margin:0;padding:10px 12px;background:#0a0b08;border:1px solid var(--bd);border-radius:10px;line-height:1.55;white-space:pre-wrap;color:var(--tx0)}
+.k{color:var(--blue-light)}.s{color:var(--sage)}.g{color:var(--gold)}.c{color:var(--tx2)}
+ul.tight{margin:0;padding-left:15px}ul.tight li{margin:2px 0;color:var(--tx1)}ul.tight li b{color:var(--tx0);font-weight:600}
+.do,.dont{border-radius:12px;padding:10px 12px;border:1px solid}
+.do{border-color:rgba(143,174,130,.3);background:rgba(143,174,130,.07)}
+.dont{border-color:rgba(224,82,82,.35);background:rgba(224,82,82,.07)}
+.do b{color:var(--sage)}.dont b{color:var(--red)}
+
+/* swatches */
+.sw{border-radius:12px;overflow:hidden;border:1px solid var(--bd);background:var(--bg1)}
+.sw i{display:block;height:44px}
+.sw div{padding:6px 9px}
+.sw b{display:block;font-size:10.5px}
+.sw span{font-family:var(--mono);font-size:8.5px;color:var(--tx1);display:block;line-height:1.45}
+
+/* components, same CSS as the web app */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:48px;padding:0 20px;border-radius:12px;border:1px solid transparent;font:600 14px var(--sans);white-space:nowrap}
+.btn-primary{background:var(--blue);color:#fff}
+.btn-primary.pressed{background:var(--blue-deep);transform:scale(.98)}
+.btn-secondary{background:var(--bg2);border-color:var(--bd);color:var(--tx0)}
+.btn-ghost{background:transparent;border-color:var(--bd);color:var(--tx1)}
+.btn-danger{background:rgba(224,82,82,.14);color:var(--red);border-color:rgba(224,82,82,.35)}
+.btn-compact{min-height:44px;padding:0 14px;font-size:13px}
+.btn.disabled{opacity:.45}
+.text-action{font:600 14px var(--sans);color:var(--blue-light)}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid var(--bd);background:var(--bg2);font-size:12px;font-weight:600;color:var(--tx1)}
+.b-ok{color:var(--sage);border-color:rgba(143,174,130,.25);background:rgba(143,174,130,.1)}
+.b-warn{color:var(--amber);border-color:rgba(232,168,56,.35);background:rgba(232,168,56,.1)}
+.b-bad{color:var(--red);border-color:rgba(224,82,82,.35);background:rgba(224,82,82,.1)}
+.b-blue{color:var(--blue-light);border-color:rgba(10,10,232,.5);background:rgba(10,10,232,.14)}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600}
+.input{display:flex;align-items:center;min-height:48px;padding:0 12px;border-radius:10px;border:1px solid var(--bd);background:var(--bg2);font-size:15px}
+.input.focus{border-color:rgba(10,10,232,.7);box-shadow:0 0 0 3px rgba(10,10,232,.18)}
+.input.err{border-color:rgba(224,82,82,.6)}
+.input.ph-t{color:var(--tx2)}
+.seg{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:999px;border:1px solid var(--bd);color:var(--tx1);font-size:13px;font-weight:600}
+.seg.on{background:rgba(10,10,232,.16);border-color:rgba(10,10,232,.5);color:#fff}
+.notice{display:flex;gap:10px;padding:12px 14px;border-radius:14px;border:1px solid rgba(10,10,232,.45);background:linear-gradient(135deg,rgba(10,10,232,.14),var(--bg1) 60%);font-size:13px;line-height:1.5}
+.bar{height:6px;border-radius:4px;background:var(--bg3);overflow:hidden}.bar>span{display:block;height:100%;background:var(--sage);border-radius:4px}
+.skel{height:12px;border-radius:12px;background:linear-gradient(90deg,var(--bg2) 25%,var(--bg3) 50%,var(--bg2) 75%)}
+.hash{font-family:var(--mono);font-size:12px;line-height:1.6;overflow-wrap:anywhere;padding:12px 14px;border-radius:10px;border:1px solid var(--bd);background:var(--bg0)}
+.rowx{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--bd)}
+.rowx:first-child{border-top:0}
+.rowx .t{font-size:14px;font-weight:600;letter-spacing:-.01em}
+.rowx .v{font-family:var(--mono);font-weight:700;font-size:14px;white-space:nowrap}
+
+/* phone frame */
+.phone{width:232px;height:470px;border-radius:30px;border:6px solid #000;outline:1px solid var(--bd);background:var(--bg0);position:relative;overflow:hidden;font-size:12px;flex:none}
+.phone .sb{height:22px;display:flex;justify-content:space-between;padding:6px 16px 0;font-family:var(--mono);font-size:8px;color:var(--tx1)}
+.phone .body{padding:8px 14px;display:flex;flex-direction:column;gap:12px}
+.phone .tabs{position:absolute;left:0;right:0;bottom:0;height:54px;background:var(--bg1);border-top:1px solid var(--bd);display:flex;justify-content:space-around;align-items:center;font-size:8.5px;color:var(--tx1)}
+.phone .tabs div{display:flex;flex-direction:column;align-items:center;gap:3px;width:20%}
+.phone .tabs i{width:16px;height:16px;border-radius:5px;border:1.5px solid currentColor;display:block}
+.phone .tabs .on{color:#fff}.phone .tabs .on i{background:var(--blue);border-color:var(--blue)}
+.phone .hero-amt{font-family:var(--mono);font-weight:700;font-size:34px;letter-spacing:-.02em;line-height:1.15}
+.phone .hero-amt em{font-style:normal;font-size:21px;color:var(--tx1)}
+.phone .pn{background:var(--bg1);border:1px solid var(--bd);border-radius:14px;padding:10px 12px}
+.phone .btn{min-height:44px;font-size:12.5px;padding:0 12px}
+.cap{margin-top:8px;text-align:center;color:var(--tx1);font-size:10px}
+.cap b{color:var(--tx0);display:block;font-size:11px}
+.spec{position:relative}
+.dim{font-family:var(--mono);font-size:8px;color:var(--blue-light)}
+.cover{display:flex;flex-direction:column;justify-content:space-between;background:radial-gradient(120% 70% at 85% 0%,rgba(10,10,232,.35),transparent 60%),var(--bg0)}
+</style>
+</head>
+<body>
+
+<!-- ============ 0 COVER ============ -->
+<section class="page cover">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <div style="display:flex;align-items:center;gap:10px">
+      <div style="width:32px;height:32px;border-radius:9px;background:var(--blue);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px">G</div>
+      <b style="font-size:16px;letter-spacing:-.02em">Glassbox</b>
+    </div>
+    <span class="label">Version 1.0 &nbsp;·&nbsp; Mobile</span>
+  </div>
+  <div>
+    <p class="label" style="color:var(--blue-light)">Design system</p>
+    <h1 style="font-size:58px;line-height:1.02;letter-spacing:-.045em;margin:10px 0 18px;max-width:150mm">Glassbox<br>for mobile.</h1>
+    <p style="font-size:15px;color:var(--tx1);max-width:125mm">Tokens, components, screens and rules for building the Glassbox iOS and Android apps, taken from the shipping web app so the three surfaces look and behave as one product.</p>
+    <div style="display:flex;gap:10px;margin-top:26px;flex-wrap:wrap">
+      <span class="badge b-blue">Dark only</span><span class="badge">DM Sans + Space Mono</span><span class="badge">One blue accent</span><span class="badge b-ok">Colour carries meaning</span>
+    </div>
+  </div>
+  <div style="display:flex;justify-content:space-between;align-items:flex-end">
+    <div class="small" style="max-width:100mm">Source of truth for values: <code>web/src/app/globals.css</code>. Where this document adapts the web (touch sizes, tab bar), it says so.</div>
+    <div style="display:flex;gap:6px">
+      <i style="width:30px;height:30px;border-radius:8px;background:var(--bg1);border:1px solid var(--bd)"></i><i style="width:30px;height:30px;border-radius:8px;background:var(--blue)"></i><i style="width:30px;height:30px;border-radius:8px;background:var(--sage)"></i><i style="width:30px;height:30px;border-radius:8px;background:var(--gold)"></i><i style="width:30px;height:30px;border-radius:8px;background:var(--amber)"></i><i style="width:30px;height:30px;border-radius:8px;background:var(--red)"></i>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 1 PRINCIPLES ============ -->
+<section class="page">
+  <div class="ph"><span class="n">01</span><h2>Principles</h2></div>
+  <p class="lead">Glassbox is a charity platform where every decision can be checked. The interface has one job: make evidence easy to see and hard to misread.</p>
+  <div class="grid2">
+    <div class="panel"><b>Calm and plain</b><p class="small" style="margin-top:4px">People use the app when they give money or need help. No decoration, no urgency tricks. Short words, one primary action per screen.</p></div>
+    <div class="panel"><b>Evidence is first-class</b><p class="small" style="margin-top:4px">Hashes, signatures and receipts are shown in Space Mono, can be copied, and say whether they were verified on the device.</p></div>
+    <div class="panel"><b>Colour carries meaning</b><p class="small" style="margin-top:4px">Sage is done or verified, amber needs attention, red is stopped or refused, blue is the single action colour. Never decorative, never alone.</p></div>
+    <div class="panel"><b>Depth from surface, not shadow</b><p class="small" style="margin-top:4px">Four stacked greys and a 10% border separate layers. No drop shadows. The only glow is the focus ring.</p></div>
+    <div class="panel"><b>Say what you verified</b><p class="small" style="margin-top:4px">A green tick appears only after the app checked the proof itself. If it could not check, it says "Not verified" in amber, never a silent green.</p></div>
+    <div class="panel"><b>Works for everyone</b><p class="small" style="margin-top:4px">Dark theme with tested contrast, 44–48 pt touch targets, system text scaling, reduced motion, status always a word plus an icon.</p></div>
+  </div>
+
+  <div class="sub">Voice</div>
+  <div class="grid2">
+    <div class="do"><b>Write like this</b>
+      <ul class="tight"><li>“$25.00 paid out to a verified recipient.”</li><li>“The log is not reachable right now.”</li><li>“Signed by Programme lead · Rule v1.”</li></ul></div>
+    <div class="dont"><b>Not like this</b>
+      <ul class="tight"><li>“Amazing! You’re changing lives!”</li><li>“Oops, something went wrong 😬”</li><li>“Trustless AI-powered blockchain giving.”</li></ul></div>
+  </div>
+  <div class="sub">Platform stance</div>
+  <ul class="tight">
+    <li><b>Dark only.</b> The web app ships one theme. Mobile does the same: force dark on both platforms (<code>UIUserInterfaceStyle = Dark</code>, a dark-only Android theme) and set status and navigation bars to match <code>bg-0</code>.</li>
+    <li><b>Native navigation, shared look.</b> Use the platform’s back gesture and sheets; style them with these tokens. Do not mimic web sidebars on a phone.</li>
+    <li><b>Same words as the web.</b> Screen names and labels come from the web app (Home, Find help, Donate, Apply, Track, Ledger, Verify…) so support and docs stay consistent.</li>
+  </ul>
+  <div class="running"><span>Glassbox mobile design system</span><span>01</span></div>
+</section>
+
+<!-- ============ 2 COLOUR ============ -->
+<section class="page">
+  <div class="ph"><span class="n">02</span><h2>Colour</h2></div>
+  <p class="lead">One accent, four surfaces, three semantic colours, plus gold for chain and anchor details.</p>
+  <div class="sub">Surfaces and text</div>
+  <div class="grid4">
+    <div class="sw"><i style="background:#0f100d;border-bottom:1px solid var(--bd)"></i><div><b>bg-0 · Canvas</b><span>#0F100D</span><span>Screen background, code wells</span></div></div>
+    <div class="sw"><i style="background:#1b1c19"></i><div><b>bg-1 · Card</b><span>#1B1C19</span><span>Panels, tab bar, sheets</span></div></div>
+    <div class="sw"><i style="background:#252620"></i><div><b>bg-2 · Raised</b><span>#252620</span><span>Inputs, secondary buttons</span></div></div>
+    <div class="sw"><i style="background:#2e2f2a"></i><div><b>bg-3 · Track</b><span>#2E2F2A</span><span>Progress track, avatars</span></div></div>
+    <div class="sw"><i style="background:#f2f0e8"></i><div><b>tx-0 · Primary</b><span>#F2F0E8</span><span>Headings, values</span></div></div>
+    <div class="sw"><i style="background:#a7a79a"></i><div><b>tx-1 · Secondary</b><span>#A7A79A</span><span>Body support, labels</span></div></div>
+    <div class="sw"><i style="background:#6b6b62"></i><div><b>tx-2 · Hint</b><span>#6B6B62</span><span>Placeholders, disabled only</span></div></div>
+    <div class="sw"><i style="background:rgba(242,240,232,.1);border-bottom:1px solid var(--bd)"></i><div><b>border</b><span>tx-0 @ 10%</span><span>All hairlines and card edges</span></div></div>
+  </div>
+  <div class="sub">Accent and meaning</div>
+  <div class="grid4">
+    <div class="sw"><i style="background:#0a0ae8"></i><div><b>blue · Action</b><span>#0A0AE8</span><span>Primary button, selected, focus</span></div></div>
+    <div class="sw"><i style="background:#0000cc"></i><div><b>blue-deep · Pressed</b><span>#0000CC</span><span>Pressed state of blue</span></div></div>
+    <div class="sw"><i style="background:#8c8cff"></i><div><b>blue-light · Link</b><span>#8C8CFF</span><span>Text links, blue icons and text</span></div></div>
+    <div class="sw"><i style="background:#5a5aff"></i><div><b>blue-bright</b><span>#5A5AFF</span><span>Charts, large accents only</span></div></div>
+    <div class="sw"><i style="background:#8fae82"></i><div><b>sage · Done</b><span>#8FAE82</span><span>Verified, paid, success</span></div></div>
+    <div class="sw"><i style="background:#e8a838"></i><div><b>amber · Attention</b><span>#E8A838</span><span>Pending, unverified, review</span></div></div>
+    <div class="sw"><i style="background:#e05252"></i><div><b>red · Stopped</b><span>#E05252</span><span>Refused, failed, destructive</span></div></div>
+    <div class="sw"><i style="background:#c9a84c"></i><div><b>gold · Chain</b><span>#C9A84C</span><span>Anchors and chain references</span></div></div>
+  </div>
+  <div class="sub">Contrast on the surfaces (WCAG 2.x, computed from the hex values)</div>
+  <table>
+    <tr><th>Colour</th><th>on bg-0</th><th>on bg-1</th><th>on bg-2</th><th>Use as text</th></tr>
+    <tr><td>tx-0</td><td>16.7</td><td>15.0</td><td>13.4</td><td class="s">Yes, everywhere</td></tr>
+    <tr><td>tx-1</td><td>7.9</td><td>7.0</td><td>6.3</td><td class="s">Yes</td></tr>
+    <tr><td>tx-2</td><td>3.5</td><td>3.2</td><td>2.8</td><td class="g">Placeholders and disabled only</td></tr>
+    <tr><td>blue-light</td><td>6.6</td><td>6.0</td><td>5.3</td><td class="s">Yes (links)</td></tr>
+    <tr><td>sage / gold / amber</td><td>7.8 / 8.4 / 9.2</td><td>7.0 / 7.5 / 8.2</td><td>6.2 / 6.7 / 7.3</td><td class="s">Yes</td></tr>
+    <tr><td>red</td><td>5.0</td><td>4.5</td><td>4.0</td><td class="g">On bg-0 and bg-1; on bg-2 use 16 pt+ or semibold with an icon</td></tr>
+    <tr><td>blue (#0A0AE8)</td><td>2.0</td><td>1.8</td><td>1.6</td><td style="color:var(--red)">Never as text or icon on dark; fills only</td></tr>
+    <tr><td>white on blue / blue-deep</td><td colspan="3">9.5 / 11.2</td><td class="s">Button labels</td></tr>
+  </table>
+  <div class="grid2" style="margin-top:12px">
+    <div class="do"><b>Do</b><ul class="tight"><li>Pair every colour state with a word and icon.</li><li>Use blue-light, not blue, for blue text and icons.</li><li>Tint chips with the colour at 10% fill and 25–35% border.</li></ul></div>
+    <div class="dont"><b>Don’t</b><ul class="tight"><li>Add a second accent colour or gradients beyond the notice.</li><li>Use red for anything that isn’t a stop or a failure.</li><li>Use tx-2 for information the user must read.</li></ul></div>
+  </div>
+  <div class="running"><span>Glassbox mobile design system</span><span>02</span></div>
+</section>
+
+<!-- ============ 3 TYPE ============ -->
+<section class="page">
+  <div class="ph"><span class="n">03</span><h2>Typography</h2></div>
+  <p class="lead">DM Sans for reading, Space Mono for anything that is data or evidence. Ship both as bundled fonts; they are already self-hosted in <code>web/public/fonts</code> (SIL OFL).</p>
+  <div class="grid2" style="margin-bottom:6px">
+    <div class="panel"><p class="label">DM Sans · 400–700 (variable)</p><p style="font-size:34px;letter-spacing:-.03em;font-weight:700;margin-top:4px">Aa Gg 123</p><p class="small">Headings, body, buttons, labels in sentences.</p></div>
+    <div class="panel"><p class="label">Space Mono · 400, 700</p><p class="mono" style="font-size:30px;letter-spacing:-.02em;font-weight:700;margin-top:6px">$1,250.00</p><p class="small">Amounts, hashes, IDs, timestamps, small caps labels.</p></div>
+  </div>
+  <div class="sub">Scale (points on iOS, sp on Android; the web uses the same pixel values)</div>
+  <table>
+    <tr><th style="width:26%">Role</th><th>Sample</th><th style="width:30%">Spec</th></tr>
+    <tr><td>Hero amount</td><td><span class="mono" style="font-size:40px;font-weight:700;letter-spacing:-.02em;line-height:1.1">$12,480<span style="font-size:26px;color:var(--tx1)">.00</span></span></td><td class="code">Mono 700 · 44/1.2 (36 on ≤360 pt) · −2%</td></tr>
+    <tr><td>Page heading</td><td><span style="font-size:24px;font-weight:700;letter-spacing:-.03em">Find help near you</span></td><td class="code">Sans 700 · 24/1.2 · −3%</td></tr>
+    <tr><td>Section heading</td><td><span style="font-size:17px;font-weight:600;letter-spacing:-.02em">Recent records</span></td><td class="code">Sans 600 · 17/1.3 · −2%</td></tr>
+    <tr><td>Body / support</td><td><span style="font-size:15px;color:var(--tx1)">AI only reads the application. A signed rule decides.</span></td><td class="code">Sans 400 · 15/1.65 · tx-1</td></tr>
+    <tr><td>Row title</td><td><span style="font-size:14px;font-weight:600">Emergency rent, v1</span></td><td class="code">Sans 600 · 14/1.5 · −1%</td></tr>
+    <tr><td>Small</td><td><span style="font-size:14px;color:var(--tx1)">Checked on this device just now.</span></td><td class="code">Sans 400 · 14/1.55 · tx-1</td></tr>
+    <tr><td>Caption</td><td><span style="font-size:13px;color:var(--tx1)">$25.00 paid out so far.</span></td><td class="code">Sans 400 · 13/1.5 · tx-1</td></tr>
+    <tr><td>Row value</td><td><span class="mono" style="font-size:14px;font-weight:700">$100.00</span></td><td class="code">Mono 700 · 14/1.5 · −2% · tabular</td></tr>
+    <tr><td>Evidence</td><td><span class="mono" style="font-size:12px">sha256:9f2c…e41a</span></td><td class="code">Mono 400 · 12/1.5 · wrap anywhere</td></tr>
+    <tr><td>Label</td><td><span class="label" style="font-size:11px">Donated so far</span></td><td class="code">Mono 400 · 11/1.5 · +12% · UPPER</td></tr>
+    <tr><td>Button</td><td><span style="font-size:14px;font-weight:600">Donate</span></td><td class="code">Sans 600 · 14 (13 compact)</td></tr>
+  </table>
+  <div class="sub">Rules</div>
+  <ul class="tight">
+    <li><b>Tabular figures</b> for every number that can change or line up (<code>fontVariant: ["tabular-nums"]</code> in React Native, <code>.monospacedDigit()</code> in SwiftUI, <code>fontFeatureSettings: "tnum"</code> in Android/Compose).</li>
+    <li><b>Dynamic type:</b> honour system text scale up to 200%. Layouts reflow; the hero amount is the one item that may shrink to fit one line (min 28).</li>
+    <li><b>Long evidence</b> (hashes, DIDs) wraps anywhere and is tappable to copy. Never truncate with an ellipsis in the middle without a “Show full” control.</li>
+    <li><b>Money</b> is shown with a currency sign, thousands separators and two decimals; cents are the smaller grey fraction only in the hero amount.</li>
+  </ul>
+  <div class="running"><span>Glassbox mobile design system</span><span>03</span></div>
+</section>
+
+<!-- ============ 4 LAYOUT & MOTION ============ -->
+<section class="page">
+  <div class="ph"><span class="n">04</span><h2>Space, shape and motion</h2></div>
+  <p class="lead">A 4-point grid, generous corners, no shadows, and slow, small movement.</p>
+  <div class="grid2">
+    <div>
+      <div class="sub" style="margin-top:0">Spacing scale</div>
+      <table>
+        <tr><td class="code">4</td><td><i style="display:block;height:8px;width:4px;background:var(--blue-light);border-radius:2px"></i></td><td class="small">Icon and text gap</td></tr>
+        <tr><td class="code">8</td><td><i style="display:block;height:8px;width:8px;background:var(--blue-light);border-radius:2px"></i></td><td class="small">Within a group</td></tr>
+        <tr><td class="code">12</td><td><i style="display:block;height:8px;width:12px;background:var(--blue-light);border-radius:2px"></i></td><td class="small">Between related blocks</td></tr>
+        <tr><td class="code">16</td><td><i style="display:block;height:8px;width:16px;background:var(--blue-light);border-radius:2px"></i></td><td class="small"><b style="color:var(--tx0)">Screen side padding</b></td></tr>
+        <tr><td class="code">20</td><td><i style="display:block;height:8px;width:20px;background:var(--blue-light);border-radius:2px"></i></td><td class="small">Card padding</td></tr>
+        <tr><td class="code">24</td><td><i style="display:block;height:8px;width:24px;background:var(--blue-light);border-radius:2px"></i></td><td class="small">Between sections</td></tr>
+        <tr><td class="code">32</td><td><i style="display:block;height:8px;width:32px;background:var(--blue-light);border-radius:2px"></i></td><td class="small">Major breaks</td></tr>
+      </table>
+    </div>
+    <div>
+      <div class="sub" style="margin-top:0">Radii</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+        <div class="panel" style="padding:8px"><i style="display:block;height:34px;background:var(--bg3);border-radius:8px"></i><p class="code" style="margin-top:4px">8 · sm</p></div>
+        <div class="panel" style="padding:8px"><i style="display:block;height:34px;background:var(--bg3);border-radius:10px"></i><p class="code" style="margin-top:4px">10 · inputs</p></div>
+        <div class="panel" style="padding:8px"><i style="display:block;height:34px;background:var(--bg3);border-radius:12px"></i><p class="code" style="margin-top:4px">12 · buttons</p></div>
+        <div class="panel" style="padding:8px"><i style="display:block;height:34px;background:var(--bg3);border-radius:14px"></i><p class="code" style="margin-top:4px">14 · notice</p></div>
+        <div class="panel" style="padding:8px"><i style="display:block;height:34px;background:var(--bg3);border-radius:16px"></i><p class="code" style="margin-top:4px">16 · cards</p></div>
+        <div class="panel" style="padding:8px"><i style="display:block;height:34px;background:var(--bg3);border-radius:24px"></i><p class="code" style="margin-top:4px">24 · sheets</p></div>
+      </div>
+      <p class="small" style="margin-top:6px">Pills (chips, badges, segments) use full rounding. Use continuous corners on iOS (<code>.continuous</code>).</p>
+      <div class="sub">Elevation</div>
+      <p class="small">None. Layer with bg-0 → bg-1 → bg-2 → bg-3 and a 1 px border at 10%. Bottom sheets sit on bg-1 with a bg-0 scrim at 60%. The focus ring is a 3 px blue glow at 18% around a 70% blue border.</p>
+    </div>
+  </div>
+
+  <div class="sub">Screen layout</div>
+  <div style="display:flex;gap:22px;align-items:flex-start">
+    <div class="phone spec" style="height:360px">
+      <div class="sb"><span>9:41</span><span>●●●</span></div>
+      <div class="body" style="padding:0 16px;gap:8px">
+        <div style="height:30px;border:1px dashed var(--blue-light);border-radius:6px;display:flex;align-items:center;padding:0 8px" class="dim">Top bar · 44–56 pt</div>
+        <div style="height:60px;border:1px dashed var(--blue-light);border-radius:6px;padding:8px" class="dim">Hero / heading<br>24 below</div>
+        <div style="height:80px;border:1px dashed var(--blue-light);border-radius:14px;padding:8px" class="dim">Card · padding 20 · radius 16</div>
+        <div style="height:60px;border:1px dashed var(--blue-light);border-radius:14px;padding:8px" class="dim">Card · gap 12</div>
+      </div>
+      <div class="tabs" style="height:46px"><span class="dim" style="font-size:8px">Tab bar · 49 pt + safe area</span></div>
+    </div>
+    <ul class="tight" style="flex:1">
+      <li><b>Side padding 16</b> on phones, 24 from 600 pt wide, content max width 576 (the web’s reading column) centred on tablets.</li>
+      <li><b>Safe areas:</b> content scrolls under the status bar and above the home indicator; the tab bar extends into the bottom inset.</li>
+      <li><b>One column.</b> Two-column grids from the web collapse to one on phones; use two columns only for paired actions (Donate / Find help) and stats.</li>
+      <li><b>Lists, not tables.</b> Web tables become stacked rows: title and value on one line, meta below. Horizontal scroll is a last resort and only for hashes.</li>
+      <li><b>Thumb zone:</b> primary action sits in the bottom third, either inline or pinned above the keyboard.</li>
+      <li><b>Page entrance:</b> content rises 10 pt and fades over 400–520 ms, once, on first show.</li>
+    </ul>
+  </div>
+
+  <div class="sub">Motion</div>
+  <table>
+    <tr><th>Token</th><th>Duration</th><th>Curve</th><th>Use</th></tr>
+    <tr><td class="code">instant</td><td class="code">80 ms</td><td class="code">linear</td><td>Press scale back to 0.98</td></tr>
+    <tr><td class="code">fast</td><td class="code">150 ms</td><td class="code">ease-out</td><td>Colour fades, link opacity</td></tr>
+    <tr><td class="code">standard</td><td class="code">250 ms</td><td class="code">ease-out</td><td>Selection, focus ring, chip fill</td></tr>
+    <tr><td class="code">slow</td><td class="code">400 ms</td><td class="code">ease-out</td><td>Sheets, entrance rise</td></tr>
+    <tr><td class="code">calm</td><td colspan="2" class="code">cubic-bezier(.22,.61,.36,1)</td><td>Entrance and large movement</td></tr>
+  </table>
+  <p class="small" style="margin-top:6px">Buttons scale to 0.98 when pressed (the web also lifts 1 px on hover; skip that on touch). Skeletons shimmer for 1.6 s. With <i>Reduce Motion</i> on, remove all movement and keep only opacity changes.</p>
+  <div class="running"><span>Glassbox mobile design system</span><span>04</span></div>
+</section>
+
+<!-- ============ 5 CONTROLS ============ -->
+<section class="page">
+  <div class="ph"><span class="n">05</span><h2>Controls</h2></div>
+  <p class="lead">Buttons, links, fields and filters. Touch sizes are larger than the web’s 40 px: 48 pt for standard, 44 pt for compact, never below.</p>
+
+  <div class="sub">Buttons</div>
+  <div class="panel" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+    <span class="btn btn-primary">Donate</span>
+    <span class="btn btn-primary pressed">Pressed</span>
+    <span class="btn btn-secondary">Find help</span>
+    <span class="btn btn-ghost">Cancel</span>
+    <span class="btn btn-danger">Refuse payout</span>
+    <span class="btn btn-primary disabled">Disabled</span>
+    <span class="btn btn-primary btn-compact">Compact</span>
+    <span class="text-action">Browse the ledger ›</span>
+  </div>
+  <table style="margin-top:6px">
+    <tr><th>Variant</th><th>Fill</th><th>Label</th><th>Use</th></tr>
+    <tr><td>Primary</td><td class="code">blue; pressed blue-deep</td><td>#FFFFFF</td><td>The one main action on a screen</td></tr>
+    <tr><td>Secondary</td><td class="code">bg-2 + border</td><td>tx-0</td><td>Equal-weight alternative</td></tr>
+    <tr><td>Ghost</td><td class="code">transparent + border</td><td>tx-1</td><td>Cancel, back, low emphasis</td></tr>
+    <tr><td>Danger</td><td class="code">red 14% + border 35%</td><td>red</td><td>Destructive or refusing actions, with a confirm step</td></tr>
+    <tr><td>Text action</td><td class="code">none</td><td>blue-light, 600</td><td>Navigation links; 44 pt min height</td></tr>
+  </table>
+  <p class="small" style="margin-top:4px">Radius 12, horizontal padding 16–20, label 14/600. Disabled is 45% opacity and not tappable. While busy: 75% opacity, a 13 pt spinner before the label, no double submit. Full-width on forms; side by side (1:1, gap 12) for Donate / Find help.</p>
+
+  <div class="sub">Fields</div>
+  <div class="grid2">
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div><p class="label" style="margin-bottom:5px">Amount (USD)</p><div class="input ph-t mono">0.00</div></div>
+      <div><p class="label" style="margin-bottom:5px">Full name · focused</p><div class="input focus">Amina Okoye</div></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div><p class="label" style="margin-bottom:5px">Phone number · error</p><div class="input err">+254 7</div><p class="st" style="color:var(--red);margin-top:6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>Enter a full phone number.</p></div>
+    </div>
+  </div>
+  <p class="small" style="margin-top:6px">Height 48, radius 10, bg-2 fill, 1 px border; label above in mono caps (11); error message under the field with an icon and red text. Use the right keyboard (<code>decimal-pad</code>, <code>phone-pad</code>, <code>email-address</code>), autofill hints, and do not clear a field on error.</p>
+
+  <div class="sub">Segments (filters and choices)</div>
+  <div class="panel" style="display:flex;gap:8px;flex-wrap:wrap"><span class="seg on">All</span><span class="seg">Donations</span><span class="seg">Payouts</span><span class="seg">Rules</span><span class="seg">Anchors</span></div>
+  <p class="small" style="margin-top:4px">Pill, 44 pt high, selected = blue 16% fill, blue 50% border, white label. Wrap to a second line or scroll horizontally with a peeking edge. Expose the pressed state to accessibility.</p>
+  <div class="running"><span>Glassbox mobile design system</span><span>05</span></div>
+</section>
+
+<!-- ============ 6 DISPLAY ============ -->
+<section class="page">
+  <div class="ph"><span class="n">06</span><h2>Cards, status and feedback</h2></div>
+  <p class="lead">Content sits in bg-1 cards with a hairline border. State is always a word and an icon, with colour as reinforcement.</p>
+  <div class="grid2">
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px"><b style="font-size:17px;letter-spacing:-.02em">Recent records</b><span class="text-action" style="font-size:13px;min-height:0">View all</span></div>
+      <div class="rowx"><div><p class="t">Donation received</p><p class="small">Today · 09:41 · entry 214</p></div><p class="v">+$25.00</p></div>
+      <div class="rowx"><div><p class="t">Payout approved</p><p class="small">Today · 09:44 · entry 215</p></div><p class="v">−$100.00</p></div>
+      <div class="rowx"><div><p class="t">Checkpoint anchored</p><p class="small">Today · 10:00 · entry 216</p></div><span class="badge b-blue">Anchored</span></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div class="panel"><p class="label">Panel · padding 20 · radius 16</p><p class="small" style="margin-top:4px">Use <b style="color:var(--tx0)">panel-tight</b> (12 × 20) for single-line list items. Rows are separated by a 1 px border, 12–14 pt vertical padding, a title on the left, a mono value on the right.</p></div>
+      <div class="notice"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--blue-light)" stroke-width="2" style="flex:none;margin-top:3px"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.5"/></svg><span>The AI read your application. The <b>signed rule</b> made the decision.</span></div>
+    </div>
+  </div>
+
+  <div class="sub">Status and badges</div>
+  <div class="grid2">
+    <div class="panel" style="display:flex;flex-direction:column;gap:9px">
+      <span class="st" style="color:var(--sage)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Verified on this device</span>
+      <span class="st" style="color:var(--amber)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>Waiting for review</span>
+      <span class="st" style="color:var(--red)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg>Refused by the gateway</span>
+      <span class="st" style="color:var(--tx1)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="8"/></svg>Not started</span>
+    </div>
+    <div class="panel" style="display:flex;gap:8px;flex-wrap:wrap;align-content:flex-start">
+      <span class="badge">Draft</span><span class="badge b-ok">Paid</span><span class="badge b-warn">Pending</span><span class="badge b-bad">Blocked</span><span class="badge b-blue">Anchored</span>
+    </div>
+  </div>
+  <p class="small" style="margin-top:4px">Badge: 12/600, 2×10 padding, pill. Status line: 13/600, 14 pt icon + 6 gap. Sage = done, amber = needs attention, red = stopped, grey = neutral, blue = chain/system information.</p>
+
+  <div class="sub">Progress, loading, empty and error</div>
+  <div class="grid3">
+    <div class="panel"><p class="label">Progress</p><div class="rowx" style="padding:8px 0 4px;border:0"><span class="small">Pool used</span><span class="mono" style="font-size:11px">62%</span></div><div class="bar"><span style="width:62%"></span></div><p class="small" style="margin-top:6px">6 pt track, sage fill, 4 pt radius.</p></div>
+    <div class="panel"><p class="label">Loading</p><div class="skel" style="margin:10px 0 6px;width:80%"></div><div class="skel" style="width:55%;margin-bottom:6px"></div><div class="skel" style="width:70%"></div><p class="small" style="margin-top:8px">Skeleton rows for lists; a 13 pt spinner inside buttons.</p></div>
+    <div class="panel"><p class="label">Empty / error</p><p style="margin-top:8px;font-size:14px;font-weight:600">No records yet.</p><p class="small">Say what is missing and what to do. For failures: <span style="color:var(--tx0)">“The log is not reachable right now.”</span> plus a Try again text action.</p></div>
+  </div>
+
+  <div class="sub">Feedback rules</div>
+  <ul class="tight">
+    <li><b>Toasts</b> are bg-2 pills with a status icon and word, 4 s, bottom above the tab bar. Errors that block a form stay inline instead.</li>
+    <li><b>Confirm</b> any action that moves money or cannot be undone with a bottom sheet that restates the amount and recipient; the confirm button is Danger or Primary, never both.</li>
+    <li><b>Pull to refresh</b> on every list that reads the log or the pool; show “Updated just now” in caption text.</li>
+  </ul>
+  <div class="running"><span>Glassbox mobile design system</span><span>06</span></div>
+</section>
+
+<!-- ============ 7 EVIDENCE ============ -->
+<section class="page">
+  <div class="ph"><span class="n">07</span><h2>Evidence components</h2></div>
+  <p class="lead">What makes Glassbox different from a normal charity app. The web already verifies proofs in the browser with WASM; the mobile app should check them on the device and say so.</p>
+
+  <div class="grid2">
+    <div>
+      <div class="sub" style="margin-top:0">Hash or signature block</div>
+      <div class="hash">sha256:9f2c1a7de0b34a55c6e8<br>41a0d7b92f3e6a118c05b7d4</div>
+      <div style="display:flex;gap:8px;margin-top:8px"><span class="btn btn-secondary btn-compact">Copy</span><span class="btn btn-ghost btn-compact">Show full</span></div>
+      <p class="small" style="margin-top:6px">bg-0 well, 10 radius, Mono 12, wraps anywhere. Long press or the Copy button copies the full value with a haptic tick and a “Copied” toast.</p>
+    </div>
+    <div>
+      <div class="sub" style="margin-top:0">Verification result</div>
+      <div class="panel" style="display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;justify-content:space-between"><span class="st" style="color:var(--sage)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Signature valid</span><span class="small mono">checked on this device</span></div>
+        <div style="display:flex;justify-content:space-between"><span class="st" style="color:var(--sage)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Log is consistent</span><span class="small mono">entry 216</span></div>
+        <div style="display:flex;justify-content:space-between"><span class="st" style="color:var(--amber)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>Anchor not yet confirmed</span><span class="small mono" style="color:var(--gold)">chain · pending</span></div>
+      </div>
+      <p class="small" style="margin-top:6px">One line per check. A result is green only after the device ran the check. Gold marks chain facts (anchor height, transaction).</p>
+    </div>
+  </div>
+
+  <div class="sub">Ledger record row</div>
+  <div class="panel" style="padding:4px 16px">
+    <div class="rowx"><div style="min-width:0"><p class="label" style="color:var(--blue-light)">Payout · entry 215</p><p class="t" style="margin:2px 0">Emergency rent, rule v1</p><p class="small mono" style="font-size:10.5px">signed by stf_lead · 9f2c…e41a</p></div><div style="text-align:right"><p class="v">−$100.00</p><span class="badge b-ok" style="margin-top:4px">Verified</span></div></div>
+    <div class="rowx"><div style="min-width:0"><p class="label" style="color:var(--blue-light)">Donation · entry 214</p><p class="t" style="margin:2px 0">Anonymous donor</p><p class="small mono" style="font-size:10.5px">receipt 41a0…b7d4</p></div><div style="text-align:right"><p class="v">+$25.00</p><span class="badge b-ok" style="margin-top:4px">Verified</span></div></div>
+  </div>
+  <p class="small" style="margin-top:6px">Tap opens the record: full hash, signer, rule version, inclusion proof, and the anchor if there is one. Same fields and order as the web explorer.</p>
+
+  <div class="sub">Rules for showing proof</div>
+  <div class="grid2">
+    <div class="do"><b>Do</b><ul class="tight"><li>Say who signed and which rule version applied.</li><li>Show “checked on this device” next to results the app computed.</li><li>Keep the raw evidence one tap away, copyable.</li><li>Show “Not verified” in amber if the check could not run (offline, error).</li></ul></div>
+    <div class="dont"><b>Don’t</b><ul class="tight"><li>Show a green tick from a server flag alone.</li><li>Hide failures; a refused or tampered record is shown in red with the reason.</li><li>Use jargon in titles (“Merkle inclusion proof”); put it in the detail view.</li><li>Truncate a hash without a way to see all of it.</li></ul></div>
+  </div>
+  <div class="running"><span>Glassbox mobile design system</span><span>07</span></div>
+</section>
+
+<!-- ============ 8 NAVIGATION ============ -->
+<section class="page">
+  <div class="ph"><span class="n">08</span><h2>Navigation and screens</h2></div>
+  <p class="lead">The web sidebar has 14 destinations in three groups. On a phone they fold into five tabs. The grouping below is a recommendation based on the web’s groups; the screen names are the web’s.</p>
+
+  <div style="display:flex;gap:26px;align-items:flex-start">
+    <div>
+      <div class="phone" style="height:150px;width:260px"><div class="sb"><span></span><span></span></div>
+        <div class="tabs"><div class="on"><i></i>Home</div><div><i></i>Aid</div><div><i></i>Ledger</div><div><i></i>Verify</div><div><i></i>More</div></div></div>
+      <p class="cap"><b>Tab bar</b>49 pt + safe area · bg-1 · 1 px top border<br>Label 10/600; selected = blue chip + white</p>
+    </div>
+    <table style="flex:1">
+      <tr><th>Tab</th><th>Screens (web route)</th></tr>
+      <tr><td><b>Home</b></td><td>Home (<code>/</code>): hero amount, how it works, recent records</td></tr>
+      <tr><td><b>Aid</b></td><td>Find help (<code>/find-help</code>) · Donate (<code>/donate</code>) · Apply (<code>/apply</code>) · Track a donation (<code>/track</code>) · Appeals (<code>/appeal</code>)</td></tr>
+      <tr><td><b>Ledger</b></td><td>Public ledger (<code>/explorer</code>) · Network (<code>/network</code>)</td></tr>
+      <tr><td><b>Verify</b></td><td>Verify (<code>/verify</code>) · Rules (<code>/rules</code>) · Fairness (<code>/fairness</code>) · Models (<code>/models</code>)</td></tr>
+      <tr><td><b>More</b></td><td>Staff dashboard (<code>/charity</code>, passkey sign-in) · Developers (<code>/developers</code>) · About, settings</td></tr>
+    </table>
+  </div>
+  <p class="small" style="margin-top:8px">Staff tools (dashboard, approvals, staff passkeys) should be hidden unless the user signs in as staff. Donor and recipient flows need no account.</p>
+
+  <div class="sub">Key screens</div>
+  <div style="display:flex;gap:14px;justify-content:space-between">
+    <div>
+      <div class="phone">
+        <div class="sb"><span>9:41</span><span>●●●</span></div>
+        <div class="body">
+          <div><p class="label">Donated so far</p><p class="hero-amt">$12,480<em>.00</em></p><p class="small" style="font-size:10px">$9,120.00 paid out so far.</p></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><span class="btn btn-primary">Donate</span><span class="btn btn-secondary">Find help</span></div>
+          <div style="display:flex;gap:14px"><span class="text-action" style="font-size:11px;min-height:0">Apply for support</span><span class="text-action" style="font-size:11px;min-height:0">Public ledger</span></div>
+          <div class="pn"><b style="font-size:11.5px">A signed rule decides</b><p class="small" style="font-size:10px">AI only reads the application. A named person’s signed rule makes the decision.</p></div>
+          <div class="pn"><b style="font-size:11.5px">Every step has a receipt</b><p class="small" style="font-size:10px">Decisions and payouts go on a public log.</p></div>
+        </div>
+        <div class="tabs"><div class="on"><i></i>Home</div><div><i></i>Aid</div><div><i></i>Ledger</div><div><i></i>Verify</div><div><i></i>More</div></div>
+      </div><p class="cap"><b>Home</b>Hero amount first, two actions, then proof</p>
+    </div>
+    <div>
+      <div class="phone">
+        <div class="sb"><span>9:41</span><span>●●●</span></div>
+        <div class="body">
+          <p style="font-size:19px;font-weight:700;letter-spacing:-.03em">Donate</p>
+          <div><p class="label" style="margin-bottom:4px">Amount (USD)</p><div class="input focus mono" style="font-size:20px;min-height:52px">25.00</div></div>
+          <div style="display:flex;gap:6px"><span class="seg" style="min-height:36px;padding:0 10px">$10</span><span class="seg on" style="min-height:36px;padding:0 10px">$25</span><span class="seg" style="min-height:36px;padding:0 10px">$50</span><span class="seg" style="min-height:36px;padding:0 10px">$100</span></div>
+          <div><p class="label" style="margin-bottom:4px">Email for your receipt</p><div class="input ph-t" style="font-size:12px">you@example.com</div></div>
+          <div class="notice" style="font-size:10px;padding:8px 10px">You get a receipt you can check yourself.</div>
+          <span class="btn btn-primary" style="margin-top:2px">Give $25.00</span>
+        </div>
+        <div class="tabs"><div><i></i>Home</div><div class="on"><i></i>Aid</div><div><i></i>Ledger</div><div><i></i>Verify</div><div><i></i>More</div></div>
+      </div><p class="cap"><b>Donate</b>One amount, one button; pinned above keyboard</p>
+    </div>
+    <div>
+      <div class="phone">
+        <div class="sb"><span>9:41</span><span>●●●</span></div>
+        <div class="body">
+          <p style="font-size:19px;font-weight:700;letter-spacing:-.03em">Your donation</p>
+          <div class="pn" style="display:flex;justify-content:space-between;align-items:center"><div><p class="label">Given</p><p class="mono" style="font-weight:700;font-size:18px">$25.00</p></div><span class="badge b-ok">Paid out</span></div>
+          <div class="pn">
+            <p style="font-size:11.5px;font-weight:700;margin-bottom:6px">Where it went</p>
+            <div style="font-size:11px;display:flex;flex-direction:column;gap:8px">
+              <span class="st" style="color:var(--sage);font-size:11px">✓ Received</span>
+              <span class="st" style="color:var(--sage);font-size:11px">✓ Rule applied · v1</span>
+              <span class="st" style="color:var(--sage);font-size:11px">✓ Payout approved</span>
+              <span class="st" style="color:var(--amber);font-size:11px">! Anchor pending</span>
+            </div>
+          </div>
+          <div class="hash" style="font-size:9.5px;padding:8px 10px">receipt 41a0d7b92f3e<br>6a118c05b7d4</div>
+          <span class="btn btn-secondary">Verify on this device</span>
+        </div>
+        <div class="tabs"><div><i></i>Home</div><div class="on"><i></i>Aid</div><div><i></i>Ledger</div><div><i></i>Verify</div><div><i></i>More</div></div>
+      </div><p class="cap"><b>Track a donation</b>Timeline with evidence and a verify action</p>
+    </div>
+  </div>
+  <p class="small" style="margin-top:10px;text-align:center">Wireframes show structure and token use, not final copy. Amounts are sample values.</p>
+  <div class="running"><span>Glassbox mobile design system</span><span>08</span></div>
+</section>
+
+<!-- ============ 9 ACCESSIBILITY & PLATFORM ============ -->
+<section class="page">
+  <div class="ph"><span class="n">09</span><h2>Accessibility and platform notes</h2></div>
+  <p class="lead">Rules every screen must meet before release.</p>
+  <div class="grid2">
+    <div class="panel"><b>Touch and focus</b><ul class="tight" style="margin-top:6px"><li>Targets at least 44 × 44 pt (iOS) / 48 × 48 dp (Android); 8 pt between neighbours.</li><li>Visible focus: 2 pt blue outline with 2 pt offset for keyboards and switch access.</li><li>No gesture is the only way to do something; swipe actions have a button equivalent.</li></ul></div>
+    <div class="panel"><b>Screen readers</b><ul class="tight" style="margin-top:6px"><li>Status reads as words: “Verified on this device”, not a coloured dot.</li><li>Hashes announce a short form plus “copy full value” as an action.</li><li>Group each ledger row as one element: type, title, amount, status.</li><li>Segments expose “selected”; inputs have labels, not just placeholders.</li></ul></div>
+    <div class="panel"><b>Text and colour</b><ul class="tight" style="margin-top:6px"><li>Support text scale to 200% without clipping or horizontal scroll.</li><li>Never rely on colour alone; every state has an icon and a word.</li><li>Respect Reduce Motion and Bold Text settings.</li></ul></div>
+    <div class="panel"><b>Money and safety</b><ul class="tight" style="margin-top:6px"><li>Confirm sheets restate amount, recipient and what cannot be undone.</li><li>Disable the button on submit; show a spinner; keep an idempotency key per attempt.</li><li>Mask nothing that the user needs to verify; mask secrets (tokens) and never log them.</li></ul></div>
+  </div>
+
+  <div class="sub">Staff sign-in on mobile</div>
+  <p class="small" style="font-size:11px;color:var(--tx1)">The server accepts staff passkeys (WebAuthn) bound to the relying-party id of the web host. A native app can use the same passkeys through the platform credential APIs (iOS <code>ASAuthorization</code>, Android Credential Manager), but only after the app domain is associated with the web host (<code>apple-app-site-association</code> and <code>assetlinks.json</code>) and the API is told the app’s origin. Plan that with the backend before building staff screens. Donors and recipients need no sign-in.</p>
+
+  <div class="sub">Platform adaptation</div>
+  <table>
+    <tr><th></th><th>iOS</th><th>Android</th></tr>
+    <tr><td>Theme</td><td class="code">UIUserInterfaceStyle = Dark</td><td class="code">Dark-only theme, edge-to-edge, bars bg-0</td></tr>
+    <tr><td>Navigation</td><td>Tab bar, large back swipe, sheets with detents</td><td>Bottom navigation, system back, modal bottom sheets</td></tr>
+    <tr><td>Haptics</td><td>Light impact on copy; success on payment confirmed; error on refusal</td><td>CONFIRM / REJECT feedback constants for the same moments</td></tr>
+    <tr><td>Keyboard</td><td>Numeric pad for amounts, done bar, primary button above keyboard</td><td>Same, with <code>imePadding</code></td></tr>
+    <tr><td>Fonts</td><td>Bundle DM Sans variable + Space Mono, register in Info.plist</td><td>Bundle as font resources (res/font)</td></tr>
+  </table>
+
+  <div class="sub">Release checklist</div>
+  <div class="grid2">
+    <ul class="tight"><li>Every colour comes from a token; no hex in screens.</li><li>Every number that changes uses tabular figures.</li><li>No shadows, no extra accent colours.</li><li>Every status has an icon and a word.</li></ul>
+    <ul class="tight"><li>Checked at 200% text, one-handed, and with VoiceOver / TalkBack.</li><li>Empty, loading and error states exist for every list.</li><li>Verified results are computed on device or labelled otherwise.</li><li>Copy follows the voice rules on page 01.</li></ul>
+  </div>
+  <div class="running"><span>Glassbox mobile design system</span><span>09</span></div>
+</section>
+
+<!-- ============ 10 TOKENS ============ -->
+<section class="page">
+  <div class="ph"><span class="n">10</span><h2>Token handoff</h2></div>
+  <p class="lead">Copy these into the app’s theme layer. Names match the web’s CSS variables so a change in one place is easy to mirror in the other.</p>
+
+  <div class="sub">tokens.json</div>
+  <pre class="code"><span class="c">{</span>
+  <span class="k">"color"</span>: {
+    <span class="k">"bg0"</span>: <span class="s">"#0F100D"</span>, <span class="k">"bg1"</span>: <span class="s">"#1B1C19"</span>, <span class="k">"bg2"</span>: <span class="s">"#252620"</span>, <span class="k">"bg3"</span>: <span class="s">"#2E2F2A"</span>,
+    <span class="k">"tx0"</span>: <span class="s">"#F2F0E8"</span>, <span class="k">"tx1"</span>: <span class="s">"#A7A79A"</span>, <span class="k">"tx2"</span>: <span class="s">"#6B6B62"</span>,
+    <span class="k">"border"</span>: <span class="s">"rgba(242,240,232,0.10)"</span>,
+    <span class="k">"blue"</span>: <span class="s">"#0A0AE8"</span>, <span class="k">"blueDeep"</span>: <span class="s">"#0000CC"</span>, <span class="k">"blueLight"</span>: <span class="s">"#8C8CFF"</span>, <span class="k">"blueBright"</span>: <span class="s">"#5A5AFF"</span>,
+    <span class="k">"sage"</span>: <span class="s">"#8FAE82"</span>, <span class="k">"gold"</span>: <span class="s">"#C9A84C"</span>, <span class="k">"amber"</span>: <span class="s">"#E8A838"</span>, <span class="k">"red"</span>: <span class="s">"#E05252"</span>
+  },
+  <span class="k">"radius"</span>: { <span class="k">"sm"</span>: 8, <span class="k">"md"</span>: 10, <span class="k">"lg"</span>: 12, <span class="k">"xl"</span>: 14, <span class="k">"xxl"</span>: 16, <span class="k">"sheet"</span>: 24, <span class="k">"pill"</span>: 999 },
+  <span class="k">"space"</span>: [4, 8, 12, 16, 20, 24, 32],
+  <span class="k">"font"</span>: { <span class="k">"sans"</span>: <span class="s">"DM Sans"</span>, <span class="k">"mono"</span>: <span class="s">"Space Mono"</span> },
+  <span class="k">"type"</span>: {
+    <span class="k">"hero"</span>:    { <span class="k">"font"</span>: <span class="s">"mono"</span>, <span class="k">"size"</span>: 44, <span class="k">"line"</span>: 1.2,  <span class="k">"weight"</span>: 700, <span class="k">"tracking"</span>: -0.02 },
+    <span class="k">"page"</span>:    { <span class="k">"font"</span>: <span class="s">"sans"</span>, <span class="k">"size"</span>: 24, <span class="k">"line"</span>: 1.2,  <span class="k">"weight"</span>: 700, <span class="k">"tracking"</span>: -0.03 },
+    <span class="k">"section"</span>: { <span class="k">"font"</span>: <span class="s">"sans"</span>, <span class="k">"size"</span>: 17, <span class="k">"line"</span>: 1.3,  <span class="k">"weight"</span>: 600, <span class="k">"tracking"</span>: -0.02 },
+    <span class="k">"body"</span>:    { <span class="k">"font"</span>: <span class="s">"sans"</span>, <span class="k">"size"</span>: 15, <span class="k">"line"</span>: 1.65, <span class="k">"weight"</span>: 400 },
+    <span class="k">"small"</span>:   { <span class="k">"font"</span>: <span class="s">"sans"</span>, <span class="k">"size"</span>: 14, <span class="k">"line"</span>: 1.55, <span class="k">"weight"</span>: 400 },
+    <span class="k">"caption"</span>: { <span class="k">"font"</span>: <span class="s">"sans"</span>, <span class="k">"size"</span>: 13, <span class="k">"line"</span>: 1.5,  <span class="k">"weight"</span>: 400 },
+    <span class="k">"value"</span>:   { <span class="k">"font"</span>: <span class="s">"mono"</span>, <span class="k">"size"</span>: 14, <span class="k">"line"</span>: 1.5,  <span class="k">"weight"</span>: 700, <span class="k">"tracking"</span>: -0.02 },
+    <span class="k">"evidence"</span>:{ <span class="k">"font"</span>: <span class="s">"mono"</span>, <span class="k">"size"</span>: 12, <span class="k">"line"</span>: 1.5,  <span class="k">"weight"</span>: 400 },
+    <span class="k">"label"</span>:   { <span class="k">"font"</span>: <span class="s">"mono"</span>, <span class="k">"size"</span>: 11, <span class="k">"line"</span>: 1.5,  <span class="k">"weight"</span>: 400, <span class="k">"tracking"</span>: 0.12, <span class="k">"case"</span>: <span class="s">"upper"</span> }
+  },
+  <span class="k">"touch"</span>: { <span class="k">"minTarget"</span>: 44, <span class="k">"button"</span>: 48, <span class="k">"buttonCompact"</span>: 44, <span class="k">"input"</span>: 48 },
+  <span class="k">"motion"</span>: { <span class="k">"instant"</span>: 80, <span class="k">"fast"</span>: 150, <span class="k">"standard"</span>: 250, <span class="k">"slow"</span>: 400, <span class="k">"calm"</span>: [0.22, 0.61, 0.36, 1] }
+<span class="c">}</span></pre>
+
+  <div class="sub">React Native / Expo (theme.ts)</div>
+  <pre class="code"><span class="k">export const</span> colors = { bg0: <span class="s">"#0F100D"</span>, bg1: <span class="s">"#1B1C19"</span>, bg2: <span class="s">"#252620"</span>, bg3: <span class="s">"#2E2F2A"</span>, tx0: <span class="s">"#F2F0E8"</span>, tx1: <span class="s">"#A7A79A"</span>,
+  tx2: <span class="s">"#6B6B62"</span>, border: <span class="s">"rgba(242,240,232,0.1)"</span>, blue: <span class="s">"#0A0AE8"</span>, blueDeep: <span class="s">"#0000CC"</span>, blueLight: <span class="s">"#8C8CFF"</span>,
+  sage: <span class="s">"#8FAE82"</span>, gold: <span class="s">"#C9A84C"</span>, amber: <span class="s">"#E8A838"</span>, red: <span class="s">"#E05252"</span> } <span class="k">as const</span>;
+<span class="k">export const</span> fonts = { sans: <span class="s">"DMSans"</span>, mono: <span class="s">"SpaceMono"</span>, monoBold: <span class="s">"SpaceMono-Bold"</span> };
+<span class="k">export const</span> amount = { fontFamily: fonts.monoBold, fontSize: 44, lineHeight: 53, fontVariant: [<span class="s">"tabular-nums"</span>] };</pre>
+
+  <div class="sub">Assets to bundle</div>
+  <p class="small" style="font-size:11px"><code>web/public/fonts/dm-sans-latin.woff2</code> (variable, convert to TTF/OTF for native) · <code>space-mono-400-latin.woff2</code> · <code>space-mono-700-latin.woff2</code> · licences in <code>LICENSES.txt</code>. The web navigation icons are in <code>web/src/components/nav-icons.tsx</code> and <code>icons.tsx</code> (stroke icons, 1.75–2 px); redraw them as vector assets at 24 pt for mobile.</p>
+  <div class="running"><span>Glassbox mobile design system</span><span>10</span></div>
+</section>
+
+</body>
+</html>
