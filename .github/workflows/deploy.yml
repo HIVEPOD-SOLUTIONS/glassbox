@@ -131,7 +131,9 @@ jobs:
               fi
               if [ "$i" -eq 24 ]; then
                 echo "ERROR: API did not become healthy in 120s"
-                $COMPOSE logs --tail 100
+                # Caddy is left out: public scanners fill its log and hide the services' own errors.
+                $COMPOSE ps
+                $COMPOSE logs --no-color --tail 25 log api gateway anchor web
                 exit 1
               fi
               sleep 5
