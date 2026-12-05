@@ -54,7 +54,7 @@ services:
     image: caddy:2
     restart: unless-stopped
     ports: ["80:80", "443:443"]
-    environment: { DOMAIN: "${DOMAIN}" }
+    environment: { DOMAIN: "${DOMAIN:?DOMAIN is not set: build .env.vm from deploy/vm.env.example}" }
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data

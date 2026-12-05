@@ -99,6 +99,22 @@ jobs:
               echo "ERROR: missing $HOME/glassbox/.env.vm (copy deploy/vm.env.example there and fill it in)"
               exit 1
             fi
+            # Fail early, and say what is wrong, when .env.vm is not the file built from deploy/vm.env.example
+            # (an empty DOMAIN makes Caddy crash-loop; missing WebAuthn settings make the API crash-loop).
+            missing=""
+            for k in DOMAIN DATABASE_URL INTERNAL_TOKEN CORS_ORIGIN STAFF_AUTH; do
+              grep -qE "^$k=.+" .env.vm || missing="$missing $k"
+            done
+            if grep -qE '^STAFF_AUTH=(passkey|both)' .env.vm; then
+              for k in WEBAUTHN_RP_ID WEBAUTHN_ORIGINS; do
+                grep -qE "^$k=.+" .env.vm || missing="$missing $k"
+              done
+            fi
+            if [ -n "$missing" ]; then
+              echo "ERROR: $HOME/glassbox/.env.vm has no value for:$missing"
+              echo "Rebuild it from deploy/vm.env.example (step C in the deploy notes), not from a local .env."
+              exit 1
+            fi
             DOMAIN="$(grep -E '^DOMAIN=' .env.vm | head -1 | cut -d= -f2-)"
             export IMAGE_PREFIX TAG DOMAIN
             COMPOSE="docker compose -f docker-compose.cd.yml --env-file .env.vm"
