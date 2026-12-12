@@ -26,6 +26,7 @@ const MAIN: Entry[] = [
       { href: "/apply", label: "Apply", icon: NavIcon.apply },
       { href: "/track", label: "Track a donation", icon: NavIcon.track, match: "/track" },
       { href: "/appeal", label: "Appeals", icon: NavIcon.appeal },
+      { href: "/settings", label: "Contact settings", icon: NavIcon.bell },
     ],
   },
   {

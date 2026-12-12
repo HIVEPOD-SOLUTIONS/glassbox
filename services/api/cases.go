@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -250,8 +251,13 @@ func (a *App) createApplication(w http.ResponseWriter, r *http.Request) error {
 		Program string         `json:"program"`
 		Channel string         `json:"channel"`
 		Phone   string         `json:"phone"`
+		Email   string         `json:"email"`
 		Name    string         `json:"name"`
 		Facts   map[string]any `json:"facts"`
+		// NotifySMS and NotifyEmail choose how the applicant is reached. Left out, each is on when its contact
+		// detail was given (a phone number keeps meaning "text me", as before).
+		NotifySMS   *bool `json:"notify_sms"`
+		NotifyEmail *bool `json:"notify_email"`
 		// PayoutAddress is an optional chain address. When present it is what the treasury
 		// contract pays, and what the approval's recipient commitment binds.
 		PayoutAddress *string `json:"payout_address"`
@@ -275,7 +281,31 @@ func (a *App) createApplication(w http.ResponseWriter, r *http.Request) error {
 	if in.Channel != "web" && in.Channel != "sms" {
 		return fail(http.StatusBadRequest, "channel must be web or sms")
 	}
+	email := ""
+	if strings.TrimSpace(in.Email) != "" {
+		var err error
+		if email, err = normalizeEmail(in.Email); err != nil {
+			return err
+		}
+	}
+	notifySMS, notifyEmail := strings.TrimSpace(in.Phone) != "", email != ""
+	if in.NotifySMS != nil {
+		if *in.NotifySMS && strings.TrimSpace(in.Phone) == "" {
+			return fail(http.StatusBadRequest, "notify_sms needs a phone number")
+		}
+		notifySMS = *in.NotifySMS
+	}
+	if in.NotifyEmail != nil {
+		if *in.NotifyEmail && email == "" {
+			return fail(http.StatusBadRequest, "notify_email needs an email address")
+		}
+		notifyEmail = *in.NotifyEmail
+	}
+	var emailEnc []byte
 	rcpID, appID, token := lib.NewID("rcp"), lib.NewID("case"), newToken("acc_")
+	if email != "" {
+		emailEnc = a.vault.Seal([]byte(email), rcpID)
+	}
 	salt := make([]byte, 32)
 	_, _ = rand.Read(salt)
 	status := "open"
@@ -296,8 +326,8 @@ func (a *App) createApplication(w http.ResponseWriter, r *http.Request) error {
 			facts, _ = json.Marshal(in.Facts)
 			status = "facts_pending"
 		}
-		if _, err := tx.Exec(r.Context(), `INSERT INTO recipients (id, charity_id, phone_enc, name_enc, salt_enc, payout_address) VALUES ($1,$2,$3,$4,$5,$6)`,
-			rcpID, a.charityID, a.vault.Seal([]byte(in.Phone), rcpID), a.vault.Seal([]byte(in.Name), rcpID), a.vault.Seal(salt, rcpID), payoutAddr); err != nil {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO recipients (id, charity_id, phone_enc, name_enc, salt_enc, payout_address, email_enc, notify_sms, notify_email) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+			rcpID, a.charityID, a.vault.Seal([]byte(in.Phone), rcpID), a.vault.Seal([]byte(in.Name), rcpID), a.vault.Seal(salt, rcpID), payoutAddr, emailEnc, notifySMS, notifyEmail); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO applications (id, charity_id, recipient_id, channel, status, program, access_token_hash) VALUES ($1,$2,$3,$4,$5,$6,$7)`,

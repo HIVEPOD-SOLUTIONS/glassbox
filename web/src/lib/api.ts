@@ -50,6 +50,41 @@ export async function send<T>(path: string, body: unknown, headers: Record<strin
   return data as T;
 }
 
+/** How an applicant is reached about their case (GET/POST /v1/applications/{id}/notifications). */
+export type NotificationSettings = {
+  /** Texts are on (and there is a phone number to text). */
+  sms: boolean;
+  /** Email is on (and there is an address to write to). */
+  email: boolean;
+  has_phone: boolean;
+  has_email: boolean;
+  /** Masked, enough to recognise the contact: the full values never come back. */
+  phone_hint?: string;
+  email_hint?: string;
+};
+
+/** The change request: omit what stays the same. An empty email_address removes the address. */
+export type NotificationChange = { sms?: boolean; email?: boolean; email_address?: string };
+
+/** Authenticated read (the case's own access code); throws ApiError with the service's message. */
+export async function getWithToken<T>(path: string, token: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(API_BASE + path, { cache: "no-store", headers: { "X-Access-Token": token } });
+  } catch {
+    throw new ApiError("Could not reach the Glassbox service. Please try again.", 0);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error ?? `Request failed (${res.status})`, res.status);
+  return data as T;
+}
+
+export const getNotifications = (caseId: string, token: string) =>
+  getWithToken<NotificationSettings>(`/v1/applications/${encodeURIComponent(caseId)}/notifications`, token);
+
+export const saveNotifications = (caseId: string, token: string, change: NotificationChange) =>
+  send<NotificationSettings>(`/v1/applications/${encodeURIComponent(caseId)}/notifications`, change, { "X-Access-Token": token });
+
 export type Treasury = {
   donated: number;
   paid_out: number;

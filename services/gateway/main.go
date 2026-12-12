@@ -131,8 +131,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err) // a bad SMS config must stop the gateway now, not at the first text
 	}
-	// Every provider sits behind the resolver: the agent names a case, never a number.
-	resolving := &ResolvingSMS{Inner: sms, Resolve: g.resolveSMSRecipient}
+	email, err := EmailSenderFromEnv(ctx, os.Getenv)
+	if err != nil {
+		log.Fatal(err) // likewise for email
+	}
+	// Every provider sits behind the resolver: the agent names a case, never a number or an address.
+	resolving := &ResolvingNotify{SMS: sms, Email: email, Resolve: g.resolveRecipient}
 	g.runner = NewBuiltinRunner(map[string]ToolFunc{
 		"treasury.pay":     g.treasuryPay(conn, payer),
 		"sms.send":         resolving.Send,
@@ -148,7 +152,10 @@ func main() {
 	if sim, ok := sms.(*SimulatorSMS); ok {
 		mux.HandleFunc("GET /sms/outbox", lib.BearerAuthSource(internalSrc, sim.Outbox.handle))
 	}
-	log.Printf("gateway: %d tool(s), signer %s, payout rail %s, sms provider %s", len(manifests), signer.DID, conn.Rail(), sms.Provider())
+	if sim, ok := email.(*SimulatorEmail); ok {
+		mux.HandleFunc("GET /email/outbox", lib.BearerAuthSource(internalSrc, sim.Outbox.handle))
+	}
+	log.Printf("gateway: %d tool(s), signer %s, payout rail %s, sms provider %s, email provider %s", len(manifests), signer.DID, conn.Rail(), sms.Provider(), email.Provider())
 	if g.pausedFile != "" || g.dailyCapCents > 0 {
 		log.Printf("gateway: payout kill switch file %q, daily cap %d cents (0 = none)", g.pausedFile, g.dailyCapCents)
 	}

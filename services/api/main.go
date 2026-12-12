@@ -251,6 +251,9 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/applications/{id}", h(a.getApplication))
 	mux.HandleFunc("POST /v1/applications/{id}/confirm", h(a.confirmFacts))
 	mux.HandleFunc("POST /v1/applications/{id}/appeal", h(a.openAppeal))
+	// How the applicant is reached: text, email, both or neither (notifications.go).
+	mux.HandleFunc("GET /v1/applications/{id}/notifications", h(a.getNotifications))
+	mux.HandleFunc("POST /v1/applications/{id}/notifications", h(a.setNotifications))
 	mux.HandleFunc("PUT /v1/applications/{id}/payout-address", h(a.setPayoutAddress))
 
 	// Rules engine: internal callers or the applicant themself. Idempotent.
@@ -302,7 +305,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /internal/delegation-status", a.internal(h(a.delegationStatus)))
 	mux.HandleFunc("POST /internal/payout-context", a.internal(h(a.payoutContext)))
 	mux.HandleFunc("GET /internal/payouts/chain-recipient", a.internal(h(a.chainRecipient)))
-	mux.HandleFunc("POST /internal/sms-recipient", a.internal(h(a.smsRecipient)))
+	mux.HandleFunc("POST /internal/notify-recipient", a.internal(h(a.notifyRecipient)))
 	mux.HandleFunc("POST /internal/payouts/reserve", a.payoutWrite(h(a.reservePayout)))
 	mux.HandleFunc("POST /internal/payouts/{id}/complete", a.payoutWrite(h(a.completePayout)))
 	// Asynchronous (mobile money) payout rails: see mobile.go and migration 0007.

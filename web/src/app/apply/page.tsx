@@ -9,6 +9,7 @@ import { getCharity, getPrograms, getRules, send, type Decision, type Program, t
 import { formatUsd, splitUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon, ClockIcon, InfoIcon } from "@/components/icons";
 import { DecisionAudit } from "@/components/decision-audit";
+import { NotificationSettings } from "@/components/notification-settings";
 import { RuleAudit } from "@/components/rule-audit";
 import { MeIdStatusLine, WalletHelp } from "./me-wallet";
 import { clearPrefill, loadPrefill, programFields, readAnswer, ruleFor, type FactField } from "@/lib/fact-fields";
@@ -43,6 +44,10 @@ export default function ApplyPage() {
   const [wallet, setWallet] = useState("");
   const [walletError, setWalletError] = useState("");
   const [appealed, setAppealed] = useState(false);
+  // Optional ways to reach the applicant. Each one given is switched on; they can change that afterwards.
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [contactErrors, setContactErrors] = useState<{ phone?: string; email?: string }>({});
 
   useEffect(() => {
     // ?program=<id> opens that programme (Find help links here); with one programme open, it is that one.
@@ -63,6 +68,16 @@ export default function ApplyPage() {
 
   useEffect(() => setRule(program ? ruleFor(program, rules) : null), [program, rules]);
   const fields: FactField[] = program ? (programFields(program, rule).length ? programFields(program, rule) : RENT_FIELDS) : [];
+
+  function continueToConfirm() {
+    const next: { phone?: string; email?: string } = {};
+    const p = phone.trim();
+    const e = email.trim();
+    if (p !== "" && !/^\+[1-9][0-9]{6,14}$/.test(p)) next.phone = "Use the international form, like +254700000000.";
+    if (e !== "" && (e.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(e))) next.email = "That does not look like an email address.";
+    setContactErrors(next);
+    if (!Object.keys(next).length) setStep("confirm");
+  }
 
   async function appeal() {
     if (!session) return;
@@ -95,7 +110,14 @@ export default function ApplyPage() {
     setApiError("");
     setBusy(true);
     try {
-      const app = await send<{ id: string; access_token: string }>("/v1/applications", { program: program.id, channel: "web", facts, ...(address ? { payout_address: address } : {}) });
+      const app = await send<{ id: string; access_token: string }>("/v1/applications", {
+        program: program.id,
+        channel: "web",
+        facts,
+        ...(address ? { payout_address: address } : {}),
+        ...(phone.trim() ? { phone: phone.trim() } : {}),
+        ...(email.trim() ? { email: email.trim() } : {}),
+      });
       const auth = { "X-Access-Token": app.access_token };
       await send(`/v1/applications/${app.id}/confirm`, { facts }, auth);
       setOutcome(await send<Decision>(`/v1/evaluate/${app.id}`, {}, auth));
@@ -151,7 +173,52 @@ export default function ApplyPage() {
               placeholder="For example: I am two months behind on rent after losing shifts at work."
             />
           </label>
-          <button className="btn btn-primary btn-block" onClick={() => setStep("confirm")} disabled={!program}>
+          <div className="panel stack-12">
+            <p className="label">How can we reach you? (optional)</p>
+            <label className="field">
+              <span className="label">Phone number</span>
+              <input
+                className="input"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                aria-invalid={!!contactErrors.phone}
+                placeholder="+254700000000"
+              />
+              {contactErrors.phone && (
+                <span className="status status-error field-error">
+                  <BlockIcon size={14} />
+                  {contactErrors.phone}
+                </span>
+              )}
+            </label>
+            <label className="field">
+              <span className="label">Email address</span>
+              <input
+                className="input"
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                aria-invalid={!!contactErrors.email}
+                placeholder="you@example.org"
+              />
+              {contactErrors.email && (
+                <span className="status status-error field-error">
+                  <BlockIcon size={14} />
+                  {contactErrors.email}
+                </span>
+              )}
+            </label>
+            <p className="caption">
+              We use these only to message you about this application, by text, by email or both, as you choose. You can change that at any time under{" "}
+              <Link href="/settings" className="text-action">Contact settings</Link>.
+            </p>
+          </div>
+          <button className="btn btn-primary btn-block" onClick={continueToConfirm} disabled={!program}>
             Continue
           </button>
           <p className="caption">
@@ -327,6 +394,13 @@ export default function ApplyPage() {
               <p className="caption">Access code (private)</p>
               <p className="mono">{session.token}</p>
               <Link href="/appeal" className="text-action">Appeal a decision</Link>
+            </div>
+          )}
+
+          {session && (
+            <div className="panel stack-8">
+              <p className="label">Contact settings</p>
+              <NotificationSettings caseId={session.id} token={session.token} />
             </div>
           )}
 
