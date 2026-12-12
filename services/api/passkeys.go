@@ -400,6 +400,41 @@ func (a *App) listStaff(w http.ResponseWriter, r *http.Request, _ Staff) error {
 	return nil
 }
 
+// staffRoles are the roles an admin can give a new staff member.
+var staffRoles = map[string]bool{"admin": true, "program_lead": true, "reviewer": true}
+
+// createStaff adds a person to the charity. It gives them no way to sign in: an admin then creates their one-time
+// passkey link, which is audited. Adding an admin is allowed (the first link for an admin without a passkey is the
+// one that is watched, see createEnrollment).
+func (a *App) createStaff(w http.ResponseWriter, r *http.Request, admin Staff) error {
+	var in struct {
+		DisplayName string `json:"display_name"`
+		Role        string `json:"role"`
+	}
+	if !lib.ReadJSON(w, r, &in) {
+		return nil
+	}
+	in.DisplayName = strings.TrimSpace(in.DisplayName)
+	if n := len([]rune(in.DisplayName)); n == 0 || n > 80 || strings.ContainsAny(in.DisplayName, "\r\n\t") {
+		return fail(http.StatusBadRequest, "display_name must be 1 to 80 characters on one line")
+	}
+	if !staffRoles[in.Role] {
+		return fail(http.StatusBadRequest, "role must be admin, program_lead or reviewer")
+	}
+	id := lib.NewID("stf")
+	err := a.tx(r.Context(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO staff (id, charity_id, display_name, role) VALUES ($1,$2,$3,$4)`, id, a.charityID, in.DisplayName, in.Role); err != nil {
+			return err
+		}
+		return a.audit(r.Context(), tx, "staff_added", id, admin.ID, "", in.Role)
+	})
+	if err != nil {
+		return err
+	}
+	lib.WriteJSON(w, http.StatusCreated, map[string]any{"id": id, "display_name": in.DisplayName, "role": in.Role, "passkeys": 0})
+	return nil
+}
+
 func selfOrAdmin(s Staff, id string) error {
 	if s.ID != id && s.Role != "admin" {
 		return fail(http.StatusForbidden, "you can only manage your own passkeys")

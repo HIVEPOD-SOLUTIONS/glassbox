@@ -24,6 +24,16 @@ func smsMaxPerCasePerDay() int {
 	return 5
 }
 
+// channelOn reports whether an operator-wide channel switch (SMS_ENABLED, EMAIL_ENABLED) is on. Unset means on;
+// "0", "false" or "off" turns the channel off for every applicant without touching their own choices.
+func channelOn(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(lib.EnvOr(name, "1"))) {
+	case "0", "false", "off", "no":
+		return false
+	}
+	return true
+}
+
 // notifyRecipient tells the gateway where to reach a case's applicant: the phone number and/or email address of
 // the channels the applicant switched on. The agent that calls sms.send names the case, the case's access token
 // and the words; the contact details never pass through the agent, so a hijacked agent cannot aim a message at an
@@ -60,7 +70,7 @@ func (a *App) notifyRecipient(w http.ResponseWriter, r *http.Request) error {
 			return fail(http.StatusNotFound, "no such case")
 		}
 		channels := []string{}
-		if wantSMS && len(phoneEnc) > 0 {
+		if wantSMS && channelOn("SMS_ENABLED") && len(phoneEnc) > 0 {
 			phone, err := a.vault.Open(phoneEnc, rcpID)
 			if err != nil {
 				return err
@@ -70,7 +80,7 @@ func (a *App) notifyRecipient(w http.ResponseWriter, r *http.Request) error {
 				out["phone"] = string(phone)
 			}
 		}
-		if wantEmail && len(emailEnc) > 0 {
+		if wantEmail && channelOn("EMAIL_ENABLED") && len(emailEnc) > 0 {
 			addr, err := a.vault.Open(emailEnc, rcpID)
 			if err != nil {
 				return err

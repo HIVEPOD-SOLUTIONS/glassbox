@@ -21,6 +21,8 @@ export function PasskeysPanel({ staff }: { staff: StaffMember }) {
   const [link, setLink] = useState<Link | null>(null);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newRole, setNewRole] = useState("reviewer");
 
   const enabled = !!config?.passkey;
   const reload = useCallback(async () => {
@@ -59,6 +61,18 @@ export function PasskeysPanel({ staff }: { staff: StaffMember }) {
       setCopied(false);
       setLink({ for: who.display_name, url: `${window.location.origin}/charity/enroll?token=${encodeURIComponent(r.token)}`, expires_at: r.expires_at });
     });
+
+  const addPerson = () =>
+    run(async () => {
+      const who = await staffCall<StaffRow>("/v1/staff", "POST", { display_name: newName.trim(), role: newRole });
+      setNewName("");
+      await makeLinkFor(who);
+    });
+  async function makeLinkFor(who: { id: string; display_name: string }) {
+    const r = await staffCall<{ token: string; expires_at: string }>(`/v1/staff/${who.id}/passkey-enrollments`, "POST");
+    setCopied(false);
+    setLink({ for: who.display_name, url: `${window.location.origin}/charity/enroll?token=${encodeURIComponent(r.token)}`, expires_at: r.expires_at });
+  }
 
   return (
     <section className="panel stack-16" aria-labelledby="passkeys">
@@ -114,6 +128,24 @@ export function PasskeysPanel({ staff }: { staff: StaffMember }) {
         <div className="stack-8">
           <h3 className="label">Staff</h3>
           <p className="caption">A link adds one passkey for one person, works once, and expires. Send it to them privately.</p>
+          <div className="stack-8">
+            <h4 className="label">Add a person</h4>
+            <label className="field">
+              <span className="label">Name</span>
+              <input className="input" value={newName} maxLength={80} onChange={(e) => setNewName(e.target.value)} autoComplete="off" />
+            </label>
+            <label className="field">
+              <span className="label">Role</span>
+              <select className="input" value={newRole} onChange={(e) => setNewRole(e.target.value)}>
+                <option value="reviewer">Reviewer: reviews cases and appeals</option>
+                <option value="program_lead">Programme lead: also manages rules</option>
+                <option value="admin">Admin: also manages people, agents and money</option>
+              </select>
+            </label>
+            <div>
+              <button className="btn btn-secondary btn-compact" disabled={newName.trim() === ""} onClick={addPerson}>Add and create link</button>
+            </div>
+          </div>
           <div className="table-wrap">
             <table className="table">
               <thead>

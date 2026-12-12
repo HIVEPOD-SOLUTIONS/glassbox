@@ -40,7 +40,21 @@ Roll back: re-run with an older sha, or on the VM `TAG=<old sha> IMAGE_PREFIX=<u
 `vm.env.example` sets `STAFF_AUTH=passkey` and has no `STAFF_TOKEN`: every person signs in with their own passkey (`docs/passkeys.md`).
 `INTERNAL_TOKEN` stays: it is the services' own secret for calling each other, not a staff login.
 
-A fresh database has no staff and there is no screen for adding them, so bootstrap once. The seed command only works with the shared
+**Real charity, no demo data.** `cmd/charity-init` creates your charity and its first administrator and prints that person's
+passkey link. It needs no shared staff token and no development keys, so it replaces steps 1 to 4 below (they are for the demo seed):
+
+```
+cd services/api
+DATABASE_URL='<aiven url>' go run ./cmd/charity-init -charity-id charity_main -name "Your Charity" \
+  -root-did did:key:z6Mk... -admin-name "Ada Obi" -base-url https://<domain>
+```
+
+`-charity-id` must equal `CHARITY_ID` in `.env.vm`; `-root-did` is the charity's public did:key. Open the link on the admin's device, create a
+passkey and sign in at `/charity`. From then on add people in the portal (**Passkeys**, **Add a person**, which makes their link too), and
+enrol a second admin. Rules and agent permissions are then published and granted from the same page. The steps below remain for the
+demo seed and for adding a person by hand.
+
+A fresh database has no staff and (before this) no screen for adding them, so bootstrap once. The seed command only works with the shared
 token, so the token exists on the VM for these few minutes and then goes away:
 
 1. On the VM, add to `.env.vm`: `STAFF_AUTH=both` and `STAFF_TOKEN=<a throwaway: openssl rand -hex 32>` (replace the `STAFF_AUTH=passkey`

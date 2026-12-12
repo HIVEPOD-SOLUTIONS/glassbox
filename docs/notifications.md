@@ -30,6 +30,25 @@ counted or sent.
 * **Not editable there:** the phone number. Mobile-money payouts are made to it, so changing it is a staff action, not a setting.
 * Turning everything off is allowed: the applicant is then not messaged at all.
 
+## Turning a channel on or off for everyone
+
+Set `SMS_ENABLED=0` or `EMAIL_ENABLED=0` (also `false`, `off`, `no`) in `.env.vm` and recreate the **api**
+(`docker compose ... up -d --force-recreate api`). The API then leaves that channel out of every lookup, so nothing is sent on it,
+whatever applicants chose, and a refused lookup is not counted against the daily cap. Unset, or any other value, means on. Applicants'
+own choices are kept, so switching it back on restores them. An administrator can see the current state in the portal under
+**System settings** (read-only: it reads the same variables).
+
+## Helping one applicant (staff)
+
+In the portal (`/charity`, **Help an applicant**), staff open a case by its code and can:
+
+* turn texts or email on or off, and set or remove the email address (any reviewer, programme lead or admin);
+* change the phone number (**admin only**, because mobile-money payouts go to it);
+* give a new access code to an applicant who lost theirs (the old code stops working; the new one is shown once).
+
+Only masked hints are shown, never the full number or address. Each change is written to the staff audit log with who, which case and
+which fields, never the values. The API is `GET/POST /v1/cases/{id}/contact` and `POST /v1/cases/{id}/access-code`.
+
 ## Where it is stored
 
 Migration `0014_notification_preferences.sql` adds `recipients.email_enc` (sealed in the vault like the phone number, bound to the

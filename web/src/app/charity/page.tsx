@@ -12,6 +12,7 @@ import { AwardControl, ConfirmButton } from "@/components/inline-actions";
 import { ChainCheckButton } from "@/components/chain-check";
 import { CaseActivityButton } from "@/components/case-activity";
 import { StuckPayoutsPanel } from "@/components/payout-resolution";
+import { CaseSupportPanel, MoneyPanel, SettingsPanel } from "@/components/operations";
 import { BlockIcon, CheckIcon } from "@/components/icons";
 import type { LogEntry } from "@/lib/demo-data";
 import { getRules, getTreasury, recentEntries, type PublishedRule, type Treasury } from "@/lib/api";
@@ -205,6 +206,10 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
 
       <StuckPayoutsPanel staff={staff} />
 
+      <MoneyPanel />
+
+      <CaseSupportPanel staff={staff} />
+
       <section className="panel" aria-labelledby="appeals">
         <div className="panel-head">
           <h2 id="appeals" className="section-heading">Appeals</h2>
@@ -311,6 +316,8 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
       </section>
 
       <PasskeysPanel staff={staff} />
+
+      <SettingsPanel staff={staff} />
 
       <section className="panel" aria-labelledby="blocks">
         <div className="panel-head">
