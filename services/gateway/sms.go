@@ -19,7 +19,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/aws-sdk-go-v2/service/sns/types"
 	"github.com/aws/smithy-go"
@@ -121,7 +120,8 @@ func NewSNSSMS(client SNSPublisher, cfg SMSConfig) (*SNSSMS, error) {
 
 // SMSSenderFromEnv returns the configured provider. SMS_PROVIDER unset or "simulator" gives the
 // in-memory simulator; "aws-sns" gives SNS using the default AWS credential chain (so IRSA roles
-// work) and the region the SDK resolves. Any other value is an error, so a typo cannot fall back
+// work) and the region the SDK resolves, or another account's SNS through SMS_ASSUME_ROLE_ARN
+// (aws_role.go). Any other value is an error, so a typo cannot fall back
 // to pretending messages were sent.
 func SMSSenderFromEnv(ctx context.Context, getenv func(string) string) (SMSSender, error) {
 	switch p := getenv("SMS_PROVIDER"); p {
@@ -146,13 +146,11 @@ func SMSSenderFromEnv(ctx context.Context, getenv func(string) string) (SMSSende
 			}
 			cfg.DedupeWindow = time.Duration(secs) * time.Second
 		}
-		awsCfg, err := config.LoadDefaultConfig(ctx)
+		awsCfg, err := snsAWSConfig(ctx, getenv, realSTS)
 		if err != nil {
-			return nil, fmt.Errorf("sms: loading AWS config: %w", err)
+			return nil, err
 		}
-		if awsCfg.Region == "" {
-			return nil, errors.New("sms: no AWS region (set AWS_REGION)")
-		}
+		checkChannelRole(ctx, awsCfg, "SMS_ASSUME_ROLE_ARN", strings.TrimSpace(getenv("SMS_ASSUME_ROLE_ARN")))
 		return NewSNSSMS(sns.NewFromConfig(awsCfg), cfg)
 	default:
 		return nil, fmt.Errorf("sms: unknown SMS_PROVIDER %q (use simulator or aws-sns)", p)

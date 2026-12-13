@@ -756,3 +756,23 @@ reference, and the approval carries `chain_id mechain_400-1` and the treasury ad
 requests time out while others answer in about a second), so the live scripts now use short timeouts with many retries.
 
 **Not built, on purpose:** `multi_send` batching (it would skip the per-payout replay and cap checks).
+
+## Donations in MEC
+
+A donor can give in MEC instead of a card, and the gift is **recorded from the chain**, not from the donor's word.
+
+1. On `/donate` (shown when the API has `ME_REST_URL` and `ME_TREASURY_CONTRACT`) the donor picks a programme and an amount in dollars. The page
+   shows what to send: the amount in the treasury's coin (cents times the contract's `units_per_cent`), the contract address, and the Deposit
+   message `{"deposit":{"donation_ref":"web_…","program":"…"}}`, or the equivalent `chainctl treasury deposit` command.
+2. The donor sends it from their own wallet. The page holds no key and signs nothing.
+3. The donor pastes the transaction hash. `POST /v1/donations/chain {"tx_hash"}` reads the transaction from the node and records a gift only if
+   it succeeded, carries exactly one `glassbox_deposit` event **from this treasury contract**, is in the treasury's own denom, and is a whole number
+   of US cents. The programme must have a published rule. The payment reference is `me:<hash>`, so one transaction is counted once, and the receipt
+   (the tracking link) shows the chain transaction. It needs no staff token: the chain is the proof. Lookups are rate-limited per client.
+4. A deposit that is not a whole number of cents, or that holds more than one deposit, is refused with a reason; the coins are still in the treasury, and
+   an administrator can record the gift by hand.
+
+Limits: a browser wallet flow is not built (the donor sends the transaction with any wallet or `chainctl`); the gift is counted at 1 USD per
+`units_per_cent * 100` units, the contract's own rate, with no price feed; the API trusts the node it is configured with (`ME_REST_URL`).
+`GET /v1/donations/chain` tells the page whether this is on, and the contract, denom and rate.
+

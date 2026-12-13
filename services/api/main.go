@@ -245,6 +245,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/me-id/{address}", h(a.meIDStatus))
 	mux.HandleFunc("GET /track/{token}", h(a.track))
 	mux.HandleFunc("POST /v1/donations", a.donationGate(h(a.createDonation)))
+	mux.HandleFunc("GET /v1/donations/chain", h(a.chainDonationInfo))
+	mux.HandleFunc("POST /v1/donations/chain", h(a.createChainDonation))
 
 	// Applicants (authenticated by the access token returned at creation; SMS arrives via webhook).
 	mux.HandleFunc("POST /v1/applications", h(a.createApplication))

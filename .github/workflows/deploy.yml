@@ -132,7 +132,7 @@ jobs:
 
             echo "Waiting for the API to answer through Caddy (max 2 min)..."
             for i in $(seq 1 24); do
-              if curl -fsS "https://api.${DOMAIN}/healthz" >/dev/null 2>&1; then
+              if curl -fsS --connect-timeout 5 --max-time 8 "https://api.${DOMAIN}/healthz" >/dev/null 2>&1; then
                 echo "API healthy after $((i * 5))s"
                 break
               fi
@@ -161,6 +161,6 @@ jobs:
             cd "$HOME/glassbox"
             DOMAIN="$(grep -E '^DOMAIN=' .env.vm | head -1 | cut -d= -f2-)"
             for url in "https://${DOMAIN}/" "https://api.${DOMAIN}/healthz" "https://log.${DOMAIN}/healthz"; do
-              curl -fsS "$url" >/dev/null && echo "OK   $url" || { echo "FAIL $url"; exit 1; }
+              curl -fsS --connect-timeout 5 --max-time 10 "$url" >/dev/null && echo "OK   $url" || { echo "FAIL $url"; exit 1; }
             done
             echo "All services healthy."

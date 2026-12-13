@@ -7,6 +7,7 @@ import Link from "next/link";
 import { getPrograms, send, type Program } from "@/lib/api";
 import { formatUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon, InfoIcon } from "@/components/icons";
+import { MecDonation } from "@/components/mec-donation";
 
 const PRESETS = [10, 25, 50, 100];
 
@@ -137,6 +138,8 @@ export default function DonatePage() {
       <button className="btn btn-primary btn-block" onClick={submit} disabled={busy || !program} aria-busy={busy}>
         {busy ? "Recording" : "Give"}
       </button>
+
+      <MecDonation program={program} amountUsd={Number(amount)} />
 
       <p className="notice">
         <InfoIcon />

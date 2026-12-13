@@ -68,6 +68,30 @@ In the AWS console (same region as the server):
 3. Give the server's IAM role `ses:SendEmail` (on the identity's ARN, or `*` while testing).
 4. Set `EMAIL_PROVIDER=aws-ses` and `EMAIL_FROM=Glassbox <noreply@your-domain>` in `.env.vm`, then recreate the gateway.
 
+### Sending through another AWS account (email and texts)
+
+If the SES identity or the SNS texting setup (production access, sender ID, spend limit) you want is in a different account from
+the server, the gateway can borrow it with a role instead of a stored password. Call the server's account A and the other account
+B. Email and texts are set up separately, so each can use a different account, or stay on A.
+
+1. **In B**, create an IAM role for the channel (say `glassbox-ses-sender` with `ses:SendEmail`, or `glassbox-sns-sender` with
+   `sns:Publish`) and a trust policy that lets A's server role assume it:
+   `{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::<A account id>:role/glassbox-server"},"Action":"sts:AssumeRole"}`.
+   Optionally add `"Condition":{"StringEquals":{"sts:ExternalId":"<a long random string>"}}`.
+2. **In A**, give the server role `sts:AssumeRole` on each role's ARN.
+3. In `.env.vm`, for email: `EMAIL_ASSUME_ROLE_ARN=arn:aws:iam::<B account id>:role/glassbox-ses-sender`; for texts:
+   `SMS_ASSUME_ROLE_ARN=arn:aws:iam::<B account id>:role/glassbox-sns-sender`. Add `EMAIL_AWS_REGION` / `SMS_AWS_REGION` if B's
+   setup is in another region than `AWS_REGION`, and `EMAIL_ASSUME_ROLE_EXTERNAL_ID` / `SMS_ASSUME_ROLE_EXTERNAL_ID` if the
+   trust policy requires an external id. `EMAIL_FROM` must be on an identity verified in B; the texting limits and sender ID
+   are B's (SNS: sandbox exit, monthly spend limit, origination numbers; see docs/hosting.md).
+
+Only that channel's calls use the borrowed role; KMS keys and the other channel stay in A. The temporary credentials renew
+themselves. A malformed ARN, or an external id without an ARN, stops the gateway at start. At start the gateway also tries each
+role once and logs a warning if AWS refuses it (it does not stop, because payouts matter more than messages): `email: cannot
+assume EMAIL_ASSUME_ROLE_ARN` or `sms: cannot assume SMS_ASSUME_ROLE_ARN` in the gateway log means the trust policy or the ARN is
+wrong. Tested against a fake STS and local stand-in endpoints (that the SNS and SES clients sign with the borrowed credentials,
+in the chosen region), not against two real accounts. Not supported: SES SMTP credentials; the gateway calls the SES API.
+
 Not covered: bounce and complaint handling, unsubscribe headers, and confirming that an address belongs to the applicant. An
 applicant can type any address, so a person could be emailed by someone else's application; the per-case daily cap bounds it, but
 an address-confirmation step (a code sent to the address before email is switched on) would be the proper fix. The infrastructure
@@ -75,5 +99,5 @@ code in `infra/terraform` grants `sns:Publish` for texts (`sms_enabled`) and has
 
 ## Tests
 
-`services/gateway/email_test.go`, `notify_resolve_test.go` (fan-out, partial failure, no leaks, agents cannot name an address) and
+`services/gateway/email_test.go`, `aws_role_test.go` (assume-role for email and texts, signing region and credentials), `notify_resolve_test.go` (fan-out, partial failure, no leaks, agents cannot name an address) and
 `services/api/notifications_test.go` (defaults, validation, sealed storage, access-token checks, settings round trip).

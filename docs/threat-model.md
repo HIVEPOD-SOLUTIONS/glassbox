@@ -2,6 +2,8 @@
 
 To be written (spec section 13). Cover, for each: assets at risk, attack paths, controls, residual risk.
 
+Planned bounties for log equivocation and vulnerability reports: [rewards.md](rewards.md) (not built).
+
 ## Compromised agent
 <!-- Prompt injection, poisoned tool output. Controls: gateway approval match, Biscuit caps, contract caps. -->
 

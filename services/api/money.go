@@ -74,17 +74,66 @@ func (a *App) donationGate(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// donationIn is one gift to record. PaymentRef is the payment provider's own id for the payment (or "me:" and a chain
+// transaction hash): required outside demo mode, and a gift is recorded once per reference.
+type donationIn struct {
+	Program    string  `json:"program"`
+	Amount     float64 `json:"amount"`
+	Currency   string  `json:"currency"`
+	DonorRef   string  `json:"donor_ref"`
+	ChainTx    string  `json:"chain_tx"`
+	PaymentRef string  `json:"payment_ref"`
+}
+
+// recordDonation writes a gift and its signed log record. A repeat of a payment_ref returns the gift already
+// recorded (dup) with no tracking token: that is shown once, when the gift is first recorded.
+func (a *App) recordDonation(ctx context.Context, in donationIn) (id, token string, idx uint64, dup bool, err error) {
+	id, token = lib.NewID("don"), newToken("trk_")
+	dup = false // the payment_ref was already recorded: the earlier gift is returned, nothing new is counted
+	err = a.tx(ctx, func(tx pgx.Tx) error {
+		if _, _, err := a.activeRule(ctx, tx, in.Program); err != nil {
+			return err
+		}
+		if in.PaymentRef != "" {
+			// Serialise gifts with the same reference, then answer a repeat with the gift already recorded.
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 1))`, "donation:"+in.PaymentRef); err != nil {
+				return err
+			}
+			var prog, cur string
+			var amt float64
+			var li *int64
+			err := tx.QueryRow(ctx, `SELECT id, program, amount::float8, currency, log_index FROM donations WHERE charity_id=$1 AND payment_ref=$2`, a.charityID, in.PaymentRef).Scan(&id, &prog, &amt, &cur, &li)
+			if err == nil {
+				if prog != in.Program || cur != in.Currency || cents(amt) != cents(in.Amount) {
+					return fail(http.StatusConflict, "this payment_ref was already recorded for a different gift: it is not recorded again")
+				}
+				dup, token = true, ""
+				if li != nil {
+					idx = uint64(*li)
+				}
+				return nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO donations (id, charity_id, program, amount, currency, donor_ref, tracking_token_hash, chain_tx, payment_ref)
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,NULLIF($8,''),NULLIF($9,''))`, id, a.charityID, in.Program, in.Amount, in.Currency, in.DonorRef, hashToken(token), in.ChainTx, in.PaymentRef); err != nil {
+			return err
+		}
+		var err error
+		idx, _, err = a.record(ctx, a.apiKey, "donation.received", id, donationReceivedBody(id, in.Amount, in.Currency, in.Program, hashToken(token)), "")
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE donations SET log_index=$2 WHERE id=$1`, id, int64(idx))
+		return err
+	})
+	return id, token, idx, dup, err
+}
+
 func (a *App) createDonation(w http.ResponseWriter, r *http.Request) error {
-	var in struct {
-		Program  string  `json:"program"`
-		Amount   float64 `json:"amount"`
-		Currency string  `json:"currency"`
-		DonorRef string  `json:"donor_ref"`
-		ChainTx  string  `json:"chain_tx"`
-		// PaymentRef is the payment provider's own id for this payment (or a chain transaction hash): required outside demo
-		// mode, and a gift is recorded once per reference.
-		PaymentRef string `json:"payment_ref"`
-	}
+	var in donationIn
 	if !lib.ReadJSON(w, r, &in) {
 		return nil
 	}
@@ -103,48 +152,7 @@ func (a *App) createDonation(w http.ResponseWriter, r *http.Request) error {
 	if (in.PaymentRef == "" && !a.donationDemo) || (in.PaymentRef != "" && (len(in.PaymentRef) < 6 || len(in.PaymentRef) > 120 || strings.ContainsAny(in.PaymentRef, "\r\n"))) {
 		return fail(http.StatusBadRequest, "payment_ref is required: the payment provider's own id for this payment (6 to 120 characters), so the same payment is never recorded twice")
 	}
-	id, token := lib.NewID("don"), newToken("trk_")
-	var idx uint64
-	dup := false // the payment_ref was already recorded: the earlier gift is returned, nothing new is counted
-	err := a.tx(r.Context(), func(tx pgx.Tx) error {
-		if _, _, err := a.activeRule(r.Context(), tx, in.Program); err != nil {
-			return err
-		}
-		if in.PaymentRef != "" {
-			// Serialise gifts with the same reference, then answer a repeat with the gift already recorded.
-			if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 1))`, "donation:"+in.PaymentRef); err != nil {
-				return err
-			}
-			var prog, cur string
-			var amt float64
-			var li *int64
-			err := tx.QueryRow(r.Context(), `SELECT id, program, amount::float8, currency, log_index FROM donations WHERE charity_id=$1 AND payment_ref=$2`, a.charityID, in.PaymentRef).Scan(&id, &prog, &amt, &cur, &li)
-			if err == nil {
-				if prog != in.Program || cur != in.Currency || cents(amt) != cents(in.Amount) {
-					return fail(http.StatusConflict, "this payment_ref was already recorded for a different gift: it is not recorded again")
-				}
-				dup, token = true, ""
-				if li != nil {
-					idx = uint64(*li)
-				}
-				return nil
-			}
-			if !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-		}
-		if _, err := tx.Exec(r.Context(), `INSERT INTO donations (id, charity_id, program, amount, currency, donor_ref, tracking_token_hash, chain_tx, payment_ref)
-			VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),$7,NULLIF($8,''),NULLIF($9,''))`, id, a.charityID, in.Program, in.Amount, in.Currency, in.DonorRef, hashToken(token), in.ChainTx, in.PaymentRef); err != nil {
-			return err
-		}
-		var err error
-		idx, _, err = a.record(r.Context(), a.apiKey, "donation.received", id, donationReceivedBody(id, in.Amount, in.Currency, in.Program, hashToken(token)), "")
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(r.Context(), `UPDATE donations SET log_index=$2 WHERE id=$1`, id, int64(idx))
-		return err
-	})
+	id, token, idx, dup, err := a.recordDonation(r.Context(), in)
 	if err != nil {
 		return err
 	}

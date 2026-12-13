@@ -19,7 +19,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	sestypes "github.com/aws/aws-sdk-go-v2/service/sesv2/types"
 
@@ -259,8 +258,9 @@ func (o *EmailOutbox) handle(w http.ResponseWriter, _ *http.Request) {
 }
 
 // EmailSenderFromEnv returns the configured provider. EMAIL_PROVIDER unset or "simulator" gives the in-memory
-// simulator; "aws-ses" gives SES using the default AWS credential chain and AWS_REGION. Any other value is an
-// error, so a typo cannot fall back to pretending messages were sent.
+// simulator; "aws-ses" gives SES using the default AWS credential chain and AWS_REGION, or another account's SES
+// through EMAIL_ASSUME_ROLE_ARN (email_role.go). Any other value is an error, so a typo cannot fall back to
+// pretending messages were sent.
 func EmailSenderFromEnv(ctx context.Context, getenv func(string) string) (EmailSender, error) {
 	switch p := getenv("EMAIL_PROVIDER"); p {
 	case "", "simulator":
@@ -289,13 +289,11 @@ func EmailSenderFromEnv(ctx context.Context, getenv func(string) string) (EmailS
 			}
 			cfg.DedupeWindow = time.Duration(secs) * time.Second
 		}
-		awsCfg, err := config.LoadDefaultConfig(ctx)
+		awsCfg, err := sesAWSConfig(ctx, getenv, realSTS)
 		if err != nil {
-			return nil, fmt.Errorf("email: loading AWS config: %w", err)
+			return nil, err
 		}
-		if awsCfg.Region == "" {
-			return nil, errors.New("email: no AWS region (set AWS_REGION)")
-		}
+		checkChannelRole(ctx, awsCfg, "EMAIL_ASSUME_ROLE_ARN", strings.TrimSpace(getenv("EMAIL_ASSUME_ROLE_ARN")))
 		return NewSESEmail(sesv2.NewFromConfig(awsCfg), cfg)
 	default:
 		return nil, fmt.Errorf("email: unknown EMAIL_PROVIDER %q (use simulator or aws-ses)", p)
