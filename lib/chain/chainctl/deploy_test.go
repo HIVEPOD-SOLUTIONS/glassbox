@@ -7,10 +7,15 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"glassbox/lib"
 	"glassbox/lib/chain"
@@ -401,5 +406,62 @@ func TestAddressCommand(t *testing.T) {
 	}
 	if r.sent() != 0 {
 		t.Fatal("address sent something")
+	}
+}
+
+func TestDeployerClientPollSettings(t *testing.T) {
+	base := map[string]string{"ME_REST_URL": "http://127.0.0.1:1", "ME_CHAIN_ID": dChain, "ME_BECH32_PREFIX": "tst", "ME_FEE_DENOM": "utok", "ME_DEPLOYER_KEY_HEX": dKey}
+	with := func(kv ...string) func(string) string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return func(k string) string { return m[k] }
+	}
+	_, cfg, err := deployerClient(with(), 1, "0")
+	if err != nil || cfg.PollTimeout != 0 || cfg.HTTPClient != nil {
+		t.Fatalf("defaults must be untouched: %v %+v", err, cfg)
+	}
+	_, cfg, err = deployerClient(with("ME_TX_POLL_TIMEOUT_SECONDS", " 300 ", "ME_HTTP_TIMEOUT_SECONDS", "120"), 1, "0")
+	if err != nil || cfg.PollTimeout != 300*time.Second || cfg.HTTPClient == nil || cfg.HTTPClient.Timeout != 120*time.Second {
+		t.Fatalf("%v %+v", err, cfg)
+	}
+	for _, bad := range []string{"0", "-5", "abc", "1.5", "3601"} {
+		for _, name := range []string{"ME_TX_POLL_TIMEOUT_SECONDS", "ME_HTTP_TIMEOUT_SECONDS"} {
+			if _, _, err := deployerClient(with(name, bad), 1, "0"); err == nil || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s=%q accepted: %v", name, bad, err)
+			}
+		}
+	}
+}
+
+// A node that is slow to return a transaction (a store-code tx carries the whole wasm) must not make an included
+// transaction look lost: with the request limit above the node's delay the upload is confirmed, and with it below
+// the delay the settings are what decides, not a hard-coded 20 s.
+func TestStoreCodeOnASlowNode(t *testing.T) {
+	r := newDRig(t)
+	target, _ := url.Parse(r.node.URL)
+	rp := httputil.NewSingleHostReverseProxy(target)
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method == http.MethodGet && strings.HasPrefix(q.URL.Path, "/cosmos/tx/v1beta1/txs/") {
+			time.Sleep(1500 * time.Millisecond)
+		}
+		rp.ServeHTTP(w, q)
+	}))
+	t.Cleanup(slow.Close)
+	r.env["ME_REST_URL"] = slow.URL
+	args := []string{"store-code", "--wasm", filepath.Join(r.dir, "anchor.wasm"), "--gas-limit", "5000000", "--fee", "100000", "--expect-chain-id", dChain, "--yes"}
+
+	r.env["ME_HTTP_TIMEOUT_SECONDS"], r.env["ME_TX_POLL_TIMEOUT_SECONDS"] = "1", "3"
+	if _, _, err := r.run(args...); err == nil || !strings.Contains(err.Error(), "not included within 3s") {
+		t.Fatalf("a request limit below the node's delay must show as not included: %v", err)
+	}
+	r.env["ME_HTTP_TIMEOUT_SECONDS"], r.env["ME_TX_POLL_TIMEOUT_SECONDS"] = "10", "30"
+	out, _, err := r.run(args...)
+	if err != nil || !strings.Contains(out, `"code_id"`) {
+		t.Fatalf("a generous limit must confirm the upload: %v %s", err, out)
 	}
 }

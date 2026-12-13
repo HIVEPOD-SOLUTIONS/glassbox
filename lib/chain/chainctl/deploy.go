@@ -12,9 +12,12 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"glassbox/lib"
 	"glassbox/lib/chain"
@@ -489,6 +492,19 @@ func (f deployFlags) check() error {
 	return nil
 }
 
+// envSeconds reads an optional whole number of seconds (1 to 3600). Unset gives 0, which means "use the default".
+func envSeconds(getenv func(string) string, name string) (time.Duration, error) {
+	v := strings.TrimSpace(getenv(name))
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 3600 {
+		return 0, fmt.Errorf("%s must be a whole number of seconds from 1 to 3600", name)
+	}
+	return time.Duration(n) * time.Second, nil
+}
+
 // deployerClient reads the chain environment. gas and fee are for the first step; callers use WithLimits.
 func deployerClient(getenv func(string) string, gas uint64, fee string) (*chain.Client, chain.Config, error) {
 	need := func(name string) (string, error) {
@@ -514,6 +530,19 @@ func deployerClient(getenv func(string) string, gas uint64, fee string) (*chain.
 		return nil, chain.Config{}, err
 	}
 	cfg := chain.Config{RESTURL: v.rest, ChainID: v.id, Bech32Prefix: v.prefix, FeeDenom: v.denom, FeeAmount: fee, GasLimit: gas}
+	// A store-code transaction carries the whole wasm file, so fetching it to confirm inclusion is a ~600 KB download.
+	// On a slow node that outlasts the client's 20 s request limit and 60 s wait, and a transaction that was in fact
+	// included is reported as not included. These two optional settings widen both; unset keeps the defaults.
+	if d, err := envSeconds(getenv, "ME_TX_POLL_TIMEOUT_SECONDS"); err != nil {
+		return nil, chain.Config{}, err
+	} else {
+		cfg.PollTimeout = d
+	}
+	if d, err := envSeconds(getenv, "ME_HTTP_TIMEOUT_SECONDS"); err != nil {
+		return nil, chain.Config{}, err
+	} else if d > 0 {
+		cfg.HTTPClient = &http.Client{Timeout: d}
+	}
 	ks.Apply(&cfg)
 	cl, err := chain.NewClient(cfg)
 	if err != nil {
