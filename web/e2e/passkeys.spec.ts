@@ -102,8 +102,13 @@ test("the staff member signs in with the passkey alone, signs out and in again, 
   await expect(page.getByRole("button", { name: /Create enrollment link for/ })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "Charity staff sign in" })).toBeVisible();
+  // Signing out leaves the staff area: the member lands on the public landing page, with the session gone.
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { name: "Aid you can check." })).toBeVisible();
   expect((await context.cookies()).some((c) => c.name === "gb_staff_session")).toBe(false);
+  // The staff area asks for a sign-in again, and the passkey still works.
+  await page.goto("/charity");
+  await expect(page.getByRole("heading", { name: "Charity staff sign in" })).toBeVisible();
   await page.getByRole("button", { name: "Use a passkey" }).click();
   await expect(page.getByText(`Signed in as ${REVIEWER}`)).toBeVisible();
 
