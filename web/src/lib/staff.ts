@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "./api";
 import { explainCeremonyError, fetchAuthConfig, passkeysSupported, signInWithPasskey, type AuthConfig } from "./staff-passkeys";
@@ -29,6 +30,7 @@ export function useAuthConfig(): (AuthConfig & { supported: boolean }) | null {
 }
 
 export function useStaff() {
+  const router = useRouter();
   const [staff, setStaff] = useState<StaffMember | null | undefined>(undefined); // undefined = still checking
   useEffect(() => {
     staffCall<StaffMember>("/v1/me").then(setStaff, () => setStaff(null));
@@ -49,6 +51,7 @@ export function useStaff() {
   const signOut = useCallback(async () => {
     await fetch("/api/staff/logout", { method: "POST" });
     setStaff(null);
-  }, []);
+    router.push("/"); // signed out, so back to the public landing page
+  }, [router]);
   return { staff, signIn, signInPasskey, signOut };
 }
