@@ -43,6 +43,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const [pending, setPending] = useState(0);
   useEffect(() => {
+    if (path === "/") return; // the landing page has no top bar to put a count on
     // Only signed-in reviewers get a count; everyone else sees none.
     staffCall<unknown[]>("/v1/review-queue").then((q) => setPending(q.length), () => setPending(0));
   }, [path]);
@@ -50,9 +51,13 @@ export function Shell({ children }: { children: ReactNode }) {
   // What this deployment really is, from the API. Until it answers (or if it cannot), no label is shown rather than a guess.
   const [simulated, setSimulated] = useState<string[] | null>(null);
   useEffect(() => {
+    if (path === "/") return;
     getCharity().then((c) => setSimulated(Array.isArray(c?.simulated) ? c.simulated : null), () => setSimulated(null));
   }, []);
   const stack = stackLabel(simulated);
+
+  // The landing page brings its own top bar and footer, and is meant to be read, not worked in.
+  if (path === "/") return <>{children}</>;
 
   return (
     <div className={`shell${collapsed ? " collapsed" : ""}${drawer ? " drawer-open" : ""}`}>
