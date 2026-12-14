@@ -4,8 +4,11 @@
 // Arrangement follows the CoinCircuit business dashboard; colours stay on the Bluvfi tokens.
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { NavIcon } from "./nav-icons";
+import { getCharity } from "@/lib/api";
+import { useStaff } from "@/lib/staff";
+import { roleLabel } from "@/lib/stack-label";
 
 type Item = { href: string; label: string; icon: () => ReactNode; match?: string };
 type Group = { id: string; label: string; icon: () => ReactNode; items: Item[] };
@@ -51,6 +54,11 @@ const MAIN: Entry[] = [
   },
 ];
 
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "?";
+}
+
 const FOOT: Item[] = [{ href: "/developers", label: "Developers", icon: NavIcon.developers }];
 
 function isActive(path: string, item: Item) {
@@ -84,15 +92,23 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
     ),
   );
 
+  // The real charity and the signed-in person, from the API. Nothing is invented while they load or if they cannot be read.
+  const [charity, setCharity] = useState<{ id: string; name: string } | null>(null);
+  useEffect(() => {
+    getCharity().then((c) => setCharity(c ? { id: c.id, name: c.name } : null), () => setCharity(null));
+  }, []);
+  const { staff } = useStaff();
+  const orgName = charity?.name ?? "Charity";
+
   return (
     <div className="side-inner">
-      <Link href="/charity" className="org" title="Demo charity">
+      <Link href="/charity" className="org" title={orgName}>
         <span className="org-mark" aria-hidden>
-          D
+          {orgName.trim().charAt(0).toUpperCase() || "C"}
         </span>
         <span className="side-text org-text">
-          <span className="org-name">Demo charity</span>
-          <span className="org-id">ID 01JFDEMO</span>
+          <span className="org-name">{orgName}</span>
+          {charity && <span className="org-id">ID {charity.id}</span>}
         </span>
       </Link>
 
@@ -132,15 +148,15 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
         ))}
       </nav>
 
-      <div className="account" title="Programme lead (sample account)">
+      <Link href="/charity" className="account" title={staff ? `${staff.display_name}, ${roleLabel(staff.role)}` : "Sign in as staff"}>
         <span className="avatar" aria-hidden>
-          PL
+          {staff ? initials(staff.display_name) : "?"}
         </span>
         <span className="side-text account-text">
-          <span className="account-name">Programme lead</span>
-          <span className="account-role">Signer, sample account</span>
+          <span className="account-name">{staff ? staff.display_name : "Not signed in"}</span>
+          <span className="account-role">{staff ? roleLabel(staff.role) : "Staff sign-in"}</span>
         </span>
-      </div>
+      </Link>
     </div>
   );
 }

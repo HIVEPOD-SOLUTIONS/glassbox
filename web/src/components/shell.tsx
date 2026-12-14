@@ -8,6 +8,8 @@ import { Sidebar } from "./sidebar";
 import { NavIcon } from "./nav-icons";
 import { GlassboxMark } from "./icons";
 import { staffCall } from "@/lib/staff";
+import { getCharity } from "@/lib/api";
+import { stackLabel } from "@/lib/stack-label";
 
 const KEY = "glassbox.sidebar.collapsed";
 
@@ -44,6 +46,13 @@ export function Shell({ children }: { children: ReactNode }) {
     // Only signed-in reviewers get a count; everyone else sees none.
     staffCall<unknown[]>("/v1/review-queue").then((q) => setPending(q.length), () => setPending(0));
   }, [path]);
+
+  // What this deployment really is, from the API. Until it answers (or if it cannot), no label is shown rather than a guess.
+  const [simulated, setSimulated] = useState<string[] | null>(null);
+  useEffect(() => {
+    getCharity().then((c) => setSimulated(Array.isArray(c?.simulated) ? c.simulated : null), () => setSimulated(null));
+  }, []);
+  const stack = stackLabel(simulated);
 
   return (
     <div className={`shell${collapsed ? " collapsed" : ""}${drawer ? " drawer-open" : ""}`}>
@@ -99,9 +108,11 @@ export function Shell({ children }: { children: ReactNode }) {
               {NavIcon.bell()}
               {pending > 0 && <span className="count">{pending}</span>}
             </Link>
-            <span className="env-pill" title="Connected to a development stack. Payouts and anchoring are simulated.">
-              Dev stack
-            </span>
+            {stack && (
+              <span className={`env-pill${stack.live ? " live" : ""}`} title={stack.title}>
+                {stack.text}
+              </span>
+            )}
           </div>
         </header>
 

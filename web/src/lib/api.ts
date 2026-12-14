@@ -170,7 +170,7 @@ export type Tracking = {
   anchor: LogEntry | null;
   approvals?: SignedApproval[];
 };
-export type Charity = { id: string; name: string; root_did: string; rules_did: string; api_did: string; chain_payouts?: boolean };
+export type Charity = { id: string; name: string; root_did: string; rules_did: string; api_did: string; chain_payouts?: boolean; /** Parts of this deployment that are still simulated; empty means none. Absent from an older API. */ simulated?: string[] };
 export type ConsistencyProof = { from: number; to: number; from_root: string; to_root: string; proof: string[] };
 
 export const getTreasury = () => get<Treasury>(API_BASE, "/v1/treasury");
