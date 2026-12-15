@@ -1,0 +1,443 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Glassbox CI/CD on AWS: CodePipeline pulls from GitHub, CodeBuild builds the five images and pushes them to ECR,
+  CodeDeploy rolls them out to the existing EC2 server (docker compose). See deploy/aws/README.md. Not yet applied to a real account.
+
+Parameters:
+  GitHubRepo:
+    Type: String
+    Default: HIVEPOD-SOLUTIONS/glassbox
+    Description: The repository, as owner/name.
+  Branch:
+    Type: String
+    Default: main
+  Domain:
+    Type: String
+    MinLength: 3
+    Description: The site's domain, without https:// (the same value as DOMAIN in .env.vm on the server). Baked into the web image.
+    AllowedPattern: '^[A-Za-z0-9.-]+$'
+  InstanceTagValue:
+    Type: String
+    Default: glassbox
+    Description: The Name tag of the server CodeDeploy deploys to.
+  InstanceRoleName:
+    Type: String
+    Default: glassbox-server
+    Description: The existing IAM role of that server. This stack adds permissions to it (pull from ECR, read the bundle from S3).
+  RequireApproval:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Stop for a person to approve before each deployment. The pipeline itself does not run the tests.
+  NotifyEmail:
+    Type: String
+    Default: ""
+    Description: Optional. Email address told when a pipeline run fails or waits for approval (the address must confirm the subscription).
+  BuildComputeType:
+    Type: String
+    Default: BUILD_GENERAL1_MEDIUM
+    AllowedValues: [BUILD_GENERAL1_SMALL, BUILD_GENERAL1_MEDIUM, BUILD_GENERAL1_LARGE]
+  DockerHubSecretArn:
+    Type: String
+    Default: ""
+    Description: Optional. ARN of a Secrets Manager secret with JSON keys "username" and "password", used to pull base images without Docker Hub's anonymous rate limit.
+
+Conditions:
+  NeedsApproval: !Equals [!Ref RequireApproval, "true"]
+  HasEmail: !Not [!Equals [!Ref NotifyEmail, ""]]
+  HasDockerHub: !Not [!Equals [!Ref DockerHubSecretArn, ""]]
+
+Resources:
+  # ---------- Where the bundles and images live ----------
+
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-bundles
+            Status: Enabled
+            ExpirationInDays: 30
+
+  ArtifactBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt ArtifactBucket.Arn
+              - !Sub "${ArtifactBucket.Arn}/*"
+            Condition:
+              Bool: { "aws:SecureTransport": "false" }
+
+  LogRepo:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: glassbox-log
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"Keep the 30 newest images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},"action":{"type":"expire"}}]}'
+  ApiRepo:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: glassbox-api
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"Keep the 30 newest images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},"action":{"type":"expire"}}]}'
+  GatewayRepo:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: glassbox-gateway
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"Keep the 30 newest images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},"action":{"type":"expire"}}]}'
+  AnchorRepo:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: glassbox-anchor
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"Keep the 30 newest images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},"action":{"type":"expire"}}]}'
+  WebRepo:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: glassbox-web
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"Keep the 30 newest images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},"action":{"type":"expire"}}]}'
+
+  # ---------- Source: GitHub (the connection must be authorised once, by hand, in the console) ----------
+
+  GitHubConnection:
+    Type: AWS::CodeStarConnections::Connection
+    Properties:
+      ConnectionName: glassbox-github
+      ProviderType: GitHub
+
+  # ---------- Build ----------
+
+  BuildLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/codebuild/glassbox-build
+      RetentionInDays: 30
+
+  BuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codebuild.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: build
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "${BuildLogGroup.Arn}:*"
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject]
+                Resource: !Sub "${ArtifactBucket.Arn}/*"
+              - Effect: Allow
+                Action: [s3:GetBucketLocation, s3:ListBucket]
+                Resource: !GetAtt ArtifactBucket.Arn
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                Resource:
+                  - !GetAtt LogRepo.Arn
+                  - !GetAtt ApiRepo.Arn
+                  - !GetAtt GatewayRepo.Arn
+                  - !GetAtt AnchorRepo.Arn
+                  - !GetAtt WebRepo.Arn
+              - !If
+                - HasDockerHub
+                - Effect: Allow
+                  Action: secretsmanager:GetSecretValue
+                  Resource: !Ref DockerHubSecretArn
+                - !Ref AWS::NoValue
+
+  BuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: glassbox-build
+      ServiceRole: !GetAtt BuildRole.Arn
+      TimeoutInMinutes: 60
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: deploy/aws/buildspec.yml
+      Artifacts:
+        Type: CODEPIPELINE
+      Cache:
+        Type: LOCAL
+        Modes: [LOCAL_DOCKER_LAYER_CACHE]
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: !Ref BuildComputeType
+        Image: aws/codebuild/standard:7.0
+        PrivilegedMode: true
+        EnvironmentVariables: !If
+          - HasDockerHub
+          - - { Name: DOMAIN, Type: PLAINTEXT, Value: !Ref Domain }
+            - { Name: AWS_ACCOUNT_ID, Type: PLAINTEXT, Value: !Ref "AWS::AccountId" }
+            - { Name: DOCKERHUB_USERNAME, Type: SECRETS_MANAGER, Value: !Sub "${DockerHubSecretArn}:username" }
+            - { Name: DOCKERHUB_PASSWORD, Type: SECRETS_MANAGER, Value: !Sub "${DockerHubSecretArn}:password" }
+          - - { Name: DOMAIN, Type: PLAINTEXT, Value: !Ref Domain }
+            - { Name: AWS_ACCOUNT_ID, Type: PLAINTEXT, Value: !Ref "AWS::AccountId" }
+      LogsConfig:
+        CloudWatchLogs:
+          Status: ENABLED
+          GroupName: !Ref BuildLogGroup
+
+  # ---------- Deploy: CodeDeploy to the server found by its Name tag ----------
+
+  DeployServiceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codedeploy.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSCodeDeployRole"
+
+  DeployApplication:
+    Type: AWS::CodeDeploy::Application
+    Properties:
+      ApplicationName: glassbox
+      ComputePlatform: Server
+
+  DeploymentGroup:
+    Type: AWS::CodeDeploy::DeploymentGroup
+    Properties:
+      ApplicationName: !Ref DeployApplication
+      DeploymentGroupName: glassbox-vm
+      ServiceRoleArn: !GetAtt DeployServiceRole.Arn
+      DeploymentConfigName: CodeDeployDefault.AllAtOnce
+      Ec2TagFilters:
+        - { Key: Name, Value: !Ref InstanceTagValue, Type: KEY_AND_VALUE }
+      AutoRollbackConfiguration:
+        Enabled: true
+        Events: [DEPLOYMENT_FAILURE]
+
+  # What the existing server's role needs: read the bundle CodeDeploy downloads, and pull the images from ECR.
+  InstancePermissions:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: glassbox-cicd-instance
+      Roles: [!Ref InstanceRoleName]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: [s3:GetObject, s3:GetObjectVersion]
+            Resource: !Sub "${ArtifactBucket.Arn}/*"
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt ArtifactBucket.Arn
+          - Effect: Allow
+            Action: ecr:GetAuthorizationToken
+            Resource: "*"
+          - Effect: Allow
+            Action: [ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+            Resource:
+              - !GetAtt LogRepo.Arn
+              - !GetAtt ApiRepo.Arn
+              - !GetAtt GatewayRepo.Arn
+              - !GetAtt AnchorRepo.Arn
+              - !GetAtt WebRepo.Arn
+
+  # ---------- The pipeline ----------
+
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codepipeline.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: pipeline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject]
+                Resource: !Sub "${ArtifactBucket.Arn}/*"
+              - Effect: Allow
+                Action: [s3:GetBucketLocation, s3:ListBucket]
+                Resource: !GetAtt ArtifactBucket.Arn
+              - Effect: Allow
+                Action: [codestar-connections:UseConnection, codeconnections:UseConnection]
+                Resource: !Ref GitHubConnection
+              - Effect: Allow
+                Action: [codebuild:StartBuild, codebuild:BatchGetBuilds, codebuild:StopBuild]
+                Resource: !GetAtt BuildProject.Arn
+              - Effect: Allow
+                Action:
+                  - codedeploy:CreateDeployment
+                  - codedeploy:GetDeployment
+                  - codedeploy:GetDeploymentConfig
+                  - codedeploy:GetApplicationRevision
+                  - codedeploy:RegisterApplicationRevision
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:codedeploy:${AWS::Region}:${AWS::AccountId}:application:${DeployApplication}"
+                  - !Sub "arn:${AWS::Partition}:codedeploy:${AWS::Region}:${AWS::AccountId}:deploymentgroup:${DeployApplication}/${DeploymentGroup}"
+                  - !Sub "arn:${AWS::Partition}:codedeploy:${AWS::Region}:${AWS::AccountId}:deploymentconfig:*"
+
+  Pipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      Name: glassbox
+      PipelineType: V2
+      RoleArn: !GetAtt PipelineRole.Arn
+      ArtifactStore:
+        Type: S3
+        Location: !Ref ArtifactBucket
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: GitHub
+              ActionTypeId: { Category: Source, Owner: AWS, Provider: CodeStarSourceConnection, Version: "1" }
+              Configuration:
+                ConnectionArn: !Ref GitHubConnection
+                FullRepositoryId: !Ref GitHubRepo
+                BranchName: !Ref Branch
+                OutputArtifactFormat: CODE_ZIP
+                DetectChanges: "true"
+              OutputArtifacts: [{ Name: Source }]
+              Namespace: SourceVariables
+        - Name: Build
+          Actions:
+            - Name: BuildAndPush
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: "1" }
+              Configuration:
+                ProjectName: !Ref BuildProject
+                EnvironmentVariables: '[{"name":"COMMIT_ID","value":"#{SourceVariables.CommitId}","type":"PLAINTEXT"}]'
+              InputArtifacts: [{ Name: Source }]
+              OutputArtifacts: [{ Name: Bundle }]
+        - !If
+          - NeedsApproval
+          - Name: Approve
+            Actions:
+              - Name: ApproveDeploy
+                ActionTypeId: { Category: Approval, Owner: AWS, Provider: Manual, Version: "1" }
+                Configuration:
+                  CustomData: "Check that the GitHub CI run for this commit is green, then approve to deploy it to the server."
+          - !Ref AWS::NoValue
+        - Name: Deploy
+          Actions:
+            - Name: DeployToVm
+              ActionTypeId: { Category: Deploy, Owner: AWS, Provider: CodeDeploy, Version: "1" }
+              Configuration:
+                ApplicationName: !Ref DeployApplication
+                DeploymentGroupName: !Ref DeploymentGroup
+              InputArtifacts: [{ Name: Bundle }]
+
+  # ---------- Optional email when a run fails or is waiting for approval ----------
+
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasEmail
+    Properties:
+      TopicName: glassbox-pipeline
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref NotifyEmail }
+
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Condition: HasEmail
+    Properties:
+      Topics: [!Ref AlertTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sns:Publish
+            Resource: !Ref AlertTopic
+
+  PipelineFailedRule:
+    Type: AWS::Events::Rule
+    Condition: HasEmail
+    Properties:
+      Description: A Glassbox pipeline run failed
+      EventPattern:
+        source: [aws.codepipeline]
+        detail-type: [CodePipeline Pipeline Execution State Change]
+        detail:
+          state: [FAILED]
+          pipeline: [!Ref Pipeline]
+      Targets:
+        - { Id: topic, Arn: !Ref AlertTopic }
+
+  ApprovalWaitingRule:
+    Type: AWS::Events::Rule
+    Condition: HasEmail
+    Properties:
+      Description: A Glassbox deployment is waiting for approval
+      EventPattern:
+        source: [aws.codepipeline]
+        detail-type: [CodePipeline Action Execution State Change]
+        detail:
+          state: [STARTED]
+          pipeline: [!Ref Pipeline]
+          type:
+            category: [Approval]
+      Targets:
+        - { Id: topic, Arn: !Ref AlertTopic }
+
+Outputs:
+  ConnectionArn:
+    Description: Authorise this connection once in the console (Developer Tools, Settings, Connections), or the pipeline cannot read GitHub.
+    Value: !Ref GitHubConnection
+  PipelineUrl:
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/codesuite/codepipeline/pipelines/${Pipeline}/view?region=${AWS::Region}"
+  Registry:
+    Description: The ECR registry the images go to (IMAGE_PREFIX on the server).
+    Value: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com"
+  ArtifactBucketName:
+    Value: !Ref ArtifactBucket

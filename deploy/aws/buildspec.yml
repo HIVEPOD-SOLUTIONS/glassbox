@@ -1,0 +1,50 @@
+# CodeBuild: build the five images, push them to ECR tagged with the commit, and assemble the bundle CodeDeploy rolls out.
+# Run by the pipeline in deploy/aws/pipeline.yaml. Variables it sets: DOMAIN, COMMIT_ID, AWS_ACCOUNT_ID (and AWS_DEFAULT_REGION by CodeBuild).
+version: 0.2
+
+phases:
+  pre_build:
+    commands:
+      # An empty DOMAIN bakes "https://api." into the web image, which then cannot reach the API. Stop here instead.
+      - test -n "$DOMAIN" || { echo "ERROR - DOMAIN is empty (set the Domain parameter of the pipeline stack)"; exit 1; }
+      - test -n "$COMMIT_ID" || { echo "ERROR - COMMIT_ID is empty (the pipeline's source action did not pass it)"; exit 1; }
+      - export REGISTRY="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com"
+      - echo "Building commit $COMMIT_ID for $DOMAIN, pushing to $REGISTRY"
+      - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+      # Docker Hub rate-limits anonymous pulls from shared CodeBuild addresses; log in when credentials were given.
+      - if [ -n "${DOCKERHUB_USERNAME:-}" ]; then echo "$DOCKERHUB_PASSWORD" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin; fi
+  build:
+    commands:
+      - export DOCKER_BUILDKIT=1
+      - |
+        set -e
+        for pair in log:services/log/Dockerfile api:services/api/Dockerfile gateway:services/gateway/Dockerfile anchor:services/anchor/Dockerfile web:web/Dockerfile; do
+          name="${pair%%:*}"; file="${pair#*:}"
+          args=""
+          # The web image bakes in where the visitor's browser reaches the API, log and anchor.
+          if [ "$name" = "web" ]; then
+            args="--build-arg NEXT_PUBLIC_API_URL=https://api.$DOMAIN --build-arg NEXT_PUBLIC_LOG_URL=https://log.$DOMAIN --build-arg NEXT_PUBLIC_ANCHOR_URL=https://anchor.$DOMAIN"
+          fi
+          echo "=== $name ==="
+          # shellcheck disable=SC2086
+          docker build -f "$file" -t "$REGISTRY/glassbox-$name:$COMMIT_ID" $args .
+          docker push "$REGISTRY/glassbox-$name:$COMMIT_ID"
+        done
+  post_build:
+    commands:
+      # The bundle: what CodeDeploy copies to the server and runs. The image names ride along in deploy.env, so an
+      # automatic rollback to the previous bundle also brings back the previous images.
+      - mkdir -p out/scripts
+      - cp deploy/aws/appspec.yml out/appspec.yml
+      - cp deploy/aws/scripts/*.sh out/scripts/
+      - cp deploy/docker-compose.cd.yml deploy/Caddyfile out/
+      - printf 'IMAGE_PREFIX=%s\nTAG=%s\nAWS_REGION=%s\n' "$REGISTRY" "$COMMIT_ID" "$AWS_DEFAULT_REGION" > out/deploy.env
+      - cat out/deploy.env
+
+artifacts:
+  base-directory: out
+  files:
+    - '**/*'
+
+cache:
+  paths: []

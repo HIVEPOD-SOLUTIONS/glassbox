@@ -1,0 +1,33 @@
+# CodeDeploy (EC2/on-premises): copy the compose file, Caddyfile and deploy.env to the server, then run the hooks.
+# .env.vm (the server's own secrets and settings) is deliberately not in this list, so a deployment never touches it.
+version: 0.0
+os: linux
+files:
+  - source: /docker-compose.cd.yml
+    destination: /home/ubuntu/glassbox
+  - source: /Caddyfile
+    destination: /home/ubuntu/glassbox
+  - source: /deploy.env
+    destination: /home/ubuntu/glassbox
+file_exists_behavior: OVERWRITE
+permissions:
+  - object: /home/ubuntu/glassbox
+    pattern: "{docker-compose.cd.yml,Caddyfile,deploy.env}"
+    owner: ubuntu
+    group: ubuntu
+    mode: 644
+    type:
+      - file
+hooks:
+  BeforeInstall:
+    - location: scripts/before_install.sh
+      timeout: 300
+      runas: root
+  ApplicationStart:
+    - location: scripts/start.sh
+      timeout: 600
+      runas: ubuntu
+  ValidateService:
+    - location: scripts/validate.sh
+      timeout: 300
+      runas: ubuntu
