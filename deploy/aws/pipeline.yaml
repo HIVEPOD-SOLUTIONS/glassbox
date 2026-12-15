@@ -270,6 +270,14 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
+          # The CodeDeploy agent polls for its work with the server's role; without these it never sees a deployment.
+          - Effect: Allow
+            Action:
+              - codedeploy-commands-secure:GetDeploymentSpecification
+              - codedeploy-commands-secure:PollHostCommand
+              - codedeploy-commands-secure:PutHostCommandAcknowledgement
+              - codedeploy-commands-secure:PutHostCommandComplete
+            Resource: "*"
           - Effect: Allow
             Action: [s3:GetObject, s3:GetObjectVersion]
             Resource: !Sub "${ArtifactBucket.Arn}/*"
