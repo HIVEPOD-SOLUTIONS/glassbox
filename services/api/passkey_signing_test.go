@@ -62,6 +62,12 @@ func TestARuleCanBePublishedWithAPasskeySignature(t *testing.T) {
 	code, out = e.call("POST", "/v1/rules", author, rule)
 	e.expect(201, code, out, "draft by the author")
 	id := out["id"].(string)
+
+	// The publisher can find the draft, with who wrote it and the hash they must sign.
+	drafts := e.list("/v1/rules/drafts", publisher)
+	if len(drafts) != 1 || drafts[0]["id"] != id || drafts[0]["source_hash"] != out["source_hash"] || drafts[0]["created_by"] != "stf_lead" || drafts[0]["author"] == "" {
+		t.Fatalf("drafts: %v", drafts)
+	}
 	newRec := func() lib.Record {
 		return lib.NewRecord("rule.publish", e.app.charityDID, "rule_emergency-rent", map[string]any{
 			"rule_id": "emergency-rent", "version": rule["version"], "source_hash": out["source_hash"], "amount_expr": rule["amount"], "effective_from": rule["effective_from"]})

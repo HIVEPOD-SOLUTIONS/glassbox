@@ -37,6 +37,16 @@ function parseSettings(r: PublishedRule["rule"]): Partial<Settings> {
   };
 }
 
+/** A saved draft, as GET /v1/rules/drafts lists it. Anyone who can publish rules sees every draft, so a second person can publish it. */
+type DraftRow = {
+  id: string;
+  version: number;
+  source_hash: string;
+  created_by: string;
+  author: string;
+  rule: { rule_id: string; version: number; amount: string; effective_from: string; max_award_usd?: number; human_review_above_usd?: number };
+};
+
 function buildRule(rule_id: string, version: number, n: Record<string, number>, effective: string, approver: string) {
   const inc = exactDecimal(n.incomeLimit);
   const max = exactDecimal(n.maxAward);
@@ -78,6 +88,8 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
   const [v, setV] = useState<Settings>({ incomeLimit: "300", minArrears: "1", maxAward: "250", reviewAbove: "200", effective: tomorrow() });
   const [charity, setCharity] = useState("");
   const [draft, setDraft] = useState<{ id: string; source_hash: string } | null>(null);
+  const [drafts, setDrafts] = useState<DraftRow[]>([]);
+  const [picked, setPicked] = useState<DraftRow | null>(null);
   const [seed, setSeed] = useState("");
   const [keys, setKeys] = useState<SigningKey[]>([]);
   const [keyId, setKeyId] = useState("");
@@ -90,9 +102,10 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
   useEffect(() => {
     // The next version must clear everything that exists, drafts included: an unpublished draft
     // already holds its number, and the API refuses a second one with the same version.
-    Promise.all([getRules(), staffCall<{ version: number }[]>("/v1/rules/drafts").catch(() => [])]).then(([rs, drafts]) => {
+    Promise.all([getRules(), staffCall<DraftRow[]>("/v1/rules/drafts").catch(() => [] as DraftRow[])]).then(([rs, drafts]) => {
       const cur = rs?.find((r) => r.in_effect) ?? rs?.find((r) => r.status === "published" && !r.scheduled) ?? null;
       setCurrent(cur);
+      setDrafts(drafts);
       setNextVersion(Math.max(0, ...(rs ?? []).map((r) => r.version), ...drafts.map((d) => d.version)) + 1);
       if (cur) setV((s) => ({ ...s, ...Object.fromEntries(Object.entries(parseSettings(cur.rule)).filter(([, x]) => x !== undefined)) }));
     });
@@ -150,20 +163,27 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
   }, []);
   const passkey = keys.length > 0 && !useSeed;
 
+  // What gets published: a draft just saved here, or one that someone else saved and this person picked.
+  const target = picked
+    ? { id: picked.id, source_hash: picked.source_hash, rule: picked.rule }
+    : draft && rule
+      ? { id: draft.id, source_hash: draft.source_hash, rule }
+      : null;
+
   async function publish() {
-    if (!draft || !rule) return;
+    if (!target) return;
     setBusy(true);
     setError("");
     try {
       const unsigned = {
-        v: 1, type: "rule.publish", ts: new Date().toISOString().replace(/\.\d+Z$/, "Z"), charity, subject: `rule_${rule.rule_id}`,
-        body: { rule_id: rule.rule_id, version: rule.version, source_hash: draft.source_hash, amount_expr: rule.amount, effective_from: rule.effective_from },
+        v: 1, type: "rule.publish", ts: new Date().toISOString().replace(/\.\d+Z$/, "Z"), charity, subject: `rule_${target.rule.rule_id}`,
+        body: { rule_id: target.rule.rule_id, version: target.rule.version, source_hash: target.source_hash, amount_expr: target.rule.amount, effective_from: target.rule.effective_from },
       };
       const key = keys.find((k) => k.credential_id === keyId) ?? keys[0];
       const rec = passkey
         ? await signRecordWithPasskey<{ sig: string }>(unsigned as never, key)
         : await signRecord<{ sig: string }>({ ...unsigned, signer: staff.signing_did } as never, seed);
-      const out = await staffCall<{ log_index: number }>(`/v1/rules/${draft.id}/publish`, "POST", rec);
+      const out = await staffCall<{ log_index: number }>(`/v1/rules/${target.id}/publish`, "POST", rec);
       setPublished(out.log_index);
       setSeed("");
     } catch (e) {
@@ -236,6 +256,31 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
         </div>
       </div>
 
+      {published === null && drafts.length > 0 && (
+        <section className="panel stack-12" aria-labelledby="waiting" style={{ maxWidth: 720 }}>
+          <h2 id="waiting" className="section-heading">Drafts waiting to be published</h2>
+          <p className="small">A rule is published by a different person than the one who drafted it. Review a colleague&apos;s draft here, then sign and publish it.</p>
+          <ul className="stack-8">
+            {drafts.map((d) => {
+              const mine = d.created_by === staff.id;
+              return (
+                <li key={d.id} className="stack-4">
+                  <strong>Version {d.version}</strong>, takes effect {d.rule.effective_from.slice(0, 10)}, up to {formatUsd(d.rule.max_award_usd ?? 0)} per case, staff review above {formatUsd(d.rule.human_review_above_usd ?? 0)}.
+                  <span className="caption"> Drafted by {mine ? "you" : d.author || "another person"}. Source hash {d.source_hash.slice(0, 19)}…</span>
+                  {mine ? (
+                    <span className="caption">A different person has to publish this one.</span>
+                  ) : (
+                    <button className="btn btn-secondary btn-compact" type="button" onClick={() => setPicked(d)} disabled={picked?.id === d.id}>
+                      {picked?.id === d.id ? "Selected below" : "Review and publish"}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
       {error && (<p className="status status-error" role="alert"><BlockIcon size={14} />{error}</p>)}
 
       {published !== null ? (
@@ -243,7 +288,7 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
           <p className="status status-ok"><CheckIcon />Published and signed</p>
           <Link href={`/explorer/${published}`} className="text-action">See the signed record on the public log</Link>
         </div>
-      ) : !draft ? (
+      ) : !target ? (
         <button className="btn btn-primary btn-block" onClick={saveDraft} disabled={!valid || busy} aria-busy={busy} style={{ maxWidth: 360 }}>
           {busy ? "Saving" : "Save draft"}
         </button>
@@ -252,7 +297,7 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
           <h2 className="section-heading">Sign and publish</h2>
           {passkey ? (
             <>
-              <p className="small">Draft saved. Publishing logs a record signed by you as {staff.display_name}, with your passkey. Your device will ask for your fingerprint, face or PIN, and the key never leaves it.</p>
+              <p className="small">{picked ? `Version ${picked.version}, drafted by ${picked.author || "another person"}.` : "Draft saved."} Publishing logs a record signed by you as {staff.display_name}, with your passkey. Your device will ask for your fingerprint, face or PIN, and the key never leaves it.</p>
               {keys.length > 1 && (
                 <label className="field">
                   <span className="label">Passkey</span>
@@ -271,7 +316,7 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
           ) : (
             <>
               <p className="small">
-                Draft saved. Publishing logs a record signed by you as {staff.display_name}.{" "}
+                {picked ? `Version ${picked.version}, drafted by ${picked.author || "another person"}.` : "Draft saved."} Publishing logs a record signed by you as {staff.display_name}.{" "}
                 {staff.signing_did
                   ? "Paste your signing seed; it stays in this tab and is never sent."
                   : "You have no signing key yet. Add a passkey that can sign (an admin can send you a link), or have an admin record an Ed25519 key for you."}

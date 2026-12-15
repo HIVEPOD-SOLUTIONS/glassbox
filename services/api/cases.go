@@ -241,19 +241,23 @@ func mustJCS(raw []byte) []byte { c, _ := lib.JCSRaw(raw); return c }
 func (a *App) listDrafts(w http.ResponseWriter, r *http.Request, _ Staff) error {
 	out := []map[string]any{}
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
-		rows, err := tx.Query(r.Context(), `SELECT id, rule_id, version, body FROM rules WHERE status='draft' ORDER BY rule_id, version`)
+		// source_hash and the author are what a second person needs to review and publish someone else's draft.
+		rows, err := tx.Query(r.Context(), `SELECT r.id, r.rule_id, r.version, r.body, COALESCE(r.created_by,''), COALESCE(s.display_name,'')
+			FROM rules r LEFT JOIN staff s ON s.id = r.created_by WHERE r.status='draft' ORDER BY r.rule_id, r.version`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id, ruleID string
+			var id, ruleID, by, author string
 			var version int
 			var body []byte
-			if err := rows.Scan(&id, &ruleID, &version, &body); err != nil {
+			if err := rows.Scan(&id, &ruleID, &version, &body, &by, &author); err != nil {
 				return err
 			}
-			out = append(out, map[string]any{"id": id, "rule_id": ruleID, "version": version, "status": "draft", "rule": json.RawMessage(body)})
+			canon, _ := lib.JCSRaw(body)
+			out = append(out, map[string]any{"id": id, "rule_id": ruleID, "version": version, "status": "draft", "rule": json.RawMessage(body),
+				"source_hash": lib.SHA256Hex(canon), "created_by": by, "author": author})
 		}
 		return rows.Err()
 	})
