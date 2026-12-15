@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5"
 
@@ -294,6 +295,11 @@ func (a *App) registerBegin(w http.ResponseWriter, r *http.Request) error {
 			UserVerification:   protocol.VerificationRequired,
 		}),
 		webauthn.WithConveyancePreference(protocol.PreferNoAttestation),
+		// ES256 first: only a P-256 passkey can sign records. RS256 stays as a fallback so an old authenticator can still sign in.
+		webauthn.WithCredentialParameters([]protocol.CredentialParameter{
+			{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgES256},
+			{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgRS256},
+		}),
 		webauthn.WithExclusions(exclude))
 	if err != nil {
 		return err

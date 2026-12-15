@@ -454,3 +454,22 @@ fn verify_chunk_checks_each_page_and_reports_the_leaves_it_computed() {
     assert_eq!(r["ok"], false);
     assert!(r["bad"].as_array().unwrap().iter().any(|b| b["index"] == 2));
 }
+
+/// Passkey signatures: the vectors are written by lib/webauthnsig_test.go and checked by Go, TypeScript and Rust.
+#[test]
+fn passkey_signatures_match_go() {
+    let raw = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../lib/testdata/webauthn_vectors.json"
+    ))
+    .expect("lib/testdata/webauthn_vectors.json (run GLASSBOX_WRITE_WEBAUTHN_VECTORS=1 go test ./ -run TestWebAuthnVectors in lib/)");
+    let vs: Vec<Value> = serde_json::from_str(&raw).unwrap();
+    assert!(vs.len() >= 6);
+    for v in &vs {
+        let json = serde_json::to_string(&v["record"]).unwrap();
+        let name = s(&v["name"]);
+        assert_eq!(leaf_hash(&json).unwrap(), s(&v["leaf_hash"]), "{name}: leaf hash");
+        let res = verify_record_sig(&json);
+        assert_eq!(res.is_ok(), v["sig_valid"].as_bool().unwrap(), "{name}: {res:?}");
+    }
+}

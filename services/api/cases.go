@@ -131,13 +131,24 @@ func (a *App) publishRule(w http.ResponseWriter, r *http.Request, s Staff) error
 		}
 		canon, _ := lib.JCSRaw(body)
 		b := rec.Body
+		// The approver signs with a passkey of their own, or with the Ed25519 key recorded for them.
+		keys, err := signingKeysOf(r.Context(), tx, s.ID)
+		if err != nil {
+			return err
+		}
+		viaPasskey := false
+		for _, k := range keys {
+			viaPasskey = viaPasskey || k.DID == rec.Signer
+		}
 		switch {
-		case s.SigningDID == "":
-			return fail(http.StatusForbidden, "staff member has no signing key")
+		case s.SigningDID == "" && len(keys) == 0:
+			return fail(http.StatusForbidden, "staff member has no signing key: add a passkey, or have an admin record an Ed25519 key for them")
 		case rec.Type != "rule.publish" || rec.Charity != a.charityDID:
 			return fail(http.StatusBadRequest, "record must be a rule.publish for this charity")
-		case rec.Signer != s.SigningDID:
+		case !viaPasskey && (s.SigningDID == "" || rec.Signer != s.SigningDID):
 			return fail(http.StatusForbidden, "record must be signed by the approving staff member's own key")
+		case viaPasskey != strings.HasPrefix(rec.Sig, lib.WebAuthnSigPrefix):
+			return fail(http.StatusBadRequest, "a passkey's key signs with a passkey, an Ed25519 key with its seed")
 		case rec.Subject != "rule_"+c.def.RuleID:
 			return fail(http.StatusBadRequest, "subject must be rule_%s", c.def.RuleID)
 		case b["rule_id"] != c.def.RuleID || b["version"] != float64(c.def.Version) ||
@@ -149,6 +160,12 @@ func (a *App) publishRule(w http.ResponseWriter, r *http.Request, s Staff) error
 		}
 		if err := rec.VerifySignature(); err != nil {
 			return fail(http.StatusBadRequest, "signature: %v", err)
+		}
+		if viaPasskey {
+			// The log only takes records from signers it was told about. Staff passkeys are not in its list until they publish.
+			if err := a.ledger.RegisterSigner(r.Context(), rec.Signer, []string{"rule.publish"}); err != nil {
+				return err
+			}
 		}
 		res, err := a.ledger.Append(r.Context(), rec)
 		if err != nil {

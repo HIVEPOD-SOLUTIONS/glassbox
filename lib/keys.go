@@ -105,8 +105,12 @@ func (s *Signer) SignContext(ctx context.Context, msg []byte) (string, error) {
 // IsRemote reports whether the private key lives in KMS.
 func (s *Signer) IsRemote() bool { return s.remote != nil }
 
-// VerifySig checks an ed25519:<base64> signature by the did:key signer.
+// VerifySig checks a record signature by the did:key signer: ed25519:<base64> for an ed25519 key, or
+// webauthn-es256:<base64> for a passkey (see webauthnsig.go).
 func VerifySig(did, sig string, msg []byte) error {
+	if strings.HasPrefix(sig, WebAuthnSigPrefix) {
+		return verifyWebAuthnES256(did, sig, msg)
+	}
 	pub, err := PubFromDID(did)
 	if err != nil {
 		return err

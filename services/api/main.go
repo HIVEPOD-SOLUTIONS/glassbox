@@ -266,6 +266,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/rules/drafts", a.staff(rolesRules, a.listDrafts))
 	mux.HandleFunc("POST /v1/rules/{id}/publish", a.staff(rolesRules, a.publishRule))
 	mux.HandleFunc("GET /v1/me", a.staff(rolesAnyone, a.me))
+	mux.HandleFunc("GET /v1/me/signing-keys", a.staff(rolesAnyone, a.mySigningKeys))
 	mux.HandleFunc("GET /v1/cases", a.staff(rolesAnyone, a.listCases))
 	mux.HandleFunc("POST /v1/applications/{id}/verify-identity", a.staff(rolesReview, a.verifyIdentity))
 	mux.HandleFunc("GET /v1/review-queue", a.staff(rolesReview, a.reviewQueue))

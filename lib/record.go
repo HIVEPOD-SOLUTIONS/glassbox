@@ -83,6 +83,10 @@ func (r Record) signingBytes() ([]byte, error) {
 	return JCS(m)
 }
 
+// SigningBytes is the message a signature covers: JCS of the envelope without sig, with Signer as set.
+// A passkey is asked to sign its SHA-256 as the WebAuthn challenge.
+func (r Record) SigningBytes() ([]byte, error) { return r.signingBytes() }
+
 // SigningSize is the length in bytes of the message that Sign signs (the JCS form of the envelope
 // without sig, with Signer as currently set). AWS KMS Ed25519 keys sign at most 4096 bytes, so
 // callers and tests use it to check a record fits (see docs/kms.md).

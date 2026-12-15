@@ -58,7 +58,8 @@ provider credential is **refused**, and without it a `*_SECRET_ID` is refused: d
 - **AWS.** Account id (ServiceAccount role ARNs), `AWS_REGION`, the KMS aliases and the two wrap ciphertexts, `LOG_ALLOWED_SIGNERS`,
   `LOG_SIGNER_DID`, `CHARITY_DID` (from `keyctl did` / `wrap-charity-seed`). No `GLASSBOX_DEV_KEYS`, no `GLASSBOX_*_KEY` seeds.
 - **Two staff, minimum.** Rules are drafted and published by different people: a staff role of `program_lead` or `admin` for both, each
-  with their own Ed25519 `signing_did` (the key signs `rule.publish` in their browser; it is not a KMS key and not the passkey). Treasury
+  signing `rule.publish` with their own passkey (no setup beyond enrolment) or with an Ed25519 `signing_did` (`go run ./cmd/staff-key`;
+  the seed is pasted in the browser; it is not a KMS key). Treasury
   controls and stuck-payout resolution need two `admin`s. Enrol each person's passkey with an admin-created enrollment link
   (`passkeys.md`); keep a second admin passkey so the last one is never removed. The `staff` table has no API to insert rows: seed it
   by `cmd/seed` or operator SQL.

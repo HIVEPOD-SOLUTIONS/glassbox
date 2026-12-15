@@ -62,7 +62,7 @@ func (s *Server) handleSigners(w http.ResponseWriter, r *http.Request) {
 	if !lib.ReadJSON(w, r, &in) {
 		return
 	}
-	if _, err := lib.PubFromDID(in.DID); err != nil {
+	if err := lib.ValidSignerDID(in.DID); err != nil {
 		lib.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}

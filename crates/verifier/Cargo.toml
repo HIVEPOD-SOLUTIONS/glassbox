@@ -16,6 +16,7 @@ wasm = ["dep:wasm-bindgen"]
 base64 = "0.22"
 bs58 = "0.5"
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"

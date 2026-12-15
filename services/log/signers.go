@@ -55,7 +55,7 @@ func parseBinding(s string, dev bool) (string, map[string]bool, error) {
 		return "", nil, fmt.Errorf("%q has no record types: write did=type|type (a bare DID no longer means any type)", s)
 	}
 	did = strings.TrimSpace(did)
-	if _, err := lib.PubFromDID(did); err != nil {
+	if err := lib.ValidSignerDID(did); err != nil {
 		return "", nil, err
 	}
 	types, err := parseTypes(strings.Split(list, "|"), dev)
@@ -112,7 +112,7 @@ func loadSignersFile(ss signerSet, data string, dev bool) error {
 			continue
 		}
 		if !strings.Contains(line, "=") {
-			if _, err := lib.PubFromDID(line); err != nil {
+			if err := lib.ValidSignerDID(line); err != nil {
 				return fmt.Errorf("signers.txt: %w", err)
 			}
 			log.Printf("log: signers.txt lists %s without record types (old format): it is bound to no types and can append nothing until registered again with types", line)

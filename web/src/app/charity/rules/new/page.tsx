@@ -9,7 +9,8 @@ import { BlockIcon, CheckIcon, InfoIcon } from "@/components/icons";
 import { SAMPLE_APPLICATIONS } from "@/lib/demo-data";
 import { API_BASE, get, getRules, type PublishedRule } from "@/lib/api";
 import { staffCall, type StaffMember } from "@/lib/staff";
-import { signRecord } from "@/lib/sign";
+import { signRecord, signRecordWithPasskey, type SigningKey } from "@/lib/sign";
+import { explainCeremonyError, passkeysSupported } from "@/lib/staff-passkeys";
 import { formatUsd } from "@/lib/format";
 import { exactDecimal, isExactAmount } from "@/lib/rule-literal";
 
@@ -78,6 +79,9 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
   const [charity, setCharity] = useState("");
   const [draft, setDraft] = useState<{ id: string; source_hash: string } | null>(null);
   const [seed, setSeed] = useState("");
+  const [keys, setKeys] = useState<SigningKey[]>([]);
+  const [keyId, setKeyId] = useState("");
+  const [useSeed, setUseSeed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [published, setPublished] = useState<number | null>(null);
@@ -134,24 +138,36 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
     setBusy(false);
   }
 
+  useEffect(() => {
+    if (!passkeysSupported()) return;
+    staffCall<{ keys: SigningKey[] }>("/v1/me/signing-keys").then(
+      (r) => {
+        setKeys(r.keys);
+        setKeyId((id) => id || r.keys[0]?.credential_id || "");
+      },
+      () => setKeys([]),
+    );
+  }, []);
+  const passkey = keys.length > 0 && !useSeed;
+
   async function publish() {
     if (!draft || !rule) return;
     setBusy(true);
     setError("");
     try {
-      const rec = await signRecord<{ sig: string }>(
-        {
-          v: 1, type: "rule.publish", ts: new Date().toISOString().replace(/\.\d+Z$/, "Z"), charity, subject: `rule_${rule.rule_id}`,
-          body: { rule_id: rule.rule_id, version: rule.version, source_hash: draft.source_hash, amount_expr: rule.amount, effective_from: rule.effective_from },
-          signer: staff.signing_did,
-        } as never,
-        seed,
-      );
+      const unsigned = {
+        v: 1, type: "rule.publish", ts: new Date().toISOString().replace(/\.\d+Z$/, "Z"), charity, subject: `rule_${rule.rule_id}`,
+        body: { rule_id: rule.rule_id, version: rule.version, source_hash: draft.source_hash, amount_expr: rule.amount, effective_from: rule.effective_from },
+      };
+      const key = keys.find((k) => k.credential_id === keyId) ?? keys[0];
+      const rec = passkey
+        ? await signRecordWithPasskey<{ sig: string }>(unsigned as never, key)
+        : await signRecord<{ sig: string }>({ ...unsigned, signer: staff.signing_did } as never, seed);
       const out = await staffCall<{ log_index: number }>(`/v1/rules/${draft.id}/publish`, "POST", rec);
       setPublished(out.log_index);
       setSeed("");
     } catch (e) {
-      setError((e as Error).message);
+      setError(e instanceof DOMException ? explainCeremonyError(e, "sign in") : (e as Error).message);
     }
     setBusy(false);
   }
@@ -234,20 +250,54 @@ function Builder({ staff, signOut }: { staff: StaffMember; signOut: () => void }
       ) : (
         <section className="panel stack-12" style={{ maxWidth: 520 }}>
           <h2 className="section-heading">Sign and publish</h2>
-          <p className="small">Draft saved. Publishing logs a record signed by you as {staff.display_name}. Paste your signing seed; it stays in this tab and is never sent.</p>
-          <label className="field">
-            <span className="label">Signing seed (base64)</span>
-            <input className="input mono" type="password" value={seed} onChange={(e) => setSeed(e.target.value)} autoComplete="off" />
-          </label>
-          <button className="btn btn-primary btn-block" onClick={publish} disabled={!seed || busy} aria-busy={busy}>
-            {busy ? "Publishing" : "Sign and publish"}
-          </button>
+          {passkey ? (
+            <>
+              <p className="small">Draft saved. Publishing logs a record signed by you as {staff.display_name}, with your passkey. Your device will ask for your fingerprint, face or PIN, and the key never leaves it.</p>
+              {keys.length > 1 && (
+                <label className="field">
+                  <span className="label">Passkey</span>
+                  <select className="input" value={keyId} onChange={(e) => setKeyId(e.target.value)}>
+                    {keys.map((k) => (<option key={k.credential_id} value={k.credential_id}>{k.name}</option>))}
+                  </select>
+                </label>
+              )}
+              <button className="btn btn-primary btn-block" onClick={publish} disabled={busy} aria-busy={busy}>
+                {busy ? "Waiting for your passkey" : "Sign with passkey and publish"}
+              </button>
+              {staff.signing_did && (
+                <button className="text-action" type="button" onClick={() => setUseSeed(true)}>Use my signing seed instead</button>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="small">
+                Draft saved. Publishing logs a record signed by you as {staff.display_name}.{" "}
+                {staff.signing_did
+                  ? "Paste your signing seed; it stays in this tab and is never sent."
+                  : "You have no signing key yet. Add a passkey that can sign (an admin can send you a link), or have an admin record an Ed25519 key for you."}
+              </p>
+              {staff.signing_did && (
+                <>
+                  <label className="field">
+                    <span className="label">Signing seed (base64)</span>
+                    <input className="input mono" type="password" value={seed} onChange={(e) => setSeed(e.target.value)} autoComplete="off" />
+                  </label>
+                  <button className="btn btn-primary btn-block" onClick={publish} disabled={!seed || busy} aria-busy={busy}>
+                    {busy ? "Publishing" : "Sign and publish"}
+                  </button>
+                  {keys.length > 0 && (
+                    <button className="text-action" type="button" onClick={() => setUseSeed(false)}>Use my passkey instead</button>
+                  )}
+                </>
+              )}
+            </>
+          )}
         </section>
       )}
 
       <p className="notice">
         <InfoIcon />
-        <span>Passkey and hardware-key signing are not built yet, so the key is pasted in. A published rule applies only from its effective date.</span>
+        <span>Your passkey signs the rule on your device, and anyone can check that signature on the public log. A published rule applies only from its effective date.</span>
       </p>
     </main>
   );

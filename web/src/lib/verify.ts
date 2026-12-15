@@ -43,11 +43,95 @@ async function verifyEd25519(did: string, sig: string, message: Uint8Array): Pro
   }
 }
 
+const P256_P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn;
+const P256_B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn;
+
+function modPow(base: bigint, exp: bigint, m: bigint) {
+  let r = 1n;
+  base %= m;
+  for (; exp > 0n; exp >>= 1n, base = (base * base) % m) if (exp & 1n) r = (r * base) % m;
+  return r;
+}
+
+/** A P-256 did:key (multicodec 0x1200, compressed point) as the 65-byte uncompressed point WebCrypto imports. */
+export function p256DidPub(did: string): Uint8Array {
+  if (!did.startsWith("did:key:z")) throw new Error("unsupported DID");
+  let n = 0n;
+  for (const c of did.slice(9)) {
+    const i = B58.indexOf(c);
+    if (i < 0) throw new Error("bad DID");
+    n = n * 58n + BigInt(i);
+  }
+  const bytes: number[] = [];
+  while (n > 0n) {
+    bytes.unshift(Number(n & 0xffn));
+    n >>= 8n;
+  }
+  if (bytes.length !== 35 || bytes[0] !== 0x80 || bytes[1] !== 0x24 || (bytes[2] !== 2 && bytes[2] !== 3)) throw new Error("not a P-256 did:key");
+  let x = 0n;
+  for (const b of bytes.slice(3)) x = (x << 8n) | BigInt(b);
+  const y2 = (x * x * x - 3n * x + P256_B) % P256_P;
+  let y = modPow((y2 + P256_P) % P256_P, (P256_P + 1n) / 4n, P256_P);
+  if ((y * y) % P256_P !== (y2 + P256_P) % P256_P) throw new Error("not a point on P-256");
+  if (Number(y & 1n) !== bytes[2] - 2) y = P256_P - y;
+  const out = new Uint8Array(65);
+  out[0] = 4;
+  for (let i = 0; i < 32; i++) {
+    out[1 + i] = bytes[3 + i];
+    out[33 + i] = Number((y >> BigInt(8 * (31 - i))) & 0xffn);
+  }
+  return out;
+}
+
+/** DER ECDSA signature to the fixed 64-byte r||s WebCrypto expects. */
+function derToRaw(der: Uint8Array): Uint8Array {
+  if (der[0] !== 0x30) throw new Error("bad DER");
+  let i = 2 + (der[1] & 0x80 ? der[1] & 0x7f : 0);
+  const out = new Uint8Array(64);
+  for (const off of [0, 32]) {
+    if (der[i] !== 0x02) throw new Error("bad DER");
+    let len = der[i + 1];
+    let start = i + 2;
+    while (len > 32 && der[start] === 0) (start++, len--);
+    if (len > 32) throw new Error("bad DER");
+    out.set(der.slice(start, start + len), off + 32 - len);
+    i = start + len;
+  }
+  return out;
+}
+
+const b64url = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+/**
+ * The WebCrypto fallback for a passkey signature (lib/webauthnsig.go; the Rust verifier is primary): the assertion's challenge must be this record's hash,
+ * the person must have been present and verified, and the ES256 signature must cover
+ * authenticatorData || SHA-256(clientDataJSON). The relying party and origin are not checked.
+ */
+export async function verifyWebAuthn(did: string, sig: string, message: Uint8Array): Promise<boolean> {
+  try {
+    const { a, c, s } = JSON.parse(atob(sig.slice("webauthn-es256:".length))) as { a: string; c: string; s: string };
+    const authData = unb64(a);
+    const clientData = unb64(c);
+    const cd = JSON.parse(new TextDecoder().decode(clientData)) as { type?: string; challenge?: string };
+    if (cd.type !== "webauthn.get" || cd.challenge !== b64url(await crypto.subtle.digest("SHA-256", message as BufferSource))) return false;
+    if (authData.length < 37 || !(authData[32] & 0x01) || !(authData[32] & 0x04)) return false;
+    const signed = new Uint8Array(authData.length + 32);
+    signed.set(authData);
+    signed.set(new Uint8Array(await crypto.subtle.digest("SHA-256", clientData as BufferSource)), authData.length);
+    const key = await crypto.subtle.importKey("raw", p256DidPub(did) as BufferSource, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, derToRaw(unb64(s)) as BufferSource, signed as BufferSource);
+  } catch {
+    return false;
+  }
+}
+
 export async function verifySignature(rec: LogEntry["record"]): Promise<boolean | "unsupported"> {
   const wasm = await loadVerifier();
   if (wasm) return parseVerdict(wasm.verifyRecordSig(JSON.stringify(rec))).ok;
   const { sig, ...rest } = rec;
-  return verifyEd25519(rec.signer, sig, new TextEncoder().encode(jcs(rest)));
+  const message = new TextEncoder().encode(jcs(rest));
+  if (sig.startsWith("webauthn-es256:")) return verifyWebAuthn(rec.signer, sig, message);
+  return verifyEd25519(rec.signer, sig, message);
 }
 
 async function node(l: Uint8Array, r: Uint8Array) {

@@ -1,0 +1,122 @@
+[
+  {
+    "name": "passkey signature",
+    "record": {
+      "v": 1,
+      "type": "rule.publish",
+      "ts": "2026-12-15T12:00:00Z",
+      "charity": "did:key:z6Mkmv3wmDrUQRwZk91CV16HzrWfygTmwctJPhCEpYVrLmTX",
+      "subject": "rule_emergency-rent",
+      "body": {
+        "effective_from": "2026-12-16T00:00:00Z",
+        "note": "café",
+        "rule_id": "emergency-rent",
+        "version": 4
+      },
+      "signer": "did:key:zDnaexn5xqjPk5uag1xpbj6fJ4CW1Q4FBuqWP9nNxpMS6tZ3g",
+      "sig": "webauthn-es256:eyJhIjoiM1daOTNKSTVOSzJidnRYdGx1aWJydG8rY1M1V1pMMXBOTDZkOHBsZmFlOEZBQUFBQnc9PSIsImMiOiJleUpqYUdGc2JHVnVaMlVpT2lKMFRHZFZOVlpDTVdnMVdYSllhWGRMVldWMmVrbHJTalZVZW14dFZubE5USE5QVTNSQ05WZ3dRMUJ6SWl3aVkzSnZjM05QY21sbmFXNGlPbVpoYkhObExDSnZjbWxuYVc0aU9pSm9kSFJ3Y3pvdkwyZHNZWE56WW05NExtVjRZVzF3YkdVdWIzSm5JaXdpZEhsd1pTSTZJbmRsWW1GMWRHaHVMbWRsZENKOSIsInMiOiJNRVlDSVFEUVdkUFdnUGNjVnRKNWdSR2Q3akY0VVV3RlNhNXlrNHVOeWpielVlWWlrUUloQUxFVmE5UFpObi9RdkJ4U0NkNWRLeEtsUmZ5OW5uR2kzL1lSbDQ5UG5rZzMifQ=="
+    },
+    "leaf_hash": "sha256:d5262df3f753f7e407aa80d7644bf8f7ac4c7fff7ae6ff9b3c625c180c43863d",
+    "sig_valid": true
+  },
+  {
+    "name": "tampered body",
+    "record": {
+      "v": 1,
+      "type": "rule.publish",
+      "ts": "2026-12-15T12:00:00Z",
+      "charity": "did:key:z6Mkmv3wmDrUQRwZk91CV16HzrWfygTmwctJPhCEpYVrLmTX",
+      "subject": "rule_emergency-rent",
+      "body": {
+        "effective_from": "2026-12-16T00:00:00Z",
+        "note": "café",
+        "rule_id": "emergency-rent",
+        "version": 5
+      },
+      "signer": "did:key:zDnaexn5xqjPk5uag1xpbj6fJ4CW1Q4FBuqWP9nNxpMS6tZ3g",
+      "sig": "webauthn-es256:eyJhIjoiM1daOTNKSTVOSzJidnRYdGx1aWJydG8rY1M1V1pMMXBOTDZkOHBsZmFlOEZBQUFBQnc9PSIsImMiOiJleUpqYUdGc2JHVnVaMlVpT2lKMFRHZFZOVlpDTVdnMVdYSllhWGRMVldWMmVrbHJTalZVZW14dFZubE5USE5QVTNSQ05WZ3dRMUJ6SWl3aVkzSnZjM05QY21sbmFXNGlPbVpoYkhObExDSnZjbWxuYVc0aU9pSm9kSFJ3Y3pvdkwyZHNZWE56WW05NExtVjRZVzF3YkdVdWIzSm5JaXdpZEhsd1pTSTZJbmRsWW1GMWRHaHVMbWRsZENKOSIsInMiOiJNRVVDSUJ0S1oxLzNKQktKemkzS2hySGMwa3YxTDhHVlkxaHhocEs3VE9UYzZEelBBaUVBNUdCaXBUMGVndkN2ckRNdzBsMmFhUFJUVE9lOGlvRnZIUUJqNjBxeFl1UT0ifQ=="
+    },
+    "leaf_hash": "sha256:6e93028c07289061e422e34e71667eba14d0a9c95d9eb8528272df300f019ea7",
+    "sig_valid": false
+  },
+  {
+    "name": "signed by a different key",
+    "record": {
+      "v": 1,
+      "type": "rule.publish",
+      "ts": "2026-12-15T12:00:00Z",
+      "charity": "did:key:z6Mkmv3wmDrUQRwZk91CV16HzrWfygTmwctJPhCEpYVrLmTX",
+      "subject": "rule_emergency-rent",
+      "body": {
+        "effective_from": "2026-12-16T00:00:00Z",
+        "note": "café",
+        "rule_id": "emergency-rent",
+        "version": 4
+      },
+      "signer": "did:key:zDnaexn5xqjPk5uag1xpbj6fJ4CW1Q4FBuqWP9nNxpMS6tZ3g",
+      "sig": "webauthn-es256:eyJhIjoiM1daOTNKSTVOSzJidnRYdGx1aWJydG8rY1M1V1pMMXBOTDZkOHBsZmFlOEZBQUFBQnc9PSIsImMiOiJleUpqYUdGc2JHVnVaMlVpT2lKMFRHZFZOVlpDTVdnMVdYSllhWGRMVldWMmVrbHJTalZVZW14dFZubE5USE5QVTNSQ05WZ3dRMUJ6SWl3aVkzSnZjM05QY21sbmFXNGlPbVpoYkhObExDSnZjbWxuYVc0aU9pSm9kSFJ3Y3pvdkwyZHNZWE56WW05NExtVjRZVzF3YkdVdWIzSm5JaXdpZEhsd1pTSTZJbmRsWW1GMWRHaHVMbWRsZENKOSIsInMiOiJNRVVDSUhkTjh5SnhMSk1xWW50YUxMUHJwOTNzM0dCcmR4dUk4bGZuOGRUd1lnUzhBaUVBei81cDFJRm16ME5NUitYNGRWMTJ3VCtpNXIvR3c2bHN1d2tTZFkwSnJpcz0ifQ=="
+    },
+    "leaf_hash": "sha256:9a8547ddf8abac83fb812d8f6c6fae7c2dd26db3445c038228921e622a89568c",
+    "sig_valid": false
+  },
+  {
+    "name": "no user verification",
+    "record": {
+      "v": 1,
+      "type": "rule.publish",
+      "ts": "2026-12-15T12:00:00Z",
+      "charity": "did:key:z6Mkmv3wmDrUQRwZk91CV16HzrWfygTmwctJPhCEpYVrLmTX",
+      "subject": "rule_emergency-rent",
+      "body": {
+        "effective_from": "2026-12-16T00:00:00Z",
+        "note": "café",
+        "rule_id": "emergency-rent",
+        "version": 4
+      },
+      "signer": "did:key:zDnaexn5xqjPk5uag1xpbj6fJ4CW1Q4FBuqWP9nNxpMS6tZ3g",
+      "sig": "webauthn-es256:eyJhIjoiM1daOTNKSTVOSzJidnRYdGx1aWJydG8rY1M1V1pMMXBOTDZkOHBsZmFlOEJBQUFBQnc9PSIsImMiOiJleUpqYUdGc2JHVnVaMlVpT2lKMFRHZFZOVlpDTVdnMVdYSllhWGRMVldWMmVrbHJTalZVZW14dFZubE5USE5QVTNSQ05WZ3dRMUJ6SWl3aVkzSnZjM05QY21sbmFXNGlPbVpoYkhObExDSnZjbWxuYVc0aU9pSm9kSFJ3Y3pvdkwyZHNZWE56WW05NExtVjRZVzF3YkdVdWIzSm5JaXdpZEhsd1pTSTZJbmRsWW1GMWRHaHVMbWRsZENKOSIsInMiOiJNRVVDSVFDa3QvSW5Gc0h6Vk9aNCtVTlhuMk0zbUd0a041N0I4TkoxUkRxWHdyY2xBUUlnYm4vVjZjZEJaZWNZTEhTVXhjOFNkUDZlclVlU28zYit4NDQ0WldxaTVGVT0ifQ=="
+    },
+    "leaf_hash": "sha256:b3e08b6cf1d1f61ab507b5d09c50ade12cfc6e041013d8076d74d2441f4e0bc4",
+    "sig_valid": false
+  },
+  {
+    "name": "wrong challenge",
+    "record": {
+      "v": 1,
+      "type": "rule.publish",
+      "ts": "2026-12-15T12:00:00Z",
+      "charity": "did:key:z6Mkmv3wmDrUQRwZk91CV16HzrWfygTmwctJPhCEpYVrLmTX",
+      "subject": "rule_emergency-rent",
+      "body": {
+        "effective_from": "2026-12-16T00:00:00Z",
+        "note": "café",
+        "rule_id": "emergency-rent",
+        "version": 4
+      },
+      "signer": "did:key:zDnaexn5xqjPk5uag1xpbj6fJ4CW1Q4FBuqWP9nNxpMS6tZ3g",
+      "sig": "webauthn-es256:eyJhIjoiM1daOTNKSTVOSzJidnRYdGx1aWJydG8rY1M1V1pMMXBOTDZkOHBsZmFlOEZBQUFBQnc9PSIsImMiOiJleUpqYUdGc2JHVnVaMlVpT2lKTVdFVlhVWEpqYlhORlVVSlpibmx3TFRaM2VUbGphRlJFTjBkUlVFMVVZa0ZwVjBoR05VbGhVMGxGSWl3aVkzSnZjM05QY21sbmFXNGlPbVpoYkhObExDSnZjbWxuYVc0aU9pSm9kSFJ3Y3pvdkwyZHNZWE56WW05NExtVjRZVzF3YkdVdWIzSm5JaXdpZEhsd1pTSTZJbmRsWW1GMWRHaHVMbWRsZENKOSIsInMiOiJNRVVDSVFESk5uN0ZPcUk2eFQyUmtjVFkzWGNncXJaQVVRZDZuWFl6d3JnNUQ5ZnJmd0lnT1RnaXF2clFqeS96Q21icTllL0s4UXNsQldpcys5NUdYK3lLOFFIQ3Mvcz0ifQ=="
+    },
+    "leaf_hash": "sha256:a0b0e6732f56c066d6a3c279ae2d72ffcd060d00e13af1758b7a1a152fac816d",
+    "sig_valid": false
+  },
+  {
+    "name": "registration ceremony",
+    "record": {
+      "v": 1,
+      "type": "rule.publish",
+      "ts": "2026-12-15T12:00:00Z",
+      "charity": "did:key:z6Mkmv3wmDrUQRwZk91CV16HzrWfygTmwctJPhCEpYVrLmTX",
+      "subject": "rule_emergency-rent",
+      "body": {
+        "effective_from": "2026-12-16T00:00:00Z",
+        "note": "café",
+        "rule_id": "emergency-rent",
+        "version": 4
+      },
+      "signer": "did:key:zDnaexn5xqjPk5uag1xpbj6fJ4CW1Q4FBuqWP9nNxpMS6tZ3g",
+      "sig": "webauthn-es256:eyJhIjoiM1daOTNKSTVOSzJidnRYdGx1aWJydG8rY1M1V1pMMXBOTDZkOHBsZmFlOEZBQUFBQnc9PSIsImMiOiJleUpqYUdGc2JHVnVaMlVpT2lKMFRHZFZOVlpDTVdnMVdYSllhWGRMVldWMmVrbHJTalZVZW14dFZubE5USE5QVTNSQ05WZ3dRMUJ6SWl3aVkzSnZjM05QY21sbmFXNGlPbVpoYkhObExDSnZjbWxuYVc0aU9pSm9kSFJ3Y3pvdkwyZHNZWE56WW05NExtVjRZVzF3YkdVdWIzSm5JaXdpZEhsd1pTSTZJbmRsWW1GMWRHaHVMbU55WldGMFpTSjkiLCJzIjoiTUVRQ0lEVVhzVFpuT08xRmdYRUVaTjFFTjZDdFdndGg1c0pwRGtFUXk0MGNjcG83QWlCdDA0bXZyNXlnUjIvTE9JRmN1QmlSWE16VXdXaXFYRDdxbHBUcWFmUjkxUT09In0="
+    },
+    "leaf_hash": "sha256:972f691e4db82e12b767f185a7c2850ae832746127c506a53ecbc2899b45acda",
+    "sig_valid": false
+  }
+]
