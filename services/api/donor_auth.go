@@ -322,7 +322,7 @@ func (a *App) donorRegisterFinish(w http.ResponseWriter, r *http.Request) error 
 	}
 	cred, err := a.pk.wa.CreateCredential(wUser{id: ch.donorID, name: pl.Name}, ch.sd, parsed)
 	if err != nil {
-		log.Printf("donor registration refused: %v", err)
+		log.Printf("donor registration refused: %s", whyRefused(err))
 		return fail(http.StatusBadRequest, "that passkey could not be verified (wrong site, or the device did not confirm it was you)")
 	}
 	code, codeHash := a.newRecoveryCode()
@@ -466,7 +466,7 @@ func (a *App) donorLoginFinish(w http.ResponseWriter, r *http.Request) error {
 	}
 	cred, err := a.pk.wa.ValidateDiscoverableLogin(lookup, ch.sd, parsed)
 	if err != nil {
-		log.Printf("donor passkey login refused: %v", err)
+		log.Printf("donor passkey login refused: %s", whyRefused(err))
 		return fail(http.StatusUnauthorized, "that passkey is not linked to a donor account: if you have not made one, use Create an account (a staff passkey does not work here)")
 	}
 	if err := a.afterAssertion(ctx, credRow, donorID, cred); err != nil {
@@ -609,7 +609,7 @@ func (a *App) donorAddPasskeyFinish(w http.ResponseWriter, r *http.Request, d do
 	}
 	cred, err := a.pk.wa.CreateCredential(u, ch.sd, parsed)
 	if err != nil {
-		log.Printf("donor passkey registration refused: %v", err)
+		log.Printf("donor passkey registration refused: %s", whyRefused(err))
 		return fail(http.StatusBadRequest, "that passkey could not be verified (wrong site, or the device did not confirm it was you)")
 	}
 	err = a.tx(r.Context(), func(tx pgx.Tx) error {
@@ -799,7 +799,7 @@ func (a *App) donorRecoverFinish(w http.ResponseWriter, r *http.Request) error {
 	}
 	cred, err := a.pk.wa.CreateCredential(u, ch.sd, parsed)
 	if err != nil {
-		log.Printf("donor recovery registration refused: %v", err)
+		log.Printf("donor recovery registration refused: %s", whyRefused(err))
 		return fail(http.StatusBadRequest, "that passkey could not be verified (wrong site, or the device did not confirm it was you)")
 	}
 	fresh, freshHash := a.newRecoveryCode()
@@ -854,4 +854,14 @@ func (a *App) donorNewRecoveryCode(w http.ResponseWriter, r *http.Request, d don
 	}
 	lib.WriteJSON(w, http.StatusOK, map[string]any{"recovery_code": code})
 	return nil
+}
+
+// whyRefused is what the WebAuthn library found wrong, including the detail it keeps out of its message (which flag was missing, what
+// origin or relying party was expected). It goes to the log, never to the donor.
+func whyRefused(err error) string {
+	var pe *protocol.Error
+	if errors.As(err, &pe) && pe.DevInfo != "" {
+		return fmt.Sprintf("%v (%s)", err, strings.TrimSpace(pe.DevInfo))
+	}
+	return err.Error()
 }

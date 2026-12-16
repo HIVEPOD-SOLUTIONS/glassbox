@@ -183,7 +183,7 @@ func (a *App) donorPayFinish(w http.ResponseWriter, r *http.Request, d donorSess
 		}
 		cred, err := a.pk.wa.ValidateLogin(u, ch.sd, parsed)
 		if err != nil {
-			log.Printf("donor payment approval refused: %v", err)
+			log.Printf("donor payment approval refused: %s", whyRefused(err))
 			return errDonorPasskey
 		}
 		var credRow string
