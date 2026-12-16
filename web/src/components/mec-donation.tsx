@@ -10,6 +10,8 @@ import { API_BASE, get, send } from "@/lib/api";
 import { formatUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon } from "@/components/icons";
 import { GiftWalletPay } from "@/components/gift-wallet-pay";
+import { SaveTrackingLink } from "@/components/save-link";
+import { DonorPayInline } from "@/components/donor-pay";
 import type { ChainInfo, OpenWallet } from "@/lib/me-wallet";
 
 type Info = {
@@ -118,14 +120,12 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
           Chain transaction <span className="mono">{done.tx_hash}</span>
         </p>
         {done.tracking_token ? (
-          <>
-            <p className="small">Save your private tracking link. It shows each decision and payout your gift funds. Anyone with the link can see it.</p>
-            <Link href={`/track/${done.tracking_token}`} className="btn btn-primary btn-block">
-              Open my tracking page
-            </Link>
-          </>
+          <SaveTrackingLink token={done.tracking_token} program={done.program} amountUsd={done.amount_usd} txHash={done.tx_hash} />
         ) : (
-          <p className="small">The tracking link was shown when the gift was first recorded and cannot be shown again.</p>
+          <p className="small">
+            The tracking link was shown when the gift was first recorded and cannot be shown again. If it was lost, ask for a new one on the{" "}
+            <Link href="/track">Track page</Link> with this transaction hash and the amount.
+          </p>
         )}
       </section>
     );
@@ -140,6 +140,7 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
       </p>
       {send_ && (
         <>
+          <DonorPayInline program={program} amountUsd={amountUsd} />
           {info.gift_wallets && <GiftWalletPay program={program} amountUsd={amountUsd} />}
           {chainInfo && (
             <section className="stack-8" aria-labelledby="wallet-pay">

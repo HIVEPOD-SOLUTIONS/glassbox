@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BlockIcon, CheckIcon, InfoIcon } from "@/components/icons";
 import { ConfirmButton } from "@/components/inline-actions";
 import { staffCall, type StaffMember } from "@/lib/staff";
+import { getPrograms, type Program } from "@/lib/api";
 import { formatTs, formatUsd } from "@/lib/format";
 
 type Contact = { sms: boolean; email: boolean; has_phone: boolean; has_email: boolean; phone_hint?: string; email_hint?: string };
@@ -273,6 +274,55 @@ export function SettingsPanel({ staff }: { staff: StaffMember }) {
         </ul>
       )}
       <p className="caption">These are set on the server (<span className="mono">SMS_ENABLED</span>, <span className="mono">EMAIL_ENABLED</span>, <span className="mono">SMS_MAX_PER_CASE_PER_DAY</span> in <span className="mono">.env.vm</span>), then the services are restarted. An applicant&rsquo;s own choice still applies on top.</p>
+    </section>
+  );
+}
+
+/** Admin: which programmes let a donor use an email code, not a passkey, to sign up and approve a payment. Off unless switched on here. */
+export function DonorEmailSettings({ staff }: { staff: StaffMember }) {
+  const [programs, setPrograms] = useState<Program[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const load = useCallback(() => getPrograms().then((p) => setPrograms(p ?? [])), []);
+  useEffect(() => {
+    if (staff.role === "admin") void load();
+  }, [staff.role, load]);
+  if (staff.role !== "admin" || !programs?.length) return null;
+
+  async function set(id: string, on: boolean) {
+    setError("");
+    setBusy(id);
+    try {
+      await staffCall(`/v1/programs/${encodeURIComponent(id)}/donor-settings`, "POST", { email_otp: on });
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy("");
+  }
+
+  return (
+    <section className="panel stack-16" aria-labelledby="donor-email">
+      <div className="panel-head">
+        <h2 id="donor-email" className="section-heading">Donor email codes</h2>
+      </div>
+      <p className="caption">
+        A donor normally approves a payment with their passkey. Switch a programme on to let an account with no passkey sign up and approve payments to it with a code sent to their email. A code in an inbox is a weaker proof than a passkey, so it is your call, programme by programme.
+      </p>
+      <Err text={error} />
+      <ul className="rows" aria-label="Programmes and donor email codes">
+        {programs.map((p) => (
+          <li key={p.id} className="row" style={{ flexWrap: "wrap" }}>
+            <div className="row-main">
+              <p className="row-title">{p.id}</p>
+              <p className="caption">{p.donor_email_otp ? "Accepts email codes." : "Passkey only."}</p>
+            </div>
+            <button className="btn btn-secondary btn-compact" type="button" disabled={busy === p.id} onClick={() => set(p.id, !p.donor_email_otp)}>
+              {p.donor_email_otp ? "Turn off" : "Turn on"}
+            </button>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

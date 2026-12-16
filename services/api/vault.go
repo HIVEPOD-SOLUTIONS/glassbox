@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -24,7 +26,10 @@ import (
 // in process memory only; it is never in the environment or on disk.
 //
 // Development: DATA_KEY (base64, 32 bytes) or GLASSBOX_DEV_KEYS=1.
-type Vault struct{ aead cipher.AEAD }
+type Vault struct {
+	aead cipher.AEAD
+	hkey []byte // derived from the data key: lets a value be found again (an email address) without keeping it in the clear
+}
 
 // Environment variables for the KMS-wrapped data key.
 const (
@@ -104,7 +109,8 @@ func NewVaultFrom(ctx context.Context, getenv func(string) string, kc kms.Client
 	if err != nil {
 		return nil, err
 	}
-	return &Vault{aead: aead}, nil
+	hk := sha256.Sum256(append([]byte("glassbox-vault-lookup:"), key...))
+	return &Vault{aead: aead, hkey: hk[:]}, nil
 }
 
 // Seal encrypts plaintext; aad binds the ciphertext to its row (for example the recipient id).
@@ -112,6 +118,14 @@ func (v *Vault) Seal(plaintext []byte, aad string) []byte {
 	nonce := make([]byte, v.aead.NonceSize())
 	_, _ = rand.Read(nonce)
 	return v.aead.Seal(nonce, nonce, plaintext, []byte(aad))
+}
+
+// Hash is a keyed hash of s for one purpose: the same input always gives the same answer, so a sealed value can be looked up, but
+// without the vault key it cannot be tried against a list of likely values.
+func (v *Vault) Hash(purpose, s string) string {
+	m := hmac.New(sha256.New, v.hkey)
+	m.Write([]byte(purpose + "\x00" + s))
+	return hex.EncodeToString(m.Sum(nil))
 }
 
 func (v *Vault) Open(sealed []byte, aad string) ([]byte, error) {

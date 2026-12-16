@@ -181,6 +181,12 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if a.giftWallets != nil {
 		log.Printf("api: one-time deposit addresses are on: gifts are deposited into the treasury %s", a.chainVerify.contract)
 	}
+	if a.donors, err = donorsFromEnv(os.Getenv, a.chainVerify, a.dev, a.pk); err != nil {
+		return nil, err
+	}
+	if a.donors != nil {
+		log.Printf("api: donor accounts are on: each has a wallet that pays into the treasury %s (email codes: %v)", a.chainVerify.contract, a.donors.mailer != nil)
+	}
 	ptok, err := res.Optional(ctx, "PAYOUT_TOKEN")
 	if err != nil {
 		return nil, err
@@ -258,6 +264,36 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/donations/chain", h(a.createChainDonation))
 	mux.HandleFunc("POST /v1/donations/wallet", h(a.createGiftWallet))
 	mux.HandleFunc("GET /v1/donations/wallet/{id}", h(a.giftWalletStatus))
+	mux.HandleFunc("POST /v1/donations/recover-link", h(a.recoverLink))
+
+	// Donor accounts (donor_auth.go, donor_email.go, donor_wallet.go, donor_pay.go, donor_gifts.go). The ceremony and recovery calls are open and
+	// limited per client; the rest need a donor session.
+	mux.HandleFunc("GET /v1/donor/config", h(a.donorConfig))
+	mux.HandleFunc("POST /v1/donor/register/begin", a.donorOpen(donorCeremonyLimit, a.donorRegisterBegin))
+	mux.HandleFunc("POST /v1/donor/register/finish", a.donorOpen(donorCeremonyLimit, a.donorRegisterFinish))
+	mux.HandleFunc("POST /v1/donor/login/begin", a.donorOpen(donorCeremonyLimit, a.donorLoginBegin))
+	mux.HandleFunc("POST /v1/donor/login/finish", a.donorOpen(donorCeremonyLimit, a.donorLoginFinish))
+	mux.HandleFunc("POST /v1/donor/logout", h(a.donorLogout))
+	mux.HandleFunc("POST /v1/donor/recover/code/begin", a.donorOpen(donorRecoverLimit, a.donorRecoverCodeBegin))
+	mux.HandleFunc("POST /v1/donor/recover/payment/begin", a.donorOpen(donorRecoverLimit, a.donorRecoverPaymentBegin))
+	mux.HandleFunc("POST /v1/donor/recover/finish", a.donorOpen(donorCeremonyLimit, a.donorRecoverFinish))
+	mux.HandleFunc("POST /v1/donor/email/signin/start", a.donorOpen(donorEmailLimit, a.donorEmailSignInStart))
+	mux.HandleFunc("POST /v1/donor/email/signin/finish", a.donorOpen(donorRecoverLimit, a.donorEmailSignInFinish))
+	mux.HandleFunc("POST /v1/donor/email/signup/start", a.donorOpen(donorEmailLimit, a.donorEmailSignUpStart))
+	mux.HandleFunc("POST /v1/donor/email/signup/finish", a.donorOpen(donorRecoverLimit, a.donorEmailSignUpFinish))
+	mux.HandleFunc("GET /v1/donor/me", a.donor(a.donorMe))
+	mux.HandleFunc("GET /v1/donor/gifts", a.donor(a.donorGifts))
+	mux.HandleFunc("POST /v1/donor/claim", a.donor(a.donorClaim))
+	mux.HandleFunc("GET /v1/donor/passkeys", a.donor(a.donorPasskeys))
+	mux.HandleFunc("POST /v1/donor/passkeys/begin", a.donor(a.donorAddPasskeyBegin))
+	mux.HandleFunc("POST /v1/donor/passkeys/finish", a.donor(a.donorAddPasskeyFinish))
+	mux.HandleFunc("POST /v1/donor/passkeys/{cred}/revoke", a.donor(a.donorRevokePasskey))
+	mux.HandleFunc("POST /v1/donor/recovery-code", a.donor(a.donorNewRecoveryCode))
+	mux.HandleFunc("POST /v1/donor/email/start", a.donor(a.donorEmailStart))
+	mux.HandleFunc("POST /v1/donor/email/verify", a.donor(a.donorEmailVerify))
+	mux.HandleFunc("POST /v1/donor/email/remove", a.donor(a.donorEmailRemove))
+	mux.HandleFunc("POST /v1/donor/pay/begin", a.donor(a.donorPayBegin))
+	mux.HandleFunc("POST /v1/donor/pay/finish", a.donor(a.donorPayFinish))
 
 	// Applicants (authenticated by the access token returned at creation; SMS arrives via webhook).
 	mux.HandleFunc("POST /v1/applications", h(a.createApplication))
@@ -276,6 +312,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/rules", a.staff(rolesRules, a.createRule))
 	mux.HandleFunc("GET /v1/rules/drafts", a.staff(rolesRules, a.listDrafts))
 	mux.HandleFunc("POST /v1/rules/{id}/publish", a.staff(rolesRules, a.publishRule))
+	mux.HandleFunc("POST /v1/programs/{id}/donor-settings", a.staff(rolesAdmin, a.setProgramDonorSettings))
 	mux.HandleFunc("GET /v1/me", a.staff(rolesAnyone, a.me))
 	mux.HandleFunc("GET /v1/me/signing-keys", a.staff(rolesAnyone, a.mySigningKeys))
 	mux.HandleFunc("GET /v1/cases", a.staff(rolesAnyone, a.listCases))

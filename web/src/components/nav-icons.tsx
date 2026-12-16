@@ -121,6 +121,12 @@ export const NavIcon = {
       <path d="m9 8-4 4 4 4M15 8l4 4-4 4" />
     </Icon>
   ),
+  account: () => (
+    <Icon>
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" />
+    </Icon>
+  ),
   bell: () => (
     <Icon>
       <path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z" />

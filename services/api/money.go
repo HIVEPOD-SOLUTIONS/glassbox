@@ -182,7 +182,7 @@ func (a *App) track(w http.ResponseWriter, r *http.Request) error {
 	}
 	approvals := []signedApproval{}
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
-		if err := tx.QueryRow(r.Context(), `SELECT id, program, currency, amount::float8, created_at FROM donations WHERE tracking_token_hash=$1`, hashToken(r.PathValue("token"))).
+		if err := tx.QueryRow(r.Context(), `SELECT id, program, currency, amount::float8, created_at FROM donations WHERE tracking_token_hash=$1 OR id=(SELECT donation_id FROM donation_links WHERE token_hash=$1)`, hashToken(r.PathValue("token"))).
 			Scan(&don.ID, &don.Program, &don.Currency, &don.Amount, &don.At); err != nil {
 			return err
 		}
@@ -340,6 +340,9 @@ func (a *App) programs(w http.ResponseWriter, r *http.Request) error {
 				continue
 			}
 			p := map[string]any{"id": id, "description": c.def.Description, "rule": id + "@" + itoa(c.def.Version), "human_review_above_usd": c.def.HumanReviewAbove}
+			var emailOTP bool
+			_ = tx.QueryRow(r.Context(), `SELECT donor_email_otp FROM program_settings WHERE charity_id=$1 AND program=$2`, a.charityID, id).Scan(&emailOTP)
+			p["donor_email_otp"] = emailOTP
 			// The questions a person must answer, so the web can ask them and check eligibility in the browser.
 			if s, err := a.factsSchema(c.def.FactsSchema); err == nil {
 				p["facts_schema"] = s

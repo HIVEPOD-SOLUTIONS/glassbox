@@ -5,10 +5,10 @@
 // and this page follows along. The key for the address is kept sealed on the server and used for that one deposit (docs/me-testnet.md,
 // "Gift wallets"). Nothing here holds a key.
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { API_BASE, get, send } from "@/lib/api";
 import { formatUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon } from "@/components/icons";
+import { SaveTrackingLink } from "@/components/save-link";
 
 type Wallet = {
   id: string;
@@ -121,12 +121,7 @@ export function GiftWalletPay({ program, amountUsd }: { program: string; amountU
             Recorded: {formatUsd(Number(wallet.amount_usd))} for {wallet.program}
           </p>
           {wallet.tx_hash && <p className="caption">Chain transaction <span className="mono">{wallet.tx_hash}</span></p>}
-          {wallet.tracking_token && (
-            <>
-              <p className="small">Save your private tracking link. It shows each decision and payout your gift funds. Anyone with the link can see it.</p>
-              <Link href={`/track/${wallet.tracking_token}`} className="btn btn-primary btn-block">Open my tracking page</Link>
-            </>
-          )}
+          {wallet.tracking_token && <SaveTrackingLink token={wallet.tracking_token} program={wallet.program} amountUsd={wallet.amount_usd} txHash={wallet.tx_hash} />}
         </>
       ) : (
         <>

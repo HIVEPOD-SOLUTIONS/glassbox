@@ -54,8 +54,14 @@ func giftWalletsFromEnv(getenv func(string) string, cv *chainVerifier, dev bool)
 	if strings.TrimSpace(getenv("GIFT_WALLETS")) != "1" {
 		return nil, nil
 	}
+	return walletSettings("GIFT_WALLETS", getenv, cv, dev)
+}
+
+// walletSettings reads the chain settings a feature that keeps wallet keys needs (flag names it in the errors). The donor accounts use the
+// same rule as the gift wallets: no keys without the chain, and outside development none under a vault key that is not KMS-wrapped.
+func walletSettings(flag string, getenv func(string) string, cv *chainVerifier, dev bool) (*giftWallets, error) {
 	if cv == nil {
-		return nil, errors.New("GIFT_WALLETS=1 needs ME_REST_URL and ME_TREASURY_CONTRACT")
+		return nil, errors.New(flag + "=1 needs ME_REST_URL and ME_TREASURY_CONTRACT")
 	}
 	if !dev {
 		onKMS, err := kms.Selected(getenv)
@@ -63,12 +69,12 @@ func giftWalletsFromEnv(getenv func(string) string, cv *chainVerifier, dev bool)
 			return nil, err
 		}
 		if !onKMS {
-			return nil, errors.New("GIFT_WALLETS=1 keeps donors' keys sealed with the vault key, which must be wrapped by KMS (GLASSBOX_KEY_PROVIDER=aws-kms) outside development")
+			return nil, errors.New(flag + "=1 keeps donors' keys sealed with the vault key, which must be wrapped by KMS (GLASSBOX_KEY_PROVIDER=aws-kms) outside development")
 		}
 	}
 	g := &giftWallets{chainID: strings.TrimSpace(getenv("ME_CHAIN_ID")), prefix: lib.EnvOr("ME_BECH32_PREFIX", "me"), feeAmount: lib.EnvOr("ME_FEE_AMOUNT", "10000"), poll: giftPollEvery, wait: 45 * time.Second}
 	if g.chainID == "" {
-		return nil, errors.New("GIFT_WALLETS=1 needs ME_CHAIN_ID")
+		return nil, errors.New(flag + "=1 needs ME_CHAIN_ID")
 	}
 	gas, err := strconv.ParseUint(lib.EnvOr("ME_GAS_LIMIT", "400000"), 10, 64)
 	if err != nil || gas == 0 || !uintDigitsRe.MatchString(g.feeAmount) {
@@ -76,6 +82,21 @@ func giftWalletsFromEnv(getenv func(string) string, cv *chainVerifier, dev bool)
 	}
 	g.gas = gas
 	return g, nil
+}
+
+// newWalletKey makes a secp256k1 key and its address. The caller seals the key and wipes it.
+func newWalletKey(g *giftWallets, cv *chainVerifier) (key []byte, addr string, err error) {
+	for i := 0; i < 4; i++ {
+		k := make([]byte, 32)
+		if _, err := rand.Read(k); err != nil {
+			return nil, "", err
+		}
+		// NewClient checks it is a valid key and derives the address; the denom only prices a fee, which this does not send.
+		if cl, err := g.clientFor(cv, "umec", k); err == nil {
+			return k, cl.Address(), nil
+		}
+	}
+	return nil, "", errors.New("could not make a wallet key")
 }
 
 func (g *giftWallets) clientFor(cv *chainVerifier, denom string, key []byte) (*chain.Client, error) {

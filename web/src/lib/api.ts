@@ -101,6 +101,8 @@ export type Program = {
   description: string;
   rule: string;
   human_review_above_usd: number;
+  /** An admin let donors approve a payment to this programme with an email code instead of a passkey (donor accounts). */
+  donor_email_otp?: boolean;
   /** The questions this programme asks. Older API versions leave it out. */
   facts_schema?: FactSchema;
 };
