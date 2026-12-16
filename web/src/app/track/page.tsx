@@ -87,7 +87,7 @@ function LostLink() {
       <h2 id="lost-link" className="section-heading">Get a new link</h2>
       {found ? (
         <>
-          <p className="small">Your old link, if you still find it, keeps working too.</p>
+          <p className="small">This replaces every earlier link for the gift: the old one no longer opens the page.</p>
           <SaveTrackingLink token={found.token} />
         </>
       ) : (

@@ -123,8 +123,8 @@ func (a *App) donorClaim(w http.ResponseWriter, r *http.Request, d donorSess) er
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		var id string
 		var owner *string
-		err := tx.QueryRow(r.Context(), `SELECT id, donor_id FROM donations WHERE tracking_token_hash=$1
-			UNION ALL SELECT dn.id, dn.donor_id FROM donation_links l JOIN donations dn ON dn.id=l.donation_id WHERE l.token_hash=$1 LIMIT 1`, hashToken(tok)).Scan(&id, &owner)
+		err := tx.QueryRow(r.Context(), `SELECT id, donor_id FROM donations WHERE tracking_token_hash=$1 AND primary_link_revoked_at IS NULL
+			UNION ALL SELECT dn.id, dn.donor_id FROM donation_links l JOIN donations dn ON dn.id=l.donation_id WHERE l.token_hash=$1 AND l.revoked_at IS NULL LIMIT 1`, hashToken(tok)).Scan(&id, &owner)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fail(http.StatusNotFound, "no gift has that link")
 		}
@@ -147,8 +147,9 @@ func (a *App) donorClaim(w http.ResponseWriter, r *http.Request, d donorSess) er
 }
 
 // recoverLink is POST /v1/donations/recover-link {"payment_ref","amount"}: a donor who lost the link of a gift made without an account gives
-// the payment's own reference (the transaction hash, or the provider's id) and its amount, and gets a new link. The old one keeps working: it
-// is the one the public log commits to. A transaction hash is public, so this shows no more than the gift's own public page: where it went.
+// the payment's own reference (the transaction hash, or the provider's id) and its amount, and gets a new link. Every earlier link stops
+// opening the page (a lost link may also have been found); the public log keeps the first link's hash as the record of the gift. A
+// transaction hash is public, so anyone who knows it and the amount could replace a donor's link: the donor then recovers again.
 func (a *App) recoverLink(w http.ResponseWriter, r *http.Request) error {
 	if !donorLinkLimit.allow(a.clientIP(r)) {
 		return fail(http.StatusTooManyRequests, "too many attempts; wait a while and try again")
@@ -175,7 +176,21 @@ func (a *App) recoverLink(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	tok, err := a.addDonationLink(r.Context(), id)
+	tok := newToken("trk_")
+	err = a.tx(r.Context(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), `UPDATE donations SET primary_link_revoked_at=COALESCE(primary_link_revoked_at, now()) WHERE id=$1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `UPDATE donation_links SET revoked_at=now() WHERE donation_id=$1 AND revoked_at IS NULL`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), `INSERT INTO donation_links (token_hash, charity_id, donation_id) VALUES ($1,$2,$3)`, hashToken(tok), a.charityID, id); err != nil {
+			return err
+		}
+		// An account that holds the gift keeps the new link, so its page still opens from there.
+		_, err := tx.Exec(r.Context(), `UPDATE donations SET tracking_token_enc=$2 WHERE id=$1 AND donor_id IS NOT NULL`, id, a.vault.Seal([]byte(tok), "donation-link:"+id))
+		return err
+	})
 	if err != nil {
 		return err
 	}

@@ -475,12 +475,21 @@ func TestALostTrackingLinkIsReissuedForAGiftMadeWithoutAnAccount(t *testing.T) {
 	if tok == paid["tracking_token"] || !strings.HasPrefix(tok, "trk_") {
 		t.Fatalf("link %v", out)
 	}
-	// Both links open the page.
-	for _, t2 := range []string{tok, paid["tracking_token"].(string)} {
-		if code, _ := e.call("GET", "/track/"+t2, nil, nil); code != 200 {
-			t.Fatalf("link %s: %d", t2[:8], code)
-		}
+	// The new link opens the page; the lost one no longer does, and the account's own copy is the new one.
+	if code, _ := e.call("GET", "/track/"+tok, nil, nil); code != 200 {
+		t.Fatalf("new link: %d", code)
 	}
+	if code, _ := e.call("GET", "/track/"+paid["tracking_token"].(string), nil, nil); code != 404 {
+		t.Fatalf("old link still opens: %d", code)
+	}
+	if _, g := e.call("GET", "/v1/donor/gifts", dH(d.session), nil); g["gifts"].([]any)[0].(map[string]any)["tracking_token"] != tok {
+		t.Fatalf("the account kept the old link: %v", g)
+	}
+	_, again := e.call("POST", "/v1/donations/recover-link", nil, map[string]any{"payment_ref": hash, "amount": 10})
+	if code, _ := e.call("GET", "/track/"+tok, nil, nil); code != 404 || again["tracking_token"] == tok {
+		t.Fatalf("recovering again should replace the link: %d", code)
+	}
+	tok = again["tracking_token"].(string)
 	// And a donor can add a gift to their account with the link they were given.
 	o := e.donorSignUp("Bo")
 	if code, out := e.call("POST", "/v1/donor/claim", dH(o.session), map[string]any{"tracking_token": "https://example.org/track/" + tok}); code != 409 {

@@ -56,7 +56,7 @@ A tracking link is shown once, when a gift is first recorded, and only its hash 
 * **Copy link**, **Download receipt** (a text file with the link, programme, amount and chain transaction) and **Save on this device** (the browser's own storage; listed on the Track page).
 * **Add to my account** when the donor is signed in; the account keeps the link, sealed, so it is never lost.
 
-For a gift made without an account whose link was lost, the Track page's *Lost your link?* takes the payment reference (the transaction hash, or the payment provider's id) and the amount and issues a new link. The old one keeps working: the public log commits to its hash. A transaction hash is public, so this shows no more than the gift's own public tracking page.
+For a gift made without an account whose link was lost, the Track page's *Lost your link?* takes the payment reference (the transaction hash, or the payment provider's id) and the amount and issues a new link. Every earlier link stops opening the page, since a lost link may also have been found; the public log keeps the first link's hash as the record of the gift, and an account that holds the gift keeps the new link. A transaction hash is public, so anyone who knows it and the amount could replace a donor's link: the donor then asks again, or opens the gift from their account.
 
 ## Switching it on
 
