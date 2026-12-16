@@ -467,7 +467,7 @@ func (a *App) donorLoginFinish(w http.ResponseWriter, r *http.Request) error {
 	cred, err := a.pk.wa.ValidateDiscoverableLogin(lookup, ch.sd, parsed)
 	if err != nil {
 		log.Printf("donor passkey login refused: %v", err)
-		return errDonorPasskey
+		return fail(http.StatusUnauthorized, "that passkey is not linked to a donor account: if you have not made one, use Create an account (a staff passkey does not work here)")
 	}
 	if err := a.afterAssertion(ctx, credRow, donorID, cred); err != nil {
 		return err
