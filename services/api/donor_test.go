@@ -768,8 +768,28 @@ func TestDonorAccountSettingsFromTheEnvironment(t *testing.T) {
 	if _, err := donorsFromEnv(env(map[string]string{"DONOR_ACCOUNTS": "1", "ME_CHAIN_ID": "x", "DONOR_EMAIL": "ses"}), cv, true, pk); err == nil || !strings.Contains(err.Error(), "DONOR_EMAIL_FROM") {
 		t.Fatalf("SES without a sender: %v", err)
 	}
+	if _, err := donorsFromEnv(env(map[string]string{"DONOR_ACCOUNTS": "1", "ME_CHAIN_ID": "x", "DONOR_USER_VERIFICATION": "never"}), cv, true, pk); err == nil {
+		t.Fatal("an unknown verification level was accepted")
+	}
+	if g, err := donorsFromEnv(env(map[string]string{"DONOR_ACCOUNTS": "1", "ME_CHAIN_ID": "x"}), cv, true, pk); err != nil || g.uv != "required" {
+		t.Fatalf("the default is strict: %v %v", g, err)
+	}
+	if g, err := donorsFromEnv(env(map[string]string{"DONOR_ACCOUNTS": "1", "ME_CHAIN_ID": "x", "DONOR_USER_VERIFICATION": "preferred"}), cv, true, pk); err != nil || g.uv != "preferred" {
+		t.Fatalf("preferred: %v %v", g, err)
+	}
 	g, err := donorsFromEnv(env(map[string]string{"DONOR_ACCOUNTS": "1", "ME_CHAIN_ID": "x", "DONOR_EMAIL": "simulator"}), cv, true, pk)
 	if err != nil || g == nil || g.mailer == nil || g.chain.chainID != "x" {
 		t.Fatalf("on: %v %v", g, err)
+	}
+}
+
+func TestWithPreferredVerificationAnApprovalWithoutAPinIsAccepted(t *testing.T) {
+	e, node, _ := donorEnv(t)
+	e.app.donors.uv = "preferred"
+	d := e.donorSignUp("Ada")
+	node.credit(e.donorAddress(d.session), 20_000_000)
+	d.auth.uv = false // a device that signs without checking the person
+	if code, out := e.donorPay(d.session, d.auth, "emergency-rent", 10); code != 201 {
+		t.Fatalf("preferred should accept it: %d %v", code, out)
 	}
 }

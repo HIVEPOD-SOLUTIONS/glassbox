@@ -22,6 +22,10 @@ What the approval covers is fixed in step 1; step 2 cannot change the programme 
 
 The wallet's key can do one thing: deposit into this charity's treasury. A stolen session or a stolen key cannot send money anywhere else.
 
+## User verification
+
+A passkey approval must prove the person was checked (a PIN, fingerprint or face), not just that the device was present: `DONOR_USER_VERIFICATION=required`, the default. A device that signs without checking, such as a Windows PC with no Windows Hello set up, or some password-manager passkeys, is refused with "That passkey was not accepted", and the API log says `User verification required but flag not set by authenticator`. Set `DONOR_USER_VERIFICATION=preferred` to accept it. That is weaker: whoever holds an unlocked device can approve a gift. The wallet can still only pay into the charity's treasury, so it is reasonable on a test network, not for real money.
+
 ## Who holds the key
 
 The service. The key is made at sign-up, sealed with the vault (AES-256-GCM, the row as associated data, under a data key wrapped by KMS) and opened only to sign an approved deposit. This is custody: the service holds donors' money between funding and giving. `DONOR_ACCOUNTS=1` therefore refuses to start outside development without `GLASSBOX_KEY_PROVIDER=aws-kms`, and the account page says to keep to test amounts while this runs on a test network. Do not turn it on for real money without a decision about custody, limits and what happens to a wallet nobody can open again (there is no tool for moving a wallet's funds out; an operator would do it by hand from the sealed key).

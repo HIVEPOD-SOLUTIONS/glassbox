@@ -37,6 +37,10 @@ const (
 type donors struct {
 	chain  *giftWallets
 	mailer donorMailer
+	// uv is how hard a passkey must check the person: required (the default) refuses an approval the device gave without a PIN or fingerprint;
+	// preferred accepts it. DONOR_USER_VERIFICATION=preferred is for a test network and for devices that cannot verify, and is weaker: whoever
+	// holds an unlocked device can approve a gift. The wallet can still only pay into this charity's treasury.
+	uv protocol.UserVerificationRequirement
 }
 
 var (
@@ -66,7 +70,22 @@ func donorsFromEnv(getenv func(string) string, cv *chainVerifier, dev bool, pk *
 	if err != nil {
 		return nil, err
 	}
-	return &donors{chain: g, mailer: m}, nil
+	uv := protocol.VerificationRequired
+	switch v := strings.ToLower(strings.TrimSpace(getenv("DONOR_USER_VERIFICATION"))); v {
+	case "", "required":
+	case "preferred":
+		uv = protocol.VerificationPreferred
+	default:
+		return nil, fmt.Errorf("DONOR_USER_VERIFICATION must be required or preferred, not %q", v)
+	}
+	return &donors{chain: g, mailer: m, uv: uv}, nil
+}
+
+func (a *App) donorUV() protocol.UserVerificationRequirement {
+	if a.donors != nil && a.donors.uv != "" {
+		return a.donors.uv
+	}
+	return protocol.VerificationRequired
 }
 
 // donor guards a donor endpoint: accounts must be on, and the caller must hold a live session.
@@ -225,7 +244,7 @@ func (a *App) loadDonorUser(ctx context.Context, tx pgx.Tx, donorID string) (wUs
 	return u, rows.Err()
 }
 
-func registrationOptions(u wUser) []webauthn.RegistrationOption {
+func (a *App) registrationOptions(u wUser) []webauthn.RegistrationOption {
 	var exclude []protocol.CredentialDescriptor
 	for _, c := range u.creds {
 		exclude = append(exclude, protocol.CredentialDescriptor{Type: protocol.PublicKeyCredentialType, CredentialID: c.ID})
@@ -235,7 +254,7 @@ func registrationOptions(u wUser) []webauthn.RegistrationOption {
 		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
 			ResidentKey:        protocol.ResidentKeyRequirementRequired,
 			RequireResidentKey: ptr(true),
-			UserVerification:   protocol.VerificationRequired,
+			UserVerification:   a.donorUV(),
 		}),
 		webauthn.WithConveyancePreference(protocol.PreferNoAttestation),
 		webauthn.WithCredentialParameters([]protocol.CredentialParameter{
@@ -284,7 +303,7 @@ func (a *App) donorRegisterBegin(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	id := lib.NewID("dnr")
-	creation, sd, err := a.pk.wa.BeginRegistration(wUser{id: id, name: name}, registrationOptions(wUser{})...)
+	creation, sd, err := a.pk.wa.BeginRegistration(wUser{id: id, name: name}, a.registrationOptions(wUser{})...)
 	if err != nil {
 		return err
 	}
@@ -425,7 +444,7 @@ func (a *App) recoveryHash(code string) string {
 // ---- sign-in ----
 
 func (a *App) donorLoginBegin(w http.ResponseWriter, r *http.Request) error {
-	opts, sd, err := a.pk.wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
+	opts, sd, err := a.pk.wa.BeginDiscoverableLogin(webauthn.WithUserVerification(a.donorUV()))
 	if err != nil {
 		return err
 	}
@@ -567,7 +586,7 @@ func (a *App) donorAddPasskeyBegin(w http.ResponseWriter, r *http.Request, d don
 	}); err != nil {
 		return err
 	}
-	creation, sd, err := a.pk.wa.BeginRegistration(u, registrationOptions(u)...)
+	creation, sd, err := a.pk.wa.BeginRegistration(u, a.registrationOptions(u)...)
 	if err != nil {
 		return err
 	}
@@ -752,7 +771,7 @@ func (a *App) beginRecovery(w http.ResponseWriter, r *http.Request, donorID, via
 		return err
 	}
 	// A device that already holds one of this account's passkeys need not make another.
-	creation, sd, err := a.pk.wa.BeginRegistration(u, registrationOptions(u)...)
+	creation, sd, err := a.pk.wa.BeginRegistration(u, a.registrationOptions(u)...)
 	if err != nil {
 		return err
 	}

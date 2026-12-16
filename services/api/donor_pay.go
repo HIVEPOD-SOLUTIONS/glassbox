@@ -104,7 +104,7 @@ func (a *App) donorPayBegin(w http.ResponseWriter, r *http.Request, d donorSess)
 		}); err != nil {
 			return err
 		}
-		opts, sd, err := a.pk.wa.BeginLogin(u, webauthn.WithUserVerification(protocol.VerificationRequired))
+		opts, sd, err := a.pk.wa.BeginLogin(u, webauthn.WithUserVerification(a.donorUV()))
 		if err != nil {
 			return err
 		}
