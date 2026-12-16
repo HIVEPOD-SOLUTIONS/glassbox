@@ -156,6 +156,7 @@ func (a *App) chainDonationInfo(w http.ResponseWriter, r *http.Request) error {
 		"enabled": true, "contract": a.chainVerify.contract, "denom": cfg.Denom, "units_per_cent": cfg.UnitsPerCent,
 		"chain_id": lib.EnvOr("ME_CHAIN_ID", ""), "rest_url": a.chainVerify.rest, "bech32_prefix": lib.EnvOr("ME_BECH32_PREFIX", "me"),
 		"fee_amount": lib.EnvOr("ME_FEE_AMOUNT", "10000"), "gas_limit": lib.EnvOr("ME_GAS_LIMIT", "400000"),
+		"gift_wallets": a.giftWallets != nil, // a donor with no wallet can be given a one-time deposit address (gift_wallet.go)
 	})
 	return nil
 }
@@ -180,34 +181,50 @@ func (a *App) createChainDonation(w http.ResponseWriter, r *http.Request) error 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
+	out, dup, err := a.recordChainDeposit(ctx, hash)
+	if err != nil {
+		return err
+	}
+	if dup {
+		lib.WriteJSON(w, http.StatusOK, out)
+		return nil
+	}
+	lib.WriteJSON(w, http.StatusCreated, out)
+	return nil
+}
+
+// recordChainDeposit reads a transaction from the chain and records the gift it made, only if it really deposited into this
+// charity's treasury. The answer carries the tracking token unless the gift was already recorded (dup). The donor's pasted hash
+// and the gift wallets' watcher (gift_wallet.go) both come through here, so the chain is the proof either way.
+func (a *App) recordChainDeposit(ctx context.Context, hash string) (map[string]any, bool, error) {
 	dep, err := a.chainVerify.deposit(ctx, hash)
 	switch {
 	case errors.Is(err, errTxNotFound):
-		return fail(http.StatusNotFound, "that transaction is not on the chain (yet): check the hash, and try again in a few seconds")
+		return nil, false, fail(http.StatusNotFound, "that transaction is not on the chain (yet): check the hash, and try again in a few seconds")
 	case err != nil:
 		var he httpErr
 		if errors.As(err, &he) {
-			return err
+			return nil, false, err
 		}
-		return fail(http.StatusBadGateway, "%v", err)
+		return nil, false, fail(http.StatusBadGateway, "%v", err)
 	}
 	cfg, err := a.chainVerify.config(ctx)
 	if err != nil {
-		return fail(http.StatusBadGateway, "the chain did not answer")
+		return nil, false, fail(http.StatusBadGateway, "the chain did not answer")
 	}
 	if dep.Denom != cfg.Denom {
-		return fail(http.StatusUnprocessableEntity, "that deposit is not in the treasury's coin")
+		return nil, false, fail(http.StatusUnprocessableEntity, "that deposit is not in the treasury's coin")
 	}
 	per, _ := new(big.Int).SetString(cfg.UnitsPerCent, 10)
 	if per.Sign() <= 0 {
-		return fail(http.StatusBadGateway, "the treasury config could not be read")
+		return nil, false, fail(http.StatusBadGateway, "the treasury config could not be read")
 	}
 	centsBig, rem := new(big.Int).QuoRem(dep.Units, per, new(big.Int))
 	if rem.Sign() != 0 {
-		return fail(http.StatusUnprocessableEntity, "that deposit is not a whole number of US cents (%s %s per cent), so it cannot be recorded as a gift: ask the charity to record it", cfg.UnitsPerCent, cfg.Denom)
+		return nil, false, fail(http.StatusUnprocessableEntity, "that deposit is not a whole number of US cents (%s %s per cent), so it cannot be recorded as a gift: ask the charity to record it", cfg.UnitsPerCent, cfg.Denom)
 	}
 	if !centsBig.IsInt64() || float64(centsBig.Int64())/100 > lib.MaxUSD || centsBig.Sign() <= 0 {
-		return fail(http.StatusUnprocessableEntity, "that deposit's amount is out of range")
+		return nil, false, fail(http.StatusUnprocessableEntity, "that deposit's amount is out of range")
 	}
 	ref := ""
 	if depositRefRe.MatchString(dep.Ref) {
@@ -218,15 +235,13 @@ func (a *App) createChainDonation(w http.ResponseWriter, r *http.Request) error 
 		Program: dep.Program, Amount: amount, Currency: poolCurrency, DonorRef: ref, ChainTx: hash, PaymentRef: "me:" + hash,
 	})
 	if err != nil {
-		return err
+		return nil, false, err
 	}
 	out := map[string]any{"donation_id": id, "log_index": idx, "amount_usd": fmt.Sprintf("%.2f", amount), "program": dep.Program, "tx_hash": hash}
 	if dup {
 		out["duplicate"] = true
-		lib.WriteJSON(w, http.StatusOK, out)
-		return nil
+		return out, true, nil
 	}
 	out["tracking_token"] = token
-	lib.WriteJSON(w, http.StatusCreated, out)
-	return nil
+	return out, false, nil
 }

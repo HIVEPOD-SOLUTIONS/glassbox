@@ -58,6 +58,9 @@ func main() {
 		log.Fatal(err)
 	}
 	res.Start(ctx)
+	if app.giftWallets != nil {
+		go app.runGiftWallets(ctx)
+	}
 	log.Printf("api: charity %s (%s), rules signer %s", app.charityID, app.charityDID, app.rulesKey.DID)
 	lib.Serve("api", lib.EnvOr("API_ADDR", ":8080"), lib.CORS(app.Routes()))
 }
@@ -172,6 +175,12 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if a.chainVerify != nil {
 		log.Printf("api: completing an ME payout is verified against the treasury contract %s", a.chainVerify.contract)
 	}
+	if a.giftWallets, err = giftWalletsFromEnv(os.Getenv, a.chainVerify, a.dev); err != nil {
+		return nil, err
+	}
+	if a.giftWallets != nil {
+		log.Printf("api: one-time deposit addresses are on: gifts are deposited into the treasury %s", a.chainVerify.contract)
+	}
 	ptok, err := res.Optional(ctx, "PAYOUT_TOKEN")
 	if err != nil {
 		return nil, err
@@ -247,6 +256,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/donations", a.donationGate(h(a.createDonation)))
 	mux.HandleFunc("GET /v1/donations/chain", h(a.chainDonationInfo))
 	mux.HandleFunc("POST /v1/donations/chain", h(a.createChainDonation))
+	mux.HandleFunc("POST /v1/donations/wallet", h(a.createGiftWallet))
+	mux.HandleFunc("GET /v1/donations/wallet/{id}", h(a.giftWalletStatus))
 
 	// Applicants (authenticated by the access token returned at creation; SMS arrives via webhook).
 	mux.HandleFunc("POST /v1/applications", h(a.createApplication))

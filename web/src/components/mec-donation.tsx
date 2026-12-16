@@ -9,11 +9,12 @@ import Link from "next/link";
 import { API_BASE, get, send } from "@/lib/api";
 import { formatUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon } from "@/components/icons";
+import { GiftWalletPay } from "@/components/gift-wallet-pay";
 import type { ChainInfo, OpenWallet } from "@/lib/me-wallet";
 
 type Info = {
   enabled: boolean; contract?: string; denom?: string; units_per_cent?: string; chain_id?: string;
-  rest_url?: string; bech32_prefix?: string; fee_amount?: string; gas_limit?: string;
+  rest_url?: string; bech32_prefix?: string; fee_amount?: string; gas_limit?: string; gift_wallets?: boolean;
 };
 type Recorded = { donation_id: string; amount_usd: string; program: string; tx_hash: string; tracking_token?: string; duplicate?: boolean };
 
@@ -139,6 +140,7 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
       </p>
       {send_ && (
         <>
+          {info.gift_wallets && <GiftWalletPay program={program} amountUsd={amountUsd} />}
           {chainInfo && (
             <section className="stack-8" aria-labelledby="wallet-pay">
               <h3 id="wallet-pay" className="label">Pay here with a wallet key</h3>

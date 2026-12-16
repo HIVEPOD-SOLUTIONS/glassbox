@@ -772,7 +772,44 @@ A donor can give in MEC instead of a card, and the gift is **recorded from the c
 4. A deposit that is not a whole number of cents, or that holds more than one deposit, is refused with a reason; the coins are still in the treasury, and
    an administrator can record the gift by hand.
 
-Limits: a browser wallet flow is not built (the donor sends the transaction with any wallet or `chainctl`); the gift is counted at 1 USD per
+Two more ways to give, both ending in the same chain-verified record:
+
+* **Pay from a key pasted into the page** (`web/src/lib/me-wallet.ts`). The donor pastes a recovery phrase or a private key (plain Cosmos keys,
+  derivation 118); the page signs the Deposit message in the browser and sends it to the node's REST address (`rest_url` in
+  `GET /v1/donations/chain`; the fee and gas come from `ME_FEE_AMOUNT` and `ME_GAS_LIMIT`, default 10,000 umec and 400,000 gas, the testnet's
+  minimum fee being 10,000). The key stays in the tab. The transaction bytes are the same as `lib/chain` builds
+  (`lib/chain/testdata/deposit_tx_vector.json`).
+* **Gift wallets** (below), for a donor with no wallet to sign with.
+
+### Gift wallets (one-time deposit addresses)
+
+Off unless `GIFT_WALLETS=1`. A donor who cannot sign a transaction asks for an address, pays it from any wallet or exchange, and the service moves
+the money into the treasury for them.
+
+1. `POST /v1/donations/wallet {"program","amount"}` makes a fresh secp256k1 key, seals it with the vault (AES-256-GCM under a data key that
+   KMS wraps, `services/api/vault.go`, the row's id as associated data) and stores `gift_wallets` (migration 0015). It answers with the address and the
+   amount to send: the gift in `umec` (cents times `units_per_cent`) plus the deposit's fee. The programme must have a published rule in effect.
+   Rate-limited per client; at most 500 gifts may be waiting at once.
+2. A watcher in the API (every 10 seconds, one goroutine: **run one API replica**) reads the address's balance. When it holds the gift and the fee
+   it sends everything but the fee, in whole cents, into the treasury with the Deposit message `{"donation_ref":"gift_…","program":"…"}`, signed by the
+   gift wallet's key. A donor who sends extra gives extra. Under a cent is left behind.
+3. It then records the gift from that chain transaction through the same check as a pasted hash (`recordChainDeposit`), so the gift is on the
+   public log with the deposit as its reference. `GET /v1/donations/wallet/{id}` (the id is the donor's secret) returns the status, its history and, once
+   recorded, the tracking token.
+4. Failures are handled in steps: a refused or failed send is retried up to 5 times; a send that may already be pending (the node says the
+   transaction already exists), or a wallet whose key cannot be opened, goes to `needs_review` and is **not** retried; a deposit the chain has not
+   shown yet is waited for, never sent twice (the wallet sends one transaction in its life, and a node search by sender finds it again).
+   An address nobody pays is `expired` after 7 days and its key kept.
+
+What this is, plainly: the server holds the donor's money between their payment and the deposit, and holds the key while it does. Nothing can leave
+the address except into this charity's treasury through that one code path, but the key is on the server. So it refuses to turn on outside development
+unless the vault key is wrapped by KMS (`GLASSBOX_KEY_PROVIDER=aws-kms`), the key is opened only to sign the deposit and wiped after, and every step
+is in `gift_wallet_events`. Back up nothing from the key table to places the vault key is not protected.
+
+Recovering money from `needs_review` or `expired` wallets is by hand: open the row's key with the vault (an operator with the KMS key), and send the
+balance back to the donor from a machine you trust. There is no tool for it yet.
+
+Limits: the gift is counted at 1 USD per
 `units_per_cent * 100` units, the contract's own rate, with no price feed; the API trusts the node it is configured with (`ME_REST_URL`).
 `GET /v1/donations/chain` tells the page whether this is on, and the contract, denom and rate.
 
