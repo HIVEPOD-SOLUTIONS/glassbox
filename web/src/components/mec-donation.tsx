@@ -9,8 +9,12 @@ import Link from "next/link";
 import { API_BASE, get, send } from "@/lib/api";
 import { formatUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon } from "@/components/icons";
+import type { ChainInfo, OpenWallet } from "@/lib/me-wallet";
 
-type Info = { enabled: boolean; contract?: string; denom?: string; units_per_cent?: string; chain_id?: string };
+type Info = {
+  enabled: boolean; contract?: string; denom?: string; units_per_cent?: string; chain_id?: string;
+  rest_url?: string; bech32_prefix?: string; fee_amount?: string; gas_limit?: string;
+};
 type Recorded = { donation_id: string; amount_usd: string; program: string; tx_hash: string; tracking_token?: string; duplicate?: boolean };
 
 function newRef(): string {
@@ -27,6 +31,11 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
   const [error, setError] = useState("");
   const [done, setDone] = useState<Recorded | null>(null);
   const [copied, setCopied] = useState("");
+  // Paying from a key the donor pastes (lib/me-wallet.ts). The key and the opened wallet live in this tab's memory only.
+  const [secret, setSecret] = useState("");
+  const [wallet, setWallet] = useState<OpenWallet | null>(null);
+  const [walletBusy, setWalletBusy] = useState("");
+  const [walletError, setWalletError] = useState("");
   useEffect(() => {
     get<Info>(API_BASE, "/v1/donations/chain").then((i) => setInfo(i ?? { enabled: false }));
     setRef(newRef());
@@ -46,8 +55,8 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
   const command = send_ ? `chainctl treasury deposit --amount ${send_.units} --donation-ref ${ref} --program ${program}` : "";
   const copy = (what: string, text: string) => navigator.clipboard?.writeText(text).then(() => setCopied(what), () => setCopied(""));
 
-  async function record() {
-    const h = hash.trim();
+  async function record(fromWallet?: string) {
+    const h = (fromWallet ?? hash).trim();
     if (!/^[0-9A-Fa-f]{64}$/.test(h)) return setError("A transaction hash is 64 letters and digits (0-9, A-F).");
     setError("");
     setBusy(true);
@@ -57,6 +66,43 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
       setError((e as Error).message);
     }
     setBusy(false);
+  }
+
+  const chainInfo: ChainInfo | null =
+    info.contract && info.denom && info.chain_id && info.rest_url && info.bech32_prefix && info.fee_amount && info.gas_limit
+      ? { contract: info.contract, denom: info.denom, chain_id: info.chain_id, rest_url: info.rest_url, bech32_prefix: info.bech32_prefix, fee_amount: info.fee_amount, gas_limit: info.gas_limit }
+      : null;
+  const fmt = (units: bigint) => `${units} ${info.denom ?? ""}`;
+
+  async function checkWallet() {
+    if (!chainInfo) return;
+    setWalletError("");
+    setWalletBusy("Reading the wallet");
+    try {
+      const { openWallet } = await import("@/lib/me-wallet");
+      setWallet(await openWallet(secret, chainInfo));
+    } catch (e) {
+      setWallet(null);
+      setWalletError((e as Error).message);
+    }
+    setWalletBusy("");
+  }
+
+  async function payFromWallet() {
+    if (!chainInfo || !wallet || !send_) return;
+    setWalletError("");
+    setWalletBusy("Waiting for the chain");
+    try {
+      const { sendDeposit } = await import("@/lib/me-wallet");
+      const tx = await sendDeposit(wallet, chainInfo, { amount: send_.units, msg: message });
+      setWallet(null);
+      setSecret("");
+      setHash(tx);
+      await record(tx);
+    } catch (e) {
+      setWalletError((e as Error).message);
+    }
+    setWalletBusy("");
   }
 
   if (done) {
@@ -93,6 +139,44 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
       </p>
       {send_ && (
         <>
+          {chainInfo && (
+            <section className="stack-8" aria-labelledby="wallet-pay">
+              <h3 id="wallet-pay" className="label">Pay here with a wallet key</h3>
+              <p className="caption">
+                Use a wallet made for testing. Your key stays in this tab and is sent nowhere but to sign this one transaction on the chain.
+                It is forgotten when you reload or leave. Plain Cosmos keys only (derivation 118), not Ethereum-style addresses.
+              </p>
+              <label className="field">
+                <span className="label">Recovery phrase or private key</span>
+                <input
+                  className="input mono" type="password" value={secret} autoComplete="off" spellCheck={false}
+                  onChange={(e) => { setSecret(e.target.value); setWallet(null); }}
+                />
+              </label>
+              {!wallet ? (
+                <button className="btn btn-secondary btn-compact" type="button" onClick={checkWallet} disabled={secret.trim() === "" || !!walletBusy} aria-busy={!!walletBusy}>
+                  {walletBusy || "Check wallet"}
+                </button>
+              ) : (
+                <>
+                  <p className="small">
+                    Wallet <span className="mono">{wallet.address}</span> holds <strong className="mono">{fmt(wallet.balance)}</strong>.
+                    Sending <strong className="mono">{send_.units} {send_.denom}</strong> plus a fee of <span className="mono">{info.fee_amount}</span>.
+                  </p>
+                  <button className="btn btn-primary btn-block" type="button" onClick={payFromWallet} disabled={!!walletBusy || !program} aria-busy={!!walletBusy}>
+                    {walletBusy || `Send ${formatUsd(amountUsd)} from this wallet`}
+                  </button>
+                </>
+              )}
+              {walletError && (
+                <p className="status status-error" role="alert">
+                  <BlockIcon size={14} />
+                  {walletError}
+                </p>
+              )}
+            </section>
+          )}
+          <h3 className="label">Or send it from your own wallet</h3>
           <ol className="stack-8" style={{ paddingLeft: 20 }}>
             <li>
               Send <strong className="mono">{send_.units} {send_.denom}</strong> to the contract <span className="mono">{info.contract}</span> with this message:
@@ -115,7 +199,7 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
               {error}
             </p>
           )}
-          <button className="btn btn-primary btn-block" onClick={record} disabled={busy || hash.trim() === "" || !program} aria-busy={busy}>
+          <button className="btn btn-primary btn-block" onClick={() => record()} disabled={busy || hash.trim() === "" || !program} aria-busy={busy}>
             {busy ? "Checking the chain" : "Record my gift"}
           </button>
         </>

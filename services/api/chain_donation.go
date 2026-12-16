@@ -150,9 +150,12 @@ func (a *App) chainDonationInfo(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return fail(http.StatusBadGateway, "the chain did not answer")
 	}
+	// What a browser needs to send the deposit itself from a key the donor holds (web/src/lib/me-wallet.ts): the node's
+	// public REST address, the address prefix, and a fee the testnet accepts (its minimum is 10,000 umec for a transaction).
 	lib.WriteJSON(w, http.StatusOK, map[string]any{
 		"enabled": true, "contract": a.chainVerify.contract, "denom": cfg.Denom, "units_per_cent": cfg.UnitsPerCent,
-		"chain_id": lib.EnvOr("ME_CHAIN_ID", ""),
+		"chain_id": lib.EnvOr("ME_CHAIN_ID", ""), "rest_url": a.chainVerify.rest, "bech32_prefix": lib.EnvOr("ME_BECH32_PREFIX", "me"),
+		"fee_amount": lib.EnvOr("ME_FEE_AMOUNT", "10000"), "gas_limit": lib.EnvOr("ME_GAS_LIMIT", "400000"),
 	})
 	return nil
 }

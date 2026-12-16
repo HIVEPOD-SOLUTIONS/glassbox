@@ -82,6 +82,10 @@ func TestMECDonationIsRecordedFromTheChainOnly(t *testing.T) {
 	if out["enabled"] != true || out["contract"] != testTreasury || out["denom"] != "umec" || out["units_per_cent"] != "10000" {
 		t.Fatalf("info %v", out)
 	}
+	// Enough for a browser to send the deposit itself: where the node is, the address prefix, and a fee the testnet accepts.
+	if out["rest_url"] == "" || out["rest_url"] == nil || out["bech32_prefix"] != "me" || out["fee_amount"] != "10000" || out["gas_limit"] != "400000" {
+		t.Fatalf("info lacks what a browser wallet needs: %v", out)
+	}
 
 	// Without the charity's token an ordinary gift is refused, but a deposit proven on chain is not.
 	if code, _ := e.call("POST", "/v1/donations", nil, map[string]any{"program": "emergency-rent", "amount": 12.34}); code != 403 {
