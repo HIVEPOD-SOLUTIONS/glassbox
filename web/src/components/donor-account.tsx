@@ -438,6 +438,9 @@ function SecurityCard({ me, onChanged }: { me: DonorMe; onChanged: () => void })
   const [emailSent, setEmailSent] = useState(false);
   const [emailCode, setEmailCode] = useState("");
   const [note, setNote] = useState("");
+  // The notice switches flip at once and are put back if saving fails, rather than waiting for the account to reload.
+  const [notices, setNotices] = useState({ receipt: me.notices?.receipt ?? false, used: me.notices?.used ?? false });
+  useEffect(() => setNotices({ receipt: me.notices?.receipt ?? false, used: me.notices?.used ?? false }), [me.notices?.receipt, me.notices?.used]);
 
   const load = useCallback(() => { donor.passkeys().then(setKeys, () => setKeys([])); }, []);
   useEffect(load, [load]);
@@ -526,6 +529,41 @@ function SecurityCard({ me, onChanged }: { me: DonorMe; onChanged: () => void })
             <button className="btn btn-secondary btn-compact" type="button" disabled={!!busy}
               onClick={() => act("rm", async () => { await donor.emailRemove(); setNote("Email removed."); onChanged(); })}>Remove email</button>
           )}
+        </div>
+      )}
+
+      {me.email_codes.available && me.email_verified && me.notices && (
+        <div className="stack-8">
+          <h3 className="label">Email notices</h3>
+          <p className="small">
+            Off unless you turn them on. They go only to your verified address, and never name anyone we help. Each message gives an amount, a programme and the private link to your gift.
+          </p>
+          {([
+            ["receipt", "A receipt when a gift is recorded"],
+            ["used", "A note when a payout draws on my gift"],
+          ] as const).map(([key, label]) => (
+            <label key={key} className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+              <input
+                type="checkbox"
+                checked={notices[key]}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  setNotices((n) => ({ ...n, [key]: on }));
+                  act(`notice-${key}`, async () => {
+                    try {
+                      await donor.setNotices({ [key]: on });
+                    } catch (err) {
+                      setNotices((n) => ({ ...n, [key]: !on }));
+                      throw err;
+                    }
+                    setNote("Saved.");
+                    onChanged();
+                  });
+                }}
+              />
+              <span>{label}</span>
+            </label>
+          ))}
         </div>
       )}
       {note && <p className="status status-ok"><CheckIcon />{note}</p>}

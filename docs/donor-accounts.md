@@ -53,6 +53,19 @@ Mail goes through `DONOR_EMAIL=ses` (Amazon SES, `DONOR_EMAIL_FROM` verified the
 
 Recovery attempts are limited to eight an hour for each client address.
 
+## Notices
+
+Two emails a donor can ask for under *My account, Email notices*. Both are off until switched on, need a verified address, and only go to it.
+
+* **A receipt** when a gift is recorded on the account: amount, programme, the time, the chain transaction and the gift's private tracking link.
+* **A note when a payout draws on their gift**: how much of that payout came from their gifts, the programme, and the same link. It never names a recipient, a case, a payout provider or a payment reference: donors learn that a payout was funded, not who got it.
+
+A donor with no account gets nothing: no address is collected from them. Their link and the Track page are what they have.
+
+How it works. A notice is written to `donor_notifications` in the same database transaction as the event it reports (a gift recorded; a payout marked sent, in `finishPayoutTx`), and only if the donor has that notice on at that moment. A worker (every 15 seconds, any number of replicas: each notice is taken with a row lock) sends it later. So the event never waits on the mail, a stopped process loses nothing, and a repeat sends nothing (one receipt per gift, one note per donor per payout; marking a payout sent twice is not news). At send time the worker looks again: a switch turned off, or an address removed, since the notice was written makes it `skipped`. A failed send is retried after 2, 4, 8 and 16 minutes, then marked `failed`; the donor's gift and payout are unaffected either way. Removing the email turns both switches off.
+
+Links in the email use `DONOR_SITE_URL`, or else the first `WEBAUTHN_ORIGINS` entry (the same site). The tracking link in an email is a private capability: anyone who reads the email can open that gift's page, which is why notices are opt-in. Needs `DONOR_EMAIL=ses` (or the simulator in development).
+
 ## Tracking links
 
 A tracking link is shown once, when a gift is first recorded, and only its hash is kept. Every thank-you screen offers:

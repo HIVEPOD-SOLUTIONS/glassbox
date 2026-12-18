@@ -454,7 +454,7 @@ func (a *App) donorEmailRemove(w http.ResponseWriter, r *http.Request, d donorSe
 		if n == 0 {
 			return fail(http.StatusConflict, "add a passkey first: the email is the only way into this account besides its recovery code")
 		}
-		if _, err := tx.Exec(r.Context(), `UPDATE donors SET email_enc=NULL, email_hash=NULL, email_verified_at=NULL WHERE id=$1`, d.id); err != nil {
+		if _, err := tx.Exec(r.Context(), `UPDATE donors SET email_enc=NULL, email_hash=NULL, email_verified_at=NULL, notify_receipt=false, notify_used=false WHERE id=$1`, d.id); err != nil {
 			return err
 		}
 		return a.donorEvent(r.Context(), tx, d.id, "email_removed", "")

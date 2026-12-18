@@ -1027,19 +1027,20 @@ func (a *App) finishPayoutTx(ctx context.Context, tx pgx.Tx, id, newStatus, txRe
 	if _, err := tx.Exec(ctx, `UPDATE applications SET status='paid' WHERE id=$1`, appID); err != nil {
 		return 0, err
 	}
-	rows, err := tx.Query(ctx, `SELECT d.id, (d.amount - COALESCE((SELECT SUM(al.amount) FROM allocations al WHERE al.donation_id=d.id),0))::float8
+	rows, err := tx.Query(ctx, `SELECT d.id, (d.amount - COALESCE((SELECT SUM(al.amount) FROM allocations al WHERE al.donation_id=d.id),0))::float8, COALESCE(d.donor_id,'')
 			FROM donations d WHERE d.program=$1 AND d.currency=$2 ORDER BY d.created_at, d.id FOR UPDATE OF d`, program, poolCurrency)
 	if err != nil {
 		return 0, err
 	}
 	type slot struct {
-		id  string
-		rem float64
+		id    string
+		rem   float64
+		donor string
 	}
 	var slots []slot
 	for rows.Next() {
 		var s slot
-		if err := rows.Scan(&s.id, &s.rem); err != nil {
+		if err := rows.Scan(&s.id, &s.rem, &s.donor); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -1047,6 +1048,12 @@ func (a *App) finishPayoutTx(ctx context.Context, tx pgx.Tx, id, newStatus, txRe
 	}
 	rows.Close()
 	left := cents(amount)
+	// What this payout drew from each donor's gifts, for the note a donor may have asked for (donor_notify.go).
+	type share struct {
+		total, best int64
+		donation    string
+	}
+	shares := map[string]*share{}
 	for _, s := range slots {
 		if left <= 0 {
 			break
@@ -1060,6 +1067,22 @@ func (a *App) finishPayoutTx(ctx context.Context, tx pgx.Tx, id, newStatus, txRe
 			return 0, err
 		}
 		left -= take
+		if s.donor != "" {
+			sh := shares[s.donor]
+			if sh == nil {
+				sh = &share{}
+				shares[s.donor] = sh
+			}
+			sh.total += take
+			if take > sh.best {
+				sh.best, sh.donation = take, s.id
+			}
+		}
+	}
+	for donor, sh := range shares {
+		if err := a.enqueueDonorNotice(ctx, tx, "used", donor, sh.donation, id, sh.total); err != nil {
+			return 0, err
+		}
 	}
 	if left > 0 {
 		// The money has moved, so the payout is recorded as sent regardless; but the donations no longer hold all

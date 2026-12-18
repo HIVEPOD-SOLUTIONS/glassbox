@@ -13,6 +13,7 @@ const ROUTES: Record<string, Route> = {
   me: { method: "GET", api: "/v1/donor/me" },
   gifts: { method: "GET", api: "/v1/donor/gifts" },
   claim: { method: "POST", api: "/v1/donor/claim" },
+  notifications: { method: "POST", api: "/v1/donor/notifications" },
   logout: { method: "POST", api: "/v1/donor/logout", ends: true },
   "register/begin": { method: "POST", api: "/v1/donor/register/begin" },
   "register/finish": { method: "POST", api: "/v1/donor/register/finish", opens: true },

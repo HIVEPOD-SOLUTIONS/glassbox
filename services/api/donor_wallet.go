@@ -102,10 +102,11 @@ func (a *App) donorMe(w http.ResponseWriter, r *http.Request, d donorSess) error
 	var verified, recSet *time.Time
 	var passkeys int
 	var address string
+	var nReceipt, nUsed bool
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
-		return tx.QueryRow(r.Context(), `SELECT d.email_enc, d.email_verified_at, d.recovery_set_at, w.address,
+		return tx.QueryRow(r.Context(), `SELECT d.email_enc, d.email_verified_at, d.recovery_set_at, w.address, d.notify_receipt, d.notify_used,
 			(SELECT count(*) FROM donor_credentials c WHERE c.donor_id=d.id AND c.revoked_at IS NULL AND NOT c.clone_flagged)
-			FROM donors d JOIN donor_wallets w ON w.donor_id=d.id WHERE d.id=$1`, d.id).Scan(&enc, &verified, &recSet, &address, &passkeys)
+			FROM donors d JOIN donor_wallets w ON w.donor_id=d.id WHERE d.id=$1`, d.id).Scan(&enc, &verified, &recSet, &address, &nReceipt, &nUsed, &passkeys)
 	})
 	if err != nil {
 		return err
@@ -135,6 +136,7 @@ func (a *App) donorMe(w http.ResponseWriter, r *http.Request, d donorSess) error
 		return err
 	}
 	out["email_codes"] = map[string]any{"available": a.mailerOn(), "programs": progs}
+	out["notices"] = map[string]any{"available": a.noticesOn() && verified != nil, "receipt": nReceipt, "used": nUsed}
 	lib.WriteJSON(w, http.StatusOK, out)
 	return nil
 }

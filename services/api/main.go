@@ -61,6 +61,9 @@ func main() {
 	if app.giftWallets != nil {
 		go app.runGiftWallets(ctx)
 	}
+	if app.noticesOn() {
+		go app.runDonorNotices(ctx)
+	}
 	log.Printf("api: charity %s (%s), rules signer %s", app.charityID, app.charityDID, app.rulesKey.DID)
 	lib.Serve("api", lib.EnvOr("API_ADDR", ":8080"), lib.CORS(app.Routes()))
 }
@@ -292,6 +295,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/donor/email/start", a.donor(a.donorEmailStart))
 	mux.HandleFunc("POST /v1/donor/email/verify", a.donor(a.donorEmailVerify))
 	mux.HandleFunc("POST /v1/donor/email/remove", a.donor(a.donorEmailRemove))
+	mux.HandleFunc("POST /v1/donor/notifications", a.donor(a.donorNotices))
 	mux.HandleFunc("POST /v1/donor/pay/begin", a.donor(a.donorPayBegin))
 	mux.HandleFunc("POST /v1/donor/pay/finish", a.donor(a.donorPayFinish))
 

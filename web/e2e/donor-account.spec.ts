@@ -23,14 +23,15 @@ async function withAuthenticator(page: Page) {
 
 /** Stubs the account endpoints. `state` is what the "server" remembers. */
 async function stubAccount(page: Page) {
-  const state = { signedIn: false, credentialId: "", registered: null as null | Record<string, unknown>, assertion: null as null | Record<string, unknown>, balance: "25.00" };
+  const state = { signedIn: false, credentialId: "", registered: null as null | Record<string, unknown>, assertion: null as null | Record<string, unknown>, balance: "25.00", emailOn: false, receipt: false, used: false };
   await page.route("**/api/donor/config", (r) => json(r, { enabled: true, email_codes: false }));
   await page.route("**/api/donor/me", (r) =>
     state.signedIn
       ? json(r, {
-          id: "dnr_e2e", display_name: "Ada", signed_in_with: "passkey", passkeys: 1, has_recovery_code: true, email: null, email_verified: false,
+          id: "dnr_e2e", display_name: "Ada", signed_in_with: "passkey", passkeys: 1, has_recovery_code: true, email: state.emailOn ? "a•••@example.org" : null, email_verified: state.emailOn,
           wallet: { address: ADDRESS, denom: "umec", balance_units: "250000000", balance_usd: state.balance, units_per_cent: "10000", fee_units: "10000" },
-          email_codes: { available: false, programs: [] },
+          email_codes: { available: state.emailOn, programs: [] },
+          notices: { available: state.emailOn, receipt: state.receipt, used: state.used },
         })
       : json(r, { error: "your session has ended; sign in again" }, 401),
   );
@@ -56,6 +57,12 @@ async function stubAccount(page: Page) {
     return json(r, { donor_id: "dnr_e2e", display_name: "Ada", recovery_code: RECOVERY }, 201);
   });
   await page.route("**/api/donor/gifts", (r) => json(r, { gifts: [], pending: [] }));
+  await page.route("**/api/donor/notifications", (r) => {
+    const b = r.request().postDataJSON() as { receipt?: boolean; used?: boolean };
+    if (b.receipt !== undefined) state.receipt = b.receipt;
+    if (b.used !== undefined) state.used = b.used;
+    return json(r, { receipt: state.receipt, used: state.used });
+  });
   await page.route("**/api/donor/passkeys", (r) => json(r, [{ id: "dpk_1", name: "This device", created_at: "2026-12-16T10:00:00Z", last_used_at: null }]));
   await page.route("**/v1/programs", (r) =>
     r.request().method() === "OPTIONS" ? r.fulfill({ status: 204, headers: cors }) : r.fulfill({ headers: cors, contentType: "application/json", body: JSON.stringify([{ id: "emergency-rent", description: "Rent", rule: "emergency-rent@1", human_review_above_usd: 500 }]) }),
@@ -209,4 +216,31 @@ test("the Donate page offers the wallet to someone with no account, and says not
   await page.reload();
   await expect(page.getByRole("heading", { name: "Give in MEC" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Pay from your Glassbox wallet" })).toHaveCount(0);
+});
+
+test("email notices are offered only with a verified address, and each switch is saved on its own", async ({ page }) => {
+  const state = await stubAccount(page);
+  state.signedIn = true;
+  await page.goto("/account");
+  await expect(page.getByRole("heading", { name: "How you sign in" })).toBeVisible();
+  // No verified address: nothing to switch on.
+  await expect(page.getByRole("heading", { name: "Email notices" })).toHaveCount(0);
+
+  state.emailOn = true;
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Email notices" })).toBeVisible();
+  const receipt = page.getByLabel("A receipt when a gift is recorded");
+  const used = page.getByLabel("A note when a payout draws on my gift");
+  await expect(receipt).not.toBeChecked();
+  await expect(used).not.toBeChecked();
+
+  await receipt.check();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  expect(state.receipt).toBe(true);
+  expect(state.used).toBe(false);
+  await used.check();
+  await expect.poll(() => state.used).toBe(true);
+  await receipt.uncheck();
+  await expect.poll(() => state.receipt).toBe(false);
+  expect(state.used).toBe(true);
 });

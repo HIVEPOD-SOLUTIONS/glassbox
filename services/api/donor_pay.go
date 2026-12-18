@@ -323,8 +323,14 @@ func (a *App) finishDonorPayment(ctx context.Context, payID, donorID, hash strin
 		if _, err := tx.Exec(ctx, `UPDATE donations SET donor_id=$2, tracking_token_enc=$3 WHERE id=$1 AND (donor_id IS NULL OR donor_id=$2)`, donationID, donorID, a.vault.Seal([]byte(token), "donation-link:"+donationID)); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE donor_payments SET status='recorded', donation_id=$2, error=NULL, updated_at=now() WHERE id=$1`, payID, donationID)
-		return err
+		if _, err := tx.Exec(ctx, `UPDATE donor_payments SET status='recorded', donation_id=$2, error=NULL, updated_at=now() WHERE id=$1`, payID, donationID); err != nil {
+			return err
+		}
+		var amount float64
+		if _, err := fmt.Sscanf(fmt.Sprint(out["amount_usd"]), "%f", &amount); err != nil {
+			return err
+		}
+		return a.enqueueDonorNotice(ctx, tx, "receipt", donorID, donationID, "", cents(amount))
 	})
 	if err != nil {
 		return nil, err

@@ -41,6 +41,8 @@ type donors struct {
 	// preferred accepts it. DONOR_USER_VERIFICATION=preferred is for a test network and for devices that cannot verify, and is weaker: whoever
 	// holds an unlocked device can approve a gift. The wallet can still only pay into this charity's treasury.
 	uv protocol.UserVerificationRequirement
+	// siteURL is the address of the web app, for the links in notices: DONOR_SITE_URL, else the first WEBAUTHN_ORIGINS entry (the same site).
+	siteURL string
 }
 
 var (
@@ -78,7 +80,11 @@ func donorsFromEnv(getenv func(string) string, cv *chainVerifier, dev bool, pk *
 	default:
 		return nil, fmt.Errorf("DONOR_USER_VERIFICATION must be required or preferred, not %q", v)
 	}
-	return &donors{chain: g, mailer: m, uv: uv}, nil
+	site := strings.TrimRight(strings.TrimSpace(getenv("DONOR_SITE_URL")), "/")
+	if site == "" {
+		site = strings.TrimSpace(strings.Split(getenv("WEBAUTHN_ORIGINS"), ",")[0])
+	}
+	return &donors{chain: g, mailer: m, uv: uv, siteURL: site}, nil
 }
 
 func (a *App) donorUV() protocol.UserVerificationRequirement {

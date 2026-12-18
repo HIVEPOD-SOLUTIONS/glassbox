@@ -27,6 +27,8 @@ export type DonorMe = {
   email_verified: boolean;
   wallet: Wallet;
   email_codes: { available: boolean; programs: string[] };
+  /** Email notices the donor can ask for; they go only to a verified address. */
+  notices?: { available: boolean; receipt: boolean; used: boolean };
 };
 
 export type DonorGift = { donation_id: string; program: string; amount: string; currency: string; at: string; tx_hash?: string; tracking_token?: string };
@@ -144,6 +146,7 @@ export const donor = {
   config: () => call<DonorConfig>("GET", "config"),
   me: () => call<DonorMe>("GET", "me"),
   gifts: () => call<{ gifts: DonorGift[]; pending: PendingPayment[] }>("GET", "gifts"),
+  setNotices: (body: { receipt?: boolean; used?: boolean }) => call<{ receipt: boolean; used: boolean }>("POST", "notifications", body),
   claim: (tracking_token: string) => call<{ ok: boolean }>("POST", "claim", { tracking_token }),
   logout: () => call<{ ok: boolean }>("POST", "logout"),
 
