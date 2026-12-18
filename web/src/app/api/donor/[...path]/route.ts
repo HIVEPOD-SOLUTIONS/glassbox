@@ -14,6 +14,12 @@ const ROUTES: Record<string, Route> = {
   gifts: { method: "GET", api: "/v1/donor/gifts" },
   claim: { method: "POST", api: "/v1/donor/claim" },
   notifications: { method: "POST", api: "/v1/donor/notifications" },
+  "ramp/config": { method: "GET", api: "/v1/ramp/config" },
+  "ramp/quote": { method: "POST", api: "/v1/donor/ramp/quote" },
+  "ramp/topup": { method: "POST", api: "/v1/donor/ramp/topup" },
+  "ramp/orders": { method: "GET", api: "/v1/donor/ramp/orders" },
+  "ramp/cashout/begin": { method: "POST", api: "/v1/donor/ramp/cashout/begin" },
+  "ramp/cashout/finish": { method: "POST", api: "/v1/donor/ramp/cashout/finish" },
   logout: { method: "POST", api: "/v1/donor/logout", ends: true },
   "register/begin": { method: "POST", api: "/v1/donor/register/begin" },
   "register/finish": { method: "POST", api: "/v1/donor/register/finish", opens: true },
@@ -40,12 +46,16 @@ const ROUTES: Record<string, Route> = {
 };
 
 const REVOKE = /^passkeys\/(dpk_[A-Za-z0-9_-]{1,64})\/revoke$/;
+const RAMP_ORDER = /^ramp\/orders\/(rmp_[A-Za-z0-9_-]{1,64})(\/simulate)?$/;
 
 function lookup(path: string): Route | null {
   const direct = ROUTES[path];
   if (direct) return direct;
   const m = REVOKE.exec(path);
-  return m ? { method: "POST", api: `/v1/donor/passkeys/${m[1]}/revoke` } : null;
+  if (m) return { method: "POST", api: `/v1/donor/passkeys/${m[1]}/revoke` };
+  const o = RAMP_ORDER.exec(path);
+  if (o) return o[2] ? { method: "POST", api: `/v1/donor/ramp/orders/${o[1]}/simulate` } : { method: "GET", api: `/v1/donor/ramp/orders/${o[1]}` };
+  return null;
 }
 
 async function handle(req: Request, ctx: { params: Promise<{ path: string[] }> }) {

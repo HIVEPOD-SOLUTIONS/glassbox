@@ -45,6 +45,7 @@ type App struct {
 	meLookup     *MEIDChecker    // nil unless ME_REST_URL is set: shows ME ID status even when not required
 	meCache      meIDCache       // recent ME ID lookups, so staff lists do not re-ask the Hub
 	giftWallets  *giftWallets    // nil unless GIFT_WALLETS=1: one-time deposit addresses for donors without a wallet (gift_wallet.go)
+	ramp         *ramp           // nil unless RAMP_MODE is float or provider: converting mobile money and MEC for a donor wallet (ramp.go)
 	donors       *donors         // nil unless DONOR_ACCOUNTS=1: donor profiles, each with a wallet the donor pays from (donor_auth.go)
 	chainVerify  *chainVerifier  // nil unless ME_REST_URL and ME_TREASURY_CONTRACT are set: completing an ME payout is checked on chain
 	dev          bool            // GLASSBOX_DEV_KEYS=1: development, where the simulated rail and unverified ME settlement are allowed

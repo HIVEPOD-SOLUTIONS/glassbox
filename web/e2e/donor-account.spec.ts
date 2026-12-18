@@ -244,3 +244,94 @@ test("email notices are offered only with a verified address, and each switch is
   await expect.poll(() => state.receipt).toBe(false);
   expect(state.used).toBe(true);
 });
+
+test("a donor adds funds with mobile money, then cashes out with a passkey", async ({ page }) => {
+  await withAuthenticator(page);
+  const state = await stubAccount(page);
+  const orders: Record<string, Record<string, unknown>> = {};
+  let topup: { usd: number; currency: string; phone: string } | null = null;
+  let cashout: Record<string, unknown> | null = null;
+  const base = { usd: "10.00", currency: "KES", units: "10000000", phone_last4: "0001", sandbox: true, created_at: "2026-12-18T10:00:00Z" };
+
+  await page.route("**/api/donor/ramp/config", (r) =>
+    json(r, { enabled: true, mode: "float", sandbox: true, currencies: [{ code: "KES", rate: "129.5", as_of: "2026-12-18T09:00:00Z", minor_digits: 2, stale: false }], buy_spread_bps: 100, sell_spread_bps: 100, min_usd: 1, max_usd: 100, donor_daily_usd: 300 }),
+  );
+  await page.route("**/api/donor/ramp/quote", (r) => {
+    const b = r.request().postDataJSON() as { kind: string };
+    return json(r, { kind: b.kind, usd: "10.00", currency: "KES", local_amount: b.kind === "topup" ? "1,307.95" : "1,282.05", units: "10000000", denom: "umec", rate: "129.5", spread_bps: 100, sandbox: true });
+  });
+  await page.route("**/api/donor/ramp/topup", (r) => {
+    topup = r.request().postDataJSON();
+    orders.o1 = { ...base, id: "rmp_o1", kind: "topup", status: "awaiting_payment", local_amount: "1,307.95", can_simulate: true, events: [{ kind: "created", detail: "Waiting for you to approve 1,307.95 KES on your phone.", at: "2026-12-18T10:00:00Z" }] };
+    return json(r, orders.o1, 201);
+  });
+  await page.route("**/api/donor/ramp/orders/rmp_o1/simulate", (r) => {
+    orders.o1 = { ...orders.o1, status: "completed", can_simulate: false, events: [{ kind: "completed", detail: "The MEC is in your wallet.", at: "2026-12-18T10:01:00Z" }] };
+    return json(r, orders.o1);
+  });
+  await page.route("**/api/donor/ramp/orders/rmp_o1", (r) => json(r, orders.o1));
+  await page.route("**/api/donor/ramp/cashout/begin", (r) =>
+    json(r, {
+      kind: "cashout", usd: "10.00", currency: "KES", local_amount: "1,282.05", units: "10000000", denom: "umec", rate: "129.5", spread_bps: 100, sandbox: true, challenge_id: "dch_cash",
+      options: { publicKey: { challenge: b64u("cashout-challenge-0123456789ab"), rpId: "localhost", allowCredentials: [{ type: "public-key", id: state.credentialId }], userVerification: "required", timeout: 60000 } },
+    }),
+  );
+  await page.route("**/api/donor/ramp/cashout/finish", (r) => {
+    cashout = r.request().postDataJSON();
+    return json(r, { ...base, id: "rmp_o2", kind: "cashout", status: "completed", local_amount: "1,282.05", can_simulate: false, events: [{ kind: "completed", detail: "The mobile money was sent.", at: "2026-12-18T10:02:00Z" }] }, 201);
+  });
+
+  // an account with a passkey
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Create an account with a passkey" }).click();
+  await page.getByLabel("I have saved my recovery code").check();
+  await page.getByRole("button", { name: "Continue to my account" }).click();
+
+  await expect(page.getByRole("heading", { name: "Mobile money and MEC" })).toBeVisible();
+  await expect(page.getByText(/Test network: no real mobile money moves/).first()).toBeVisible();
+  const start = page.getByRole("button", { name: "Pay with mobile money" });
+  await expect(start).toBeDisabled(); // no number yet
+  await page.getByLabel(/Mobile money number/).fill("+254700000001");
+  // the price is on screen before anything is asked
+  await expect(page.getByText(/You pay\s+1,307\.95 KES for \$10\.00 of MEC/)).toBeVisible();
+  await expect(page.getByText(/including a 1\.00% charge/)).toBeVisible();
+  await start.click();
+  expect(topup).toEqual({ usd: 10, currency: "KES", phone: "+254700000001" });
+  await expect(page.getByText(/Waiting for you to approve on your phone/)).toBeVisible();
+  await page.getByRole("button", { name: "Approve on my phone (test)" }).click();
+  await expect(page.getByText(/Top-up of \$10\.00 \(1,307\.95 KES\): Done/)).toBeVisible();
+  await expect(page.getByText("The MEC is in your wallet.")).toBeVisible();
+
+  // cash out: a different price, and the passkey approves it
+  await page.getByRole("button", { name: "Make another" }).click();
+  await page.getByRole("tab", { name: "Cash out" }).click();
+  await expect(page.getByText(/You receive\s+1,282\.05 KES/)).toBeVisible();
+  await page.getByLabel(/Mobile money number/).fill("+254700000002");
+  await page.getByRole("button", { name: "Cash out to mobile money" }).click();
+  await expect(page.getByText(/Cash-out of \$10\.00 \(1,282\.05 KES\): Done/)).toBeVisible();
+  const sent = cashout as unknown as { challenge_id: string; credential: { response: { authenticatorData: string; signature: string; clientDataJSON: string } } };
+  expect(sent.challenge_id).toBe("dch_cash");
+  expect(JSON.parse(Buffer.from(sent.credential.response.clientDataJSON, "base64url").toString()).type).toBe("webauthn.get");
+  expect(sent.credential.response.signature.length).toBeGreaterThan(40);
+});
+
+test("in provider mode the donor is sent to the partner with their wallet, and nothing is quoted here", async ({ page }) => {
+  const state = await stubAccount(page);
+  state.signedIn = true;
+  await page.route("**/api/donor/ramp/config", (r) => json(r, { enabled: true, mode: "provider", sell_url: "https://ramp.example/sell" }));
+  await page.route("**/api/donor/ramp/topup", (r) => json(r, { mode: "provider", checkout_url: `https://ramp.example/buy?address=${ADDRESS}`, address: ADDRESS, note: "" }));
+  await page.goto("/account");
+  await expect(page.getByRole("heading", { name: "Add funds with mobile money" })).toBeVisible();
+  await page.getByRole("button", { name: "Get a link" }).click();
+  await expect(page.getByRole("link", { name: "Continue to our ramp partner" })).toHaveAttribute("href", `https://ramp.example/buy?address=${ADDRESS}`);
+  await expect(page.getByRole("link", { name: /Cash out MEC to mobile money with the partner/ })).toHaveAttribute("href", "https://ramp.example/sell");
+});
+
+test("nothing about conversion shows when it is off", async ({ page }) => {
+  const state = await stubAccount(page);
+  state.signedIn = true;
+  await page.route("**/api/donor/ramp/config", (r) => json(r, { enabled: false }));
+  await page.goto("/account");
+  await expect(page.getByRole("heading", { name: "Your wallet", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Mobile money/ })).toHaveCount(0);
+});

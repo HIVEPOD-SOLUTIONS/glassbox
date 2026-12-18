@@ -52,6 +52,36 @@ export type PayBegin =
 type Descriptor = { id: string; type: "public-key"; transports?: AuthenticatorTransport[] };
 const descriptors = (list?: Descriptor[]) => list?.map((d) => ({ ...d, id: b64uToBytes(d.id) }));
 
+export type RampConfig = {
+  enabled: boolean;
+  mode?: "float" | "provider";
+  sandbox?: boolean;
+  currencies?: { code: string; rate: string; as_of: string; minor_digits: number; stale: boolean }[];
+  buy_spread_bps?: number;
+  sell_spread_bps?: number;
+  min_usd?: number;
+  max_usd?: number;
+  donor_daily_usd?: number;
+  sell_url?: string;
+};
+export type RampQuote = { kind: "topup" | "cashout"; usd: string; currency: string; local_amount: string; units: string; denom: string; rate: string; spread_bps: number; sandbox: boolean };
+export type RampOrder = {
+  id: string;
+  kind: "topup" | "cashout";
+  status: string;
+  currency: string;
+  local_amount: string;
+  usd: string;
+  units: string;
+  phone_last4: string;
+  sandbox: boolean;
+  can_simulate: boolean;
+  expires_at?: string;
+  created_at: string;
+  events: { kind: string; detail: string; at: string }[];
+};
+export type RampTopUp = RampOrder | { mode: "provider"; checkout_url: string; address: string; note: string };
+
 /** The error body of a short-balance answer carries where to send money; keep it for the page. */
 export class ShortBalance extends ApiError {
   constructor(
@@ -193,6 +223,18 @@ export const donor = {
     return call<PayResult>("POST", "pay/finish", { challenge_id: b.challenge_id, credential: await getAssertion(b.options) });
   },
   payWithCode: (challengeId: string, code: string) => call<PayResult>("POST", "pay/finish", { challenge_id: challengeId, code }),
+
+  rampConfig: () => call<RampConfig>("GET", "ramp/config"),
+  rampQuote: (kind: "topup" | "cashout", usd: number, currency: string) => call<RampQuote>("POST", "ramp/quote", { kind, usd, currency }),
+  rampTopUp: (usd: number, currency: string, phone: string) => call<RampTopUp>("POST", "ramp/topup", { usd, currency, phone }),
+  rampOrders: () => call<RampOrder[]>("GET", "ramp/orders"),
+  rampOrder: (id: string) => call<RampOrder>("GET", `ramp/orders/${encodeURIComponent(id)}`),
+  rampSimulate: (id: string) => call<RampOrder>("POST", `ramp/orders/${encodeURIComponent(id)}/simulate`),
+  /** Cashing out: the account's passkey approves it, the MEC goes to the charity's reserve and the mobile money comes back. */
+  async rampCashOut(usd: number, currency: string, phone: string): Promise<RampOrder> {
+    const b = await call<{ challenge_id: string; options: { publicKey: Record<string, unknown> } }>("POST", "ramp/cashout/begin", { usd, currency, phone });
+    return call<RampOrder>("POST", "ramp/cashout/finish", { challenge_id: b.challenge_id, credential: await getAssertion(b.options) });
+  },
 
   /** A lost link for a gift made without an account: the payment's reference and amount get a new one. */
   recoverLink: (paymentRef: string, amount: number) => call<{ donation_id: string; tracking_token: string }>("POST", "recover-link", { payment_ref: paymentRef, amount }),

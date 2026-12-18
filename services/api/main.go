@@ -64,6 +64,9 @@ func main() {
 	if app.noticesOn() {
 		go app.runDonorNotices(ctx)
 	}
+	if app.rampOn() && app.ramp.mode == "float" {
+		go app.runRamp(ctx)
+	}
 	log.Printf("api: charity %s (%s), rules signer %s", app.charityID, app.charityDID, app.rulesKey.DID)
 	lib.Serve("api", lib.EnvOr("API_ADDR", ":8080"), lib.CORS(app.Routes()))
 }
@@ -190,6 +193,18 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if a.donors != nil {
 		log.Printf("api: donor accounts are on: each has a wallet that pays into the treasury %s (email codes: %v)", a.chainVerify.contract, a.donors.mailer != nil)
 	}
+	if a.ramp, err = rampFromEnv(os.Getenv, a.dev, a.donors); err != nil {
+		return nil, err
+	}
+	if a.ramp != nil {
+		if a.donors == nil || a.chainVerify == nil {
+			return nil, errors.New("RAMP_MODE needs DONOR_ACCOUNTS=1 and the chain settings")
+		}
+		if a.ramp.mode == "float" {
+			a.ramp.partner = simPartner{a}
+		}
+		log.Printf("api: converting mobile money and MEC is on (mode %s, sandbox %v)", a.ramp.mode, a.ramp.sandbox)
+	}
 	ptok, err := res.Optional(ctx, "PAYOUT_TOKEN")
 	if err != nil {
 		return nil, err
@@ -296,6 +311,18 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/donor/email/verify", a.donor(a.donorEmailVerify))
 	mux.HandleFunc("POST /v1/donor/email/remove", a.donor(a.donorEmailRemove))
 	mux.HandleFunc("POST /v1/donor/notifications", a.donor(a.donorNotices))
+	mux.HandleFunc("GET /v1/ramp/config", h(a.rampConfig))
+	mux.HandleFunc("POST /v1/donor/ramp/quote", a.donor(a.rampQuoteHandler))
+	mux.HandleFunc("POST /v1/donor/ramp/topup", a.donor(a.rampTopup))
+	mux.HandleFunc("GET /v1/donor/ramp/orders", a.donor(a.rampOrders))
+	mux.HandleFunc("GET /v1/donor/ramp/orders/{id}", a.donor(a.rampOrderGet))
+	mux.HandleFunc("POST /v1/donor/ramp/orders/{id}/simulate", a.donor(a.rampSimulate))
+	mux.HandleFunc("POST /v1/donor/ramp/cashout/begin", a.donor(a.rampCashoutBegin))
+	mux.HandleFunc("POST /v1/donor/ramp/cashout/finish", a.donor(a.rampCashoutFinish))
+	mux.HandleFunc("GET /v1/ramp", a.staff(rolesAdmin, a.rampAdminStatus))
+	mux.HandleFunc("POST /v1/ramp/reserve", a.staff(rolesAdmin, a.rampAdminReserve))
+	mux.HandleFunc("POST /v1/ramp/float", a.staff(rolesAdmin, a.rampAdminFloat))
+	mux.HandleFunc("POST /v1/ramp/pause", a.staff(rolesAdmin, a.rampAdminPause))
 	mux.HandleFunc("POST /v1/donor/pay/begin", a.donor(a.donorPayBegin))
 	mux.HandleFunc("POST /v1/donor/pay/finish", a.donor(a.donorPayFinish))
 

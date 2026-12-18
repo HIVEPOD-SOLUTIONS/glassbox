@@ -37,6 +37,7 @@ type giftNode struct {
 
 type giftTx struct {
 	hash, sender, contract, ref, program, denom, amount string
+	to                                                  string // set for a plain bank send (a ramp order)
 }
 
 func (n *giftNode) credit(addr string, units int64) {
@@ -79,6 +80,11 @@ func decodeExec(txBytes []byte) (giftTx, error) {
 	}
 	any0 := protoFields(protoFields(raw[1][0])[1][0])
 	msg := protoFields(any0[2][0])
+	if strings.Contains(string(any0[1][0]), "MsgSend") {
+		coin := protoFields(msg[3][0])
+		sum := sha256.Sum256(txBytes)
+		return giftTx{hash: strings.ToUpper(hex.EncodeToString(sum[:])), sender: string(msg[1][0]), to: string(msg[2][0]), denom: string(coin[1][0]), amount: string(coin[2][0])}, nil
+	}
 	funds := protoFields(msg[5][0])
 	var m struct {
 		Deposit struct {
@@ -95,6 +101,11 @@ func decodeExec(txBytes []byte) (giftTx, error) {
 }
 
 func (t giftTx) response() string {
+	if t.to != "" {
+		return fmt.Sprintf(`{"txhash":%q,"height":"1234","code":0,"events":[%s,%s]}`, t.hash,
+			fmt.Sprintf(`{"type":"message","attributes":[{"key":"sender","value":%q}]}`, t.sender),
+			fmt.Sprintf(`{"type":"transfer","attributes":[{"key":"recipient","value":%q},{"key":"sender","value":%q},{"key":"amount","value":%q}]}`, t.to, t.sender, t.amount+t.denom))
+	}
 	ev := func(typ string, attrs ...[2]string) string {
 		var parts []string
 		for _, a := range attrs {
@@ -139,6 +150,24 @@ func (n *giftNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		amt, _ := new(big.Int).SetString(tx.amount, 10)
+		if tx.to != "" && (n.balances[tx.sender] == nil || n.balances[tx.sender].Cmp(new(big.Int).Add(amt, big.NewInt(10000))) < 0) {
+			fmt.Fprintf(w, `{"tx_response":{"txhash":%q,"code":5,"codespace":"sdk","raw_log":"insufficient funds"}}`, tx.hash)
+			return
+		}
+		if tx.to != "" {
+			n.balances[tx.sender].Sub(n.balances[tx.sender], amt).Sub(n.balances[tx.sender], big.NewInt(10000))
+			if n.balances[tx.to] == nil {
+				n.balances[tx.to] = new(big.Int)
+			}
+			n.balances[tx.to].Add(n.balances[tx.to], amt)
+			n.sent++
+			if !n.hold {
+				n.txs[tx.hash] = tx
+				n.order = append(n.order, tx.hash)
+			}
+			fmt.Fprintf(w, `{"tx_response":{"txhash":%q,"code":0}}`, tx.hash)
+			return
+		}
 		if n.balances[tx.sender] == nil || n.balances[tx.sender].Cmp(new(big.Int).Add(amt, big.NewInt(10000))) < 0 {
 			fmt.Fprintf(w, `{"tx_response":{"txhash":%q,"code":5,"codespace":"sdk","raw_log":"insufficient funds"}}`, tx.hash)
 			return
@@ -161,7 +190,7 @@ func (n *giftNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		q, _ := url.QueryUnescape(r.URL.Query().Get("events"))
 		var found []string
 		for _, h := range n.order {
-			if strings.Contains(q, n.txs[h].sender) {
+			if strings.Contains(q, n.txs[h].sender) || (n.txs[h].to != "" && strings.Contains(q, n.txs[h].to)) {
 				found = append(found, n.txs[h].response())
 			}
 		}

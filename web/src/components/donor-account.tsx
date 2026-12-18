@@ -10,6 +10,7 @@ import { donor, explain, passkeysSupported, trackingUrl, type DonorConfig, type 
 import { formatTs, formatUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon } from "@/components/icons";
 import { PayFromWallet } from "@/components/donor-pay";
+import { DonorRamp } from "@/components/donor-ramp";
 import { receiptText } from "@/lib/saved-links";
 
 type Program = { id: string; description?: string };
@@ -592,6 +593,7 @@ function Profile({ me, onChanged, onSignOut }: { me: DonorMe; onChanged: () => P
         <button className="btn btn-secondary btn-compact" type="button" onClick={onSignOut}>Sign out</button>
       </div>
       <WalletCard me={me} onRefresh={refresh} refreshing={refreshing} />
+      <DonorRamp onChanged={() => { onChanged(); }} />
       <PayCard me={me} programs={programs} onPaid={() => { setGiftsKey((k) => k + 1); onChanged(); }} />
       <GiftsCard refreshKey={giftsKey} />
       <SecurityCard me={me} onChanged={() => { onChanged(); }} />

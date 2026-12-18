@@ -169,30 +169,7 @@ func (a *App) donorPayFinish(w http.ResponseWriter, r *http.Request, d donorSess
 	}
 	switch plan.Method {
 	case "passkey":
-		parsed, err := protocol.ParseCredentialRequestResponseBytes(in.Credential)
-		if err != nil {
-			return fail(http.StatusBadRequest, "the browser's answer was not understood")
-		}
-		var u wUser
-		if err := a.tx(ctx, func(tx pgx.Tx) error {
-			var err error
-			u, err = a.loadDonorUser(ctx, tx, d.id)
-			return err
-		}); err != nil {
-			return err
-		}
-		cred, err := a.pk.wa.ValidateLogin(u, ch.sd, parsed)
-		if err != nil {
-			log.Printf("donor payment approval refused: %s", whyRefused(err))
-			return errDonorPasskey
-		}
-		var credRow string
-		if err := a.tx(ctx, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT id FROM donor_credentials WHERE credential_id=$1 AND donor_id=$2 AND revoked_at IS NULL`, cred.ID, d.id).Scan(&credRow)
-		}); err != nil {
-			return errDonorPasskey
-		}
-		if err := a.afterAssertion(ctx, credRow, d.id, cred); err != nil {
+		if err := a.checkDonorAssertion(ctx, d.id, ch.sd, in.Credential); err != nil {
 			return err
 		}
 	case "email":
@@ -416,4 +393,33 @@ func (a *App) reconcileDonorPayments(ctx context.Context, donorID string) {
 			}
 		}
 	}
+}
+
+// checkDonorAssertion verifies that cred is a passkey assertion for the challenge in sd, made by one of this donor's passkeys with the person
+// verified, and records its signature counter. It is the approval every money movement from a donor's wallet waits for.
+func (a *App) checkDonorAssertion(ctx context.Context, donorID string, sd webauthn.SessionData, credential json.RawMessage) error {
+	parsed, err := protocol.ParseCredentialRequestResponseBytes(credential)
+	if err != nil {
+		return fail(http.StatusBadRequest, "the browser's answer was not understood")
+	}
+	var u wUser
+	if err := a.tx(ctx, func(tx pgx.Tx) error {
+		var err error
+		u, err = a.loadDonorUser(ctx, tx, donorID)
+		return err
+	}); err != nil {
+		return err
+	}
+	cred, err := a.pk.wa.ValidateLogin(u, sd, parsed)
+	if err != nil {
+		log.Printf("donor approval refused: %s", whyRefused(err))
+		return errDonorPasskey
+	}
+	var credRow string
+	if err := a.tx(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT id FROM donor_credentials WHERE credential_id=$1 AND donor_id=$2 AND revoked_at IS NULL`, cred.ID, donorID).Scan(&credRow)
+	}); err != nil {
+		return errDonorPasskey
+	}
+	return a.afterAssertion(ctx, credRow, donorID, cred)
 }
