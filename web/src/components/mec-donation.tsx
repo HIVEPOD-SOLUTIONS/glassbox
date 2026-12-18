@@ -33,7 +33,6 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState<Recorded | null>(null);
-  const [copied, setCopied] = useState("");
   // Paying from a key the donor pastes (lib/me-wallet.ts). The key and the opened wallet live in this tab's memory only.
   const [secret, setSecret] = useState("");
   const [wallet, setWallet] = useState<OpenWallet | null>(null);
@@ -55,8 +54,6 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
   if (!info?.enabled) return null;
 
   const message = JSON.stringify({ deposit: { donation_ref: ref, program } });
-  const command = send_ ? `chainctl treasury deposit --amount ${send_.units} --donation-ref ${ref} --program ${program}` : "";
-  const copy = (what: string, text: string) => navigator.clipboard?.writeText(text).then(() => setCopied(what), () => setCopied(""));
 
   async function record(fromWallet?: string) {
     const h = (fromWallet ?? hash).trim();
@@ -103,7 +100,10 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
       setHash(tx);
       await record(tx);
     } catch (e) {
-      setWalletError((e as Error).message);
+      const msg = (e as Error).message;
+      const sent = /\(([0-9A-Fa-f]{64})\)/.exec(msg);
+      if (sent) setHash(sent[1].toUpperCase());
+      setWalletError(msg);
     }
     setWalletBusy("");
   }
@@ -179,32 +179,24 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
               )}
             </section>
           )}
-          <h3 className="label">Or send it from your own wallet</h3>
-          <ol className="stack-8" style={{ paddingLeft: 20 }}>
-            <li>
-              Send <strong className="mono">{send_.units} {send_.denom}</strong> to the contract <span className="mono">{info.contract}</span> with this message:
-              <input className="input mono" readOnly value={message} onFocus={(e) => e.currentTarget.select()} aria-label="Deposit message" />
-              <button className="btn btn-secondary btn-compact" onClick={() => copy("msg", message)}>{copied === "msg" ? "Copied" : "Copy message"}</button>
-            </li>
-            <li>
-              Or, with the Glassbox command line tool:
-              <input className="input mono" readOnly value={command} onFocus={(e) => e.currentTarget.select()} aria-label="Command" />
-              <button className="btn btn-secondary btn-compact" onClick={() => copy("cmd", command)}>{copied === "cmd" ? "Copied" : "Copy command"}</button>
-            </li>
-            <li>
-              Paste the transaction hash it gives you:
-              <input className="input mono" value={hash} onChange={(e) => setHash(e.target.value)} placeholder="64-character hash" autoComplete="off" aria-invalid={!!error} />
-            </li>
-          </ol>
-          {error && (
-            <p className="status status-error" role="alert">
-              <BlockIcon size={14} />
-              {error}
-            </p>
+          {/* A deposit that was sent but not yet in a block when the wallet gave up waiting: its hash is kept so the gift can still be recorded. */}
+          {hash && (
+            <div className="stack-8">
+              <p className="small">
+                Your deposit was sent but the chain had not confirmed it yet. Check again in a moment:{" "}
+                <span className="mono">{hash}</span>
+              </p>
+              {error && (
+                <p className="status status-error" role="alert">
+                  <BlockIcon size={14} />
+                  {error}
+                </p>
+              )}
+              <button className="btn btn-primary btn-block" onClick={() => record()} disabled={busy} aria-busy={busy}>
+                {busy ? "Checking the chain" : "Record my gift"}
+              </button>
+            </div>
           )}
-          <button className="btn btn-primary btn-block" onClick={() => record()} disabled={busy || hash.trim() === "" || !program} aria-busy={busy}>
-            {busy ? "Checking the chain" : "Record my gift"}
-          </button>
         </>
       )}
     </section>

@@ -169,5 +169,5 @@ export async function sendDeposit(w: OpenWallet, info: ChainInfo, args: { amount
       return r.txhash.toUpperCase();
     }
   }
-  throw new Error(`The transaction was sent (${r.txhash}) but is not on the chain yet. Paste this hash below in a minute to record the gift.`);
+  throw new Error(`The transaction was sent (${r.txhash}) but is not on the chain yet. Use the Record my gift button below in a minute to record it.`);
 }

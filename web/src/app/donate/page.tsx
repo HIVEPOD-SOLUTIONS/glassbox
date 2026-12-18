@@ -143,7 +143,7 @@ export default function DonatePage() {
 
       <p className="notice">
         <InfoIcon />
-        <span>Payments are not connected yet. Your gift is recorded on the public log as reported, and nothing is charged.</span>
+        <span>Gifts are recorded from the chain, or by the charity once a payment provider confirms them. Nothing is charged by card on this page.</span>
       </p>
     </main>
   );
