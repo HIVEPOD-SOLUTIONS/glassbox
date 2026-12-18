@@ -111,6 +111,7 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
 
       <p className="small" style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
         <Link href="/charity/treasury" className="text-action">Treasury controls</Link>
+        <Link href="/charity/ramp" className="text-action">Mobile money reserve</Link>
       </p>
 
       <div className="grid-2">
