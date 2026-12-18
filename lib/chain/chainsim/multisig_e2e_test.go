@@ -28,6 +28,17 @@ func TestMultisigHoldsAdminAuthorityOnTheRealChain(t *testing.T) {
 	rulesNew := lib.NewSignerFromSeed(bytes.Repeat([]byte{0x42}, 32))
 	cfg := s.baseConfig(rulesOld, lib.DevSigner(lib.RoleLog), "glassbox-multisig-sim")
 	cfg["contracts"].(map[string]any)["multisig"] = s.art("glassbox_multisig.wasm")
+	// The anchor is deployed from the code as it was before it had an admin handover (testdata/glassbox_anchor_v0.1.0.wasm, built from the
+	// last commit that had no handover), so the upgrade tested at the end is the real one: v0.1.0 state, migrated to the current code.
+	oldAnchor, err := filepath.Abs(filepath.Join("testdata", "glassbox_anchor_v0.1.0.wasm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldAnchorBytes, err := os.ReadFile(oldAnchor)
+	if err != nil {
+		t.Fatalf("the v0.1.0 anchor fixture: %v", err)
+	}
+	cfg["contracts"].(map[string]any)["anchor"] = map[string]any{"wasm": oldAnchor, "sha256": chain.WasmSHA256(oldAnchorBytes)}
 	cfg["multisig"] = map[string]any{
 		"members":            []map[string]any{{"address": acc["m1"].Addr, "weight": 1}, {"address": acc["m2"].Addr, "weight": 1}, {"address": acc["m3"].Addr, "weight": 1}},
 		"threshold":          2,
@@ -358,6 +369,84 @@ func TestMultisigHoldsAdminAuthorityOnTheRealChain(t *testing.T) {
 			t.Fatalf("treasury: code %d admin %q after the new multisig migrated it", got, admin)
 		}
 		pay.ok("", "case_ms6", 10, rulesNew) // the treasury and its settings are untouched by the handover
+	})
+	t.Run("an anchor deployed before the handover existed is upgraded by the multisig, then handed to a new multisig", func(t *testing.T) {
+		anchor := s.addr("anchor")
+		oldCode, _ := s.contractInfo(anchor)
+		dep := clientFor(t, s.c, "deployer", instGas)
+		init, err := chain.MultisigInstantiateMsg([]chain.MultisigVoter{{Addr: acc["stranger"].Addr, Weight: 1}, {Addr: acc["funder"].Addr, Weight: 1}, {Addr: acc["outsider"].Addr, Weight: 1}}, 2, votingPeriod)
+		if err != nil {
+			t.Fatal(err)
+		}
+		newMs, _, err := dep.Instantiate(ctx(t), s.dep.Contracts["multisig"].CodeID, "new multisig for the anchor", init, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		propose2 := func(who, ms2, target, msgFile string) string {
+			t.Helper()
+			out := s.ok("", who, "multisig", "propose", "--contract", ms2, "--execute-contract", target, "--msg-file", msgFile)
+			return strings.TrimPrefix(strings.Fields(out)[1], "proposal_id=")
+		}
+
+		// The old code has no handover: the proposal can be made, and the chain refuses it at execution.
+		handover := fileOf("anchor-propose-admin")(chain.ProposeAdminMsg(newMs))
+		id := propose("anchor propose-admin on the OLD code", "m1", anchor, handover)
+		vote("", "m2", id, "yes")
+		s.refused("outsider", "unknown variant", "multisig", "execute", "--proposal", id)
+
+		// Upgrade: store the current code and migrate the anchor to it through the multisig.
+		wasm := workingArtifact(t, "glassbox_anchor.wasm")
+		newSHA := chain.WasmSHA256(wasm)
+		newCode, _, err := clientFor(t, s.c, "deployer", storeGas).StoreCode(ctx(t), wasm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mig := fileOf("anchor-migrate")([]byte("{}"), nil)
+		out := s.ok("multisig propose --migrate-contract (anchor)", "m1", "multisig", "propose", "--migrate-contract", anchor, "--code-id", fmt.Sprint(newCode), "--code-sha256", newSHA, "--msg-file", mig)
+		mid := strings.TrimPrefix(strings.Fields(out)[1], "proposal_id=")
+		vote("", "m2", mid, "yes")
+		execute("multisig execute (migrate anchor)", "outsider", mid)
+		if got, admin := s.contractInfo(anchor); got != newCode || got == oldCode || admin != ms {
+			t.Fatalf("anchor: code %d (was %d), CosmWasm admin %q", got, oldCode, admin)
+		}
+		// Everything the old code stored survived: the operators (including the one added earlier through the multisig) and the admin.
+		status, err := s.e.ctl("anchor", "status")
+		if err != nil || !strings.Contains(status, acc["operator"].Addr) || !strings.Contains(status, acc["newoperator"].Addr) || !strings.Contains(status, ms) {
+			t.Fatalf("anchor state after the upgrade: %v %s", err, status)
+		}
+
+		// Now the handover works: the old multisig proposes, the new multisig accepts, each by a vote.
+		id = propose("anchor propose-admin", "m1", anchor, handover)
+		vote("", "m3", id, "yes")
+		execute("multisig execute (anchor propose-admin)", "outsider", id)
+		if status, _ := s.e.ctl("anchor", "status"); !strings.Contains(status, `"pending_admin": "`+newMs+`"`) || !strings.Contains(status, ms) {
+			t.Fatalf("after the proposal: %s", status)
+		}
+		// Nothing has moved yet: the proposed address has no power, and the old multisig still does.
+		accept := fileOf("anchor-accept-admin")(chain.AcceptAdminMsg())
+		addOp := fileOf("anchor-add-operator")(chain.UpdateOperatorsMsg([]string{acc["stranger"].Addr}, nil))
+		sid := propose2("stranger", newMs, anchor, addOp)
+		s.ok("", "funder", "multisig", "vote", "--contract", newMs, "--proposal", sid, "--vote", "yes")
+		s.refused("outsider", "only the admin", "multisig", "execute", "--contract", newMs, "--proposal", sid)
+
+		aid := propose2("stranger", newMs, anchor, accept)
+		s.ok("", "funder", "multisig", "vote", "--contract", newMs, "--proposal", aid, "--vote", "yes")
+		s.ok("multisig execute (anchor accept-admin)", "outsider", "multisig", "execute", "--contract", newMs, "--proposal", aid)
+		status, err = s.e.ctl("anchor", "status")
+		if err != nil || !strings.Contains(status, `"admin": "`+newMs+`"`) || strings.Contains(status, `"pending_admin": "`) {
+			t.Fatalf("after the handover: %v %s", err, status)
+		}
+
+		// Authority moved: the old multisig can no longer change the operators, the new one can.
+		stale := fileOf("anchor-stale-update")(chain.UpdateOperatorsMsg(nil, []string{acc["newoperator"].Addr}))
+		oid := propose("anchor update-operators by the OLD multisig", "m1", anchor, stale)
+		vote("", "m2", oid, "yes")
+		s.refused("outsider", "only the admin", "multisig", "execute", "--proposal", oid)
+		// The earlier add-operator proposal (voted before the new multisig was the admin) now executes, because the new multisig is the admin.
+		s.ok("multisig execute (anchor update-operators by the new multisig)", "outsider", "multisig", "execute", "--contract", newMs, "--proposal", sid)
+		if status, err := s.e.ctl("anchor", "status"); err != nil || !strings.Contains(status, acc["stranger"].Addr) {
+			t.Fatalf("the new multisig could not change the operators: %v %s", err, status)
+		}
 	})
 }
 

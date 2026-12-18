@@ -37,6 +37,8 @@ only reads and needs no key. The contract address comes from the environment, ne
   chainctl anchor status                                        (ME_ANCHOR_CONTRACT; read-only)
   chainctl anchor update-operators [--add A,B] [--remove C]
   chainctl anchor propose-log-key --pubkey KEY | apply-log-key | cancel-log-key
+  chainctl anchor propose-admin --new-admin ADDR                (then ADDR runs: chainctl anchor accept-admin; needs the anchor at version 0.2.0 or later)
+  chainctl anchor accept-admin
   chainctl delegations status                                   (ME_DELEGATIONS_CONTRACT; read-only)
   chainctl delegations update-admins [--add A,B] [--remove C]
 
@@ -120,6 +122,18 @@ func listCmd(build func(add, remove []string) ([]byte, error)) func(fs *flag.Fla
 	}
 }
 
+// proposeAdminCmd is propose-admin for the treasury and the anchor: the first half of a two-step handover. Nothing changes until the proposed
+// address sends accept-admin, so a wrong address can never take the role.
+func proposeAdminCmd(fs *flag.FlagSet) func(string) ([]byte, error) {
+	a := fs.String("new-admin", "", "chain address that will run accept-admin")
+	return func(prefix string) ([]byte, error) {
+		if err := checkAddress(*a, prefix); err != nil {
+			return nil, fmt.Errorf("--new-admin: %w", err)
+		}
+		return chain.ProposeAdminMsg(*a)
+	}
+}
+
 var adminCmds = func() map[string]adminCmd {
 	m := map[string]adminCmd{}
 	add := func(contract, name string, f func(fs *flag.FlagSet) func(string) ([]byte, error)) {
@@ -156,16 +170,10 @@ var adminCmds = func() map[string]adminCmd {
 	add("treasury", "propose-global-cap", capCmd(chain.ProposeGlobalCapMsg))
 	add("treasury", "apply-global-cap", none(chain.ApplyGlobalCapMsg))
 	add("treasury", "cancel-global-cap", none(chain.CancelGlobalCapMsg))
-	add("treasury", "propose-admin", func(fs *flag.FlagSet) func(string) ([]byte, error) {
-		a := fs.String("new-admin", "", "chain address that will run accept-admin")
-		return func(prefix string) ([]byte, error) {
-			if err := checkAddress(*a, prefix); err != nil {
-				return nil, fmt.Errorf("--new-admin: %w", err)
-			}
-			return chain.ProposeAdminMsg(*a)
-		}
-	})
+	add("treasury", "propose-admin", proposeAdminCmd)
 	add("treasury", "accept-admin", none(chain.AcceptAdminMsg))
+	add("anchor", "propose-admin", proposeAdminCmd)
+	add("anchor", "accept-admin", none(chain.AcceptAdminMsg))
 	add("anchor", "update-operators", listCmd(chain.UpdateOperatorsMsg))
 	add("anchor", "propose-log-key", pubkeyCmd(chain.ProposeLogKeyMsg))
 	add("anchor", "apply-log-key", none(chain.ApplyLogKeyMsg))

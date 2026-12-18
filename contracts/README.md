@@ -32,10 +32,12 @@ Anchor { log_id, size: u64, root: "sha256:<64 lowercase hex>", signed_note: Stri
   - sig must be a valid ed25519 signature over signed_note by log_pubkey
   - emits event "glassbox_anchor" { log_id, size, root }  (chain shows it as wasm-glassbox_anchor)
 Latest { log_id } -> { size, root, height, time }      At { log_id, size } -> Option<Checkpoint>
-Config {} -> { operators, log_pubkey, admin, delay_secs, pending_log_key }
+Config {} -> { operators, log_pubkey, admin, delay_secs, pending_log_key, pending_admin }
 UpdateOperators { add: [addr], remove: [addr] }   // admin, immediate; the list cannot become empty
 ProposeLogKey { pubkey } / CancelLogKey {}        // admin; effective after delay_secs
 ApplyLogKey {}                                    // anyone, once effective; the old key is refused from then on
+ProposeAdmin { new_admin: addr }                  // admin (0.2.0 and later); nothing changes until that address sends AcceptAdmin
+AcceptAdmin {}                                    // the proposed address (normally a new multisig, through one of its proposals)
 ```
 
 Admin actions emit one `glassbox_admin` event (`wasm-glassbox_admin`): `contract`, `action`, `by` and details.

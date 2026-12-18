@@ -44,6 +44,8 @@ pub enum ContractError {
     NotYetEffective { effective_at: u64, now: u64 },
     #[error("{0} is not an operator")]
     NotAnOperator(String),
+    #[error("unauthorized: only the proposed new admin may accept")]
+    NotPendingAdmin,
 }
 
 #[cw_serde]
@@ -67,6 +69,9 @@ pub struct Checkpoint {
 #[derive(Default)]
 pub struct AdminState {
     pub admin: Option<Addr>,
+    /// Set by ProposeAdmin; that address must then send AcceptAdmin. Absent on an instance made before admin handover existed.
+    #[serde(default)]
+    pub pending_admin: Option<Addr>,
     /// Seconds between ProposeLogKey and ApplyLogKey.
     pub delay_secs: u64,
     pub pending_log_key: Option<PendingLogKey>,
@@ -85,6 +90,8 @@ pub struct ConfigResponse {
     pub admin: Option<Addr>,
     pub delay_secs: u64,
     pub pending_log_key: Option<PendingLogKey>,
+    #[serde(default)]
+    pub pending_admin: Option<Addr>,
 }
 
 #[cw_serde]
@@ -121,6 +128,13 @@ pub enum ExecuteMsg {
     /// Anyone, once the delay has passed.
     ApplyLogKey {},
     CancelLogKey {},
+    /// Admin only: name the address that will take over the admin role. Nothing changes until it sends AcceptAdmin, so a wrong address
+    /// can never accept and the current admin keeps every power; proposing again replaces an unaccepted proposal.
+    ProposeAdmin {
+        new_admin: String,
+    },
+    /// Sent by the proposed address (normally a new multisig contract, through one of its proposals).
+    AcceptAdmin {},
 }
 
 #[cw_serde]
@@ -198,6 +212,7 @@ pub fn instantiate(
         deps.storage,
         &AdminState {
             admin,
+            pending_admin: None,
             delay_secs: msg.delay_secs,
             pending_log_key: None,
         },
@@ -374,6 +389,29 @@ fn admin_execute(
             ADMIN.save(deps.storage, &st)?;
             admin_event("apply_log_key", &info.sender).add_attribute("pubkey", p.pubkey.to_base64())
         }
+        ExecuteMsg::ProposeAdmin { new_admin } => {
+            if !is_admin {
+                return Err(ContractError::NotAdmin);
+            }
+            let a = deps.api.addr_validate(&new_admin)?;
+            st.pending_admin = Some(a.clone());
+            ADMIN.save(deps.storage, &st)?;
+            admin_event("propose_admin", &info.sender).add_attribute("new_admin", a.as_str())
+        }
+        ExecuteMsg::AcceptAdmin {} => {
+            match &st.pending_admin {
+                Some(p) if *p == info.sender => {}
+                _ => return Err(ContractError::NotPendingAdmin),
+            }
+            let old = st.admin.take();
+            st.admin = Some(info.sender.clone());
+            st.pending_admin = None;
+            ADMIN.save(deps.storage, &st)?;
+            admin_event("accept_admin", &info.sender).add_attribute(
+                "previous_admin",
+                old.map_or_else(|| "none".to_string(), |a| a.to_string()),
+            )
+        }
         ExecuteMsg::Anchor { .. } => {
             return Err(ContractError::InvalidConfig("not an admin message".into()))
         }
@@ -405,6 +443,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
                 admin: st.admin,
                 delay_secs: st.delay_secs,
                 pending_log_key: st.pending_log_key,
+                pending_admin: st.pending_admin,
             })
         }
         QueryMsg::Latest { log_id } => {
@@ -881,6 +920,125 @@ mod tests {
             sig: Binary::from(new.sign(n.as_bytes()).to_bytes().to_vec()),
         };
         run(&mut t, &op, &signed).unwrap();
+    }
+
+    #[test]
+    fn the_admin_role_is_handed_over_in_two_steps() {
+        let mut t = setup_admin();
+        let (op, other) = (t.op.clone(), t.other.clone());
+        let new = Addr::unchecked("new-multisig");
+        let propose = ExecuteMsg::ProposeAdmin {
+            new_admin: new.to_string(),
+        };
+        // only the admin may propose
+        assert!(err_of(run(&mut t, &op, &propose)).contains("only the admin"));
+        assert!(err_of(run(&mut t, &other, &propose)).contains("only the admin"));
+        // nobody can accept before a proposal, and the future admin cannot accept something never proposed to it
+        let accept = ExecuteMsg::AcceptAdmin {};
+        assert!(err_of(run(&mut t, &new, &accept)).contains("only the proposed new admin"));
+
+        let res = run(&mut t, &admin(), &propose).unwrap();
+        let ev = admin_attrs(&res);
+        assert_eq!(get(&ev, "action"), "propose_admin");
+        assert_eq!(get(&ev, "new_admin"), "new-multisig");
+        // the proposal alone changes nothing: the old admin keeps every power, and the new one has none yet
+        let c = cfg(&t);
+        assert_eq!(c.admin, Some(admin()));
+        assert_eq!(c.pending_admin, Some(new.clone()));
+        let add = ExecuteMsg::UpdateOperators {
+            add: vec!["fresh".into()],
+            remove: vec![],
+        };
+        assert!(err_of(run(&mut t, &new, &add)).contains("only the admin"));
+        // only the proposed address may accept
+        assert!(err_of(run(&mut t, &other, &accept)).contains("only the proposed new admin"));
+        assert!(err_of(run(&mut t, &admin(), &accept)).contains("only the proposed new admin"));
+
+        let res = run(&mut t, &new, &accept).unwrap();
+        let ev = admin_attrs(&res);
+        assert_eq!(get(&ev, "action"), "accept_admin");
+        assert_eq!(get(&ev, "by"), "new-multisig");
+        assert_eq!(get(&ev, "previous_admin"), "admin");
+        let c = cfg(&t);
+        assert_eq!(c.admin, Some(new.clone()));
+        assert_eq!(c.pending_admin, None);
+        // authority has moved: the new admin can change operators and the log key, the old one cannot
+        run(&mut t, &new, &add).unwrap();
+        assert!(err_of(run(&mut t, &admin(), &add)).contains("only the admin"));
+        let pk = Binary::from(key(2).verifying_key().to_bytes().to_vec());
+        run(&mut t, &new, &ExecuteMsg::ProposeLogKey { pubkey: pk }).unwrap();
+        assert!(
+            err_of(run(&mut t, &admin(), &ExecuteMsg::CancelLogKey {})).contains("only the admin")
+        );
+        // and the accepted proposal cannot be accepted again
+        assert!(err_of(run(&mut t, &new, &accept)).contains("only the proposed new admin"));
+    }
+
+    #[test]
+    fn a_new_proposal_replaces_an_unaccepted_one_and_a_wrong_address_can_never_accept() {
+        let mut t = setup_admin();
+        let typo = Addr::unchecked("typo-address");
+        let right = Addr::unchecked("right-multisig");
+        run(
+            &mut t,
+            &admin(),
+            &ExecuteMsg::ProposeAdmin {
+                new_admin: typo.to_string(),
+            },
+        )
+        .unwrap();
+        run(
+            &mut t,
+            &admin(),
+            &ExecuteMsg::ProposeAdmin {
+                new_admin: right.to_string(),
+            },
+        )
+        .unwrap();
+        // the replaced address is out; the admin never lost anything
+        assert!(err_of(run(&mut t, &typo, &ExecuteMsg::AcceptAdmin {}))
+            .contains("only the proposed new admin"));
+        assert_eq!(cfg(&t).admin, Some(admin()));
+        run(&mut t, &right, &ExecuteMsg::AcceptAdmin {}).unwrap();
+        assert_eq!(cfg(&t).admin, Some(right));
+        // an empty or invalid address is refused when proposed, so the admin cannot be pointed at nothing
+        let mut t = setup_admin();
+        for bad in ["", " "] {
+            assert!(run(
+                &mut t,
+                &admin(),
+                &ExecuteMsg::ProposeAdmin {
+                    new_admin: bad.into()
+                }
+            )
+            .is_err());
+        }
+        assert_eq!(cfg(&t).pending_admin, None);
+    }
+
+    #[test]
+    fn an_immutable_anchor_cannot_be_given_an_admin() {
+        let mut t = setup();
+        let op = t.op.clone();
+        let m = ExecuteMsg::ProposeAdmin {
+            new_admin: "someone".into(),
+        };
+        assert!(err_of(run(&mut t, &op, &m)).contains("only the admin"));
+        assert_eq!(cfg(&t).admin, None);
+    }
+
+    #[test]
+    fn state_stored_before_the_handover_existed_still_loads() {
+        // What an anchor deployed at 0.1.0 holds under "admin_state": no pending_admin field.
+        let old = br#"{"admin":"admin","delay_secs":3600,"pending_log_key":null}"#;
+        let st: AdminState = cosmwasm_std::from_json(old).unwrap();
+        assert_eq!(st.admin, Some(Addr::unchecked("admin")));
+        assert_eq!(st.pending_admin, None);
+        let bare = br#"{"admin":null,"delay_secs":0,"pending_log_key":null}"#;
+        assert_eq!(
+            cosmwasm_std::from_json::<AdminState>(bare).unwrap().admin,
+            None
+        );
     }
 
     #[test]

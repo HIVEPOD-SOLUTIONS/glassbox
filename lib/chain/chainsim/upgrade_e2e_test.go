@@ -92,8 +92,13 @@ func TestUpgradesSettingsAndMeIDOnTheRealChain(t *testing.T) {
 			if v, _ := tx.Attr("wasm", "action"); v != "migrate" {
 				t.Fatalf("%s: migrate event %+v", n, tx.Events)
 			}
-			if from, _ := tx.Attr("wasm", "from_version"); from != "0.1.0" {
-				t.Fatalf("%s: from_version %q", n, from)
+			// The anchor has its own version (0.2.0: it gained an admin handover); the other contracts are still at the workspace's.
+			want := "0.1.0"
+			if n == "anchor" {
+				want = "0.2.0"
+			}
+			if from, _ := tx.Attr("wasm", "from_version"); from != want {
+				t.Fatalf("%s: from_version %q, want %q", n, from, want)
 			}
 			if _, admin := s.contractInfo(s.addr(n)); admin != acc["deployer"].Addr {
 				t.Fatalf("%s: the CosmWasm admin changed to %q", n, admin)

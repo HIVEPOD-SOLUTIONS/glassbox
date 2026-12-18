@@ -47,7 +47,7 @@ Two things only a real VM revealed, both now guarded by tests in `chainsim`:
 
 Rebuild before deploying, and compare `contracts/artifacts/checksums.txt` with what `deploy --dry-run` prints.
 The release profile now strips the wasm name section (`strip = true`), which made every artifact about 30 % smaller
-(anchor 226 KB, delegations 206 KB, treasury 384 KB, multisig 350 KB) and so cheaper to store; the code is the same.
+(anchor 231 KB, delegations 206 KB, treasury 384 KB, multisig 350 KB) and so cheaper to store; the code is the same.
 None of the four declares a required capability beyond what wasmd 0.43 offers by default (`iterator`): the treasury's ME ID
 query is a stargate query written out as JSON by hand, so the contract uploads to a chain without the `stargate` capability
 and only fails closed if it is ever asked to check an ME ID there.
@@ -368,6 +368,7 @@ chainctl treasury set-global-cap --cap-cents N --window-secs N     # immediate; 
 chainctl treasury propose-global-cap --cap-cents N --window-secs N ; apply-global-cap ; cancel-global-cap
 chainctl treasury propose-admin --new-admin me1... ; accept-admin  # accept-admin is run with the NEW admin's key
 chainctl anchor status | update-operators [--add A,B] [--remove C] | propose-log-key --pubkey K | apply-log-key | cancel-log-key
+chainctl anchor propose-admin --new-admin me1... ; accept-admin   # anchor 0.2.0 and later; accept-admin is run with the NEW admin's key (through a multisig proposal when the new admin is a multisig)
 chainctl delegations status | update-admins [--add A,B] [--remove C]
 chainctl treasury update-pausers [--add A,B] [--remove C]         # immediate: a pauser can only stop payments
 chainctl treasury propose-reserve --address me1... ; apply-reserve ; cancel-reserve   # after sweep_delay_secs

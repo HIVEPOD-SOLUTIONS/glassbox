@@ -1,6 +1,8 @@
 [package]
 name = "glassbox-anchor"
-version.workspace = true
+# Its own version, not the workspace one: this contract gained an admin handover, so a migration to this code is a real upgrade, and the
+# other contracts (and their checksums) stay as deployed.
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -75,6 +75,8 @@ func TestAdminCommandsSendTheExactMessages(t *testing.T) {
 		{[]string{"treasury", "cancel-global-cap"}, treasuryAddr, m(chain.CancelGlobalCapMsg())},
 		{[]string{"treasury", "propose-admin", "--new-admin", a1}, treasuryAddr, m(chain.ProposeAdminMsg(a1))},
 		{[]string{"treasury", "accept-admin"}, treasuryAddr, m(chain.AcceptAdminMsg())},
+		{[]string{"anchor", "propose-admin", "--new-admin", a1}, anchorAddr, m(chain.ProposeAdminMsg(a1))},
+		{[]string{"anchor", "accept-admin"}, anchorAddr, m(chain.AcceptAdminMsg())},
 		{[]string{"anchor", "update-operators", "--add", a1 + "," + a2, "--remove", a3}, anchorAddr, m(chain.UpdateOperatorsMsg([]string{a1, a2}, []string{a3}))},
 		{[]string{"anchor", "update-operators", "--add", a1, "--add", a2}, anchorAddr, m(chain.UpdateOperatorsMsg([]string{a1, a2}, nil))},
 		{[]string{"anchor", "propose-log-key", "--pubkey", keyHex}, anchorAddr, m(chain.ProposeLogKeyMsg(key))},
