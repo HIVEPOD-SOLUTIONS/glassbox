@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"math/big"
 	"regexp"
@@ -552,9 +553,9 @@ func TestAnEmailCanBeAddedChangedAndUsedToSignIn(t *testing.T) {
 		t.Fatalf("me %v", me)
 	}
 	// The address is not in the clear in the database.
-	var n int
-	e.queryRow(`SELECT count(*) FROM donors WHERE email_enc IS NOT NULL AND position('example.org' in convert_from(email_enc,'LATIN1')) = 0`, &n)
-	if n != 1 {
+	var sealed []byte
+	e.queryRow(`SELECT email_enc FROM donors WHERE id='`+d.id+`'`, &sealed)
+	if len(sealed) == 0 || bytes.Contains(sealed, []byte("example.org")) || bytes.Contains(sealed, []byte("ada@")) {
 		t.Fatal("the address is stored in the clear")
 	}
 	// A used code does nothing.
