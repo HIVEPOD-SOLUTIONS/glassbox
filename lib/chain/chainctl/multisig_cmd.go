@@ -25,6 +25,10 @@ prints the transaction hash once the chain reports it included; status only read
   chainctl multisig propose --contract ADDR --migrate-contract ADDR --code-id N --code-sha256 HEX --msg-file F
         propose that the multisig migrate ADDR to a stored code id (the multisig must be its CosmWasm admin).
         HEX is the sha256 of that code's wasm; the chain's recorded checksum for N must equal it.
+  chainctl multisig propose --contract ADDR --update-admin-contract ADDR --new-admin ADDR --confirm-new-admin ADDR
+        propose that the multisig hand the CosmWasm admin of a contract (the right to migrate it to any code) to a new account, normally
+        a new multisig. IRREVERSIBLE once executed: only the new admin can ever change it again. The multisig must be that contract's
+        current CosmWasm admin, the new admin must be a contract on the chain, and --confirm-new-admin must repeat it exactly.
   chainctl multisig vote    --contract ADDR --proposal N --vote yes|no|abstain|veto
   chainctl multisig execute --contract ADDR --proposal N      (anyone may send it once the proposal has passed)
         vote and execute first read the proposal from the multisig and print what it does; if it cannot be read, nothing is sent.
@@ -49,6 +53,7 @@ func runMultisig(ctx context.Context, args []string, getenv func(string) string,
 	yes := yesFlag(fs) // status only reads and ignores it
 	var (
 		execContract, migrateContract, msgFile, title, desc, voteStr, codeSHA *string
+		updateContract, newAdmin, confirmAdmin                                *string
 		codeID, proposal                                                      *uint64
 	)
 	switch sub {
@@ -57,6 +62,9 @@ func runMultisig(ctx context.Context, args []string, getenv func(string) string,
 		migrateContract = fs.String("migrate-contract", "", "contract the multisig will migrate")
 		codeID = fs.Uint64("code-id", 0, "with --migrate-contract: the code id to migrate to")
 		codeSHA = fs.String("code-sha256", "", "with --migrate-contract: sha256 (64 hex) the code id must hold on chain; required")
+		updateContract = fs.String("update-admin-contract", "", "contract whose CosmWasm admin the multisig will hand to --new-admin")
+		newAdmin = fs.String("new-admin", "", "with --update-admin-contract: the new CosmWasm admin (a contract, normally a new multisig); never empty")
+		confirmAdmin = fs.String("confirm-new-admin", "", "with --update-admin-contract: the new admin again; must equal --new-admin (the handover cannot be undone)")
 		msgFile = fs.String("msg-file", "", "file with the JSON message (ExecuteMsg, or MigrateMsg with --migrate-contract)")
 		title = fs.String("title", "", "proposal title (default: names the action and the contract)")
 		desc = fs.String("description", "", "proposal description (default: the exact message)")
@@ -110,7 +118,7 @@ func runMultisig(ctx context.Context, args []string, getenv func(string) string,
 	var planLines []string // what the vote or execute is about, read from the multisig
 	switch sub {
 	case "propose":
-		msg, err = buildProposal(ctx, client, cfg.Bech32Prefix, *execContract, *migrateContract, *codeID, *codeSHA, *msgFile, *title, *desc, errOut)
+		msg, err = buildProposal(ctx, client, cfg.Bech32Prefix, addr, *execContract, *migrateContract, *codeID, *codeSHA, *msgFile, *title, *desc, updateAdminArgs{*updateContract, *newAdmin, *confirmAdmin}, errOut)
 	case "vote":
 		if *proposal == 0 {
 			return errors.New("--proposal is required (ids start at 1)")
@@ -155,9 +163,70 @@ func runMultisig(ctx context.Context, args []string, getenv func(string) string,
 	return nil
 }
 
-func buildProposal(ctx context.Context, client *chain.Client, prefix, execContract, migrateContract string, codeID uint64, codeSHA, msgFile, title, desc string, errOut io.Writer) ([]byte, error) {
+// updateAdminArgs are the flags of a proposal that hands a contract's CosmWasm admin to another account.
+type updateAdminArgs struct{ contract, newAdmin, confirm string }
+
+// buildUpdateAdminProposal checks everything that can be checked before the multisig is asked to give up a contract: both addresses are
+// valid, the new admin is repeated exactly and is a contract on this chain (an account nobody controls would make the contract
+// unmigratable for good), it is not the multisig itself, and the multisig really is the contract's CosmWasm admin now (else the
+// proposal would pass a vote and then fail to execute).
+func buildUpdateAdminProposal(ctx context.Context, client *chain.Client, prefix, multisig string, u updateAdminArgs, title, desc string, errOut io.Writer) ([]byte, error) {
+	if err := checkAddress(u.contract, prefix); err != nil {
+		return nil, fmt.Errorf("--update-admin-contract: %w", err)
+	}
+	if err := checkAddress(u.newAdmin, prefix); err != nil {
+		return nil, fmt.Errorf("--new-admin: %w", err)
+	}
+	if u.confirm != u.newAdmin {
+		return nil, errors.New("--confirm-new-admin must equal --new-admin exactly: the handover cannot be undone")
+	}
+	if u.newAdmin == multisig {
+		return nil, errors.New("--new-admin is the multisig that is proposing: that changes nothing")
+	}
+	if u.newAdmin == u.contract {
+		return nil, errors.New("--new-admin is the contract itself, which can never sign for it")
+	}
+	if _, err := client.ContractInfo(ctx, u.newAdmin); err != nil {
+		return nil, fmt.Errorf("--new-admin is not a contract on this chain (the new admin must be a multisig contract): %w", err)
+	}
+	info, err := client.ContractInfo(ctx, u.contract)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read --update-admin-contract on this chain: %w", err)
+	}
+	if info.Admin != multisig {
+		have := info.Admin
+		if have == "" {
+			have = "none (the contract is immutable)"
+		}
+		return nil, fmt.Errorf("the multisig %s is not the CosmWasm admin of %s (it is %s), so this proposal would fail when executed", multisig, u.contract, have)
+	}
+	cosmos, err := chain.WasmUpdateAdminCosmosMsg(u.contract, u.newAdmin)
+	if err != nil {
+		return nil, err
+	}
+	what := "hand the CosmWasm admin of " + u.contract + " to " + u.newAdmin
+	if title == "" {
+		title = what
+	}
+	if desc == "" {
+		desc = "IRREVERSIBLE: after this the multisig can no longer migrate " + u.contract + "; only " + u.newAdmin + " can."
+	}
+	fmt.Fprintf(errOut, "proposing: %s\n  WARNING: this cannot be undone once executed. Only %s can ever change the admin again.\n", what, u.newAdmin)
+	return chain.MultisigProposeMsg(title, desc, cosmos)
+}
+
+func buildProposal(ctx context.Context, client *chain.Client, prefix, multisig, execContract, migrateContract string, codeID uint64, codeSHA, msgFile, title, desc string, ua updateAdminArgs, errOut io.Writer) ([]byte, error) {
+	if ua.contract != "" {
+		if execContract != "" || migrateContract != "" || codeID != 0 || codeSHA != "" || msgFile != "" {
+			return nil, errors.New("--update-admin-contract stands alone: it takes only --new-admin and --confirm-new-admin (and an optional title and description)")
+		}
+		return buildUpdateAdminProposal(ctx, client, prefix, multisig, ua, title, desc, errOut)
+	}
+	if ua.newAdmin != "" || ua.confirm != "" {
+		return nil, errors.New("--new-admin and --confirm-new-admin are only for --update-admin-contract")
+	}
 	if (execContract == "") == (migrateContract == "") {
-		return nil, errors.New("give exactly one of --execute-contract and --migrate-contract")
+		return nil, errors.New("give exactly one of --execute-contract, --migrate-contract and --update-admin-contract")
 	}
 	body, err := readJSONFile("--msg-file", msgFile)
 	if err != nil {
@@ -233,6 +302,13 @@ func proposalPlan(ctx context.Context, client *chain.Client, multisig string, id
 				lines = append(lines, fmt.Sprintf("    code: id %d, sha256 UNKNOWN (lookup failed: %v)", m.CodeID, err))
 			} else {
 				lines = append(lines, fmt.Sprintf("    code: id %d, sha256 %s", m.CodeID, sum))
+			}
+		case "update_admin":
+			lines = append(lines, n+"hand the CosmWasm admin of "+m.Contract+" to "+m.NewAdmin+" (cannot be undone: only the new admin can change it again)")
+			if info, err := client.ContractInfo(ctx, m.NewAdmin); err != nil {
+				lines = append(lines, "    new admin: NOT A CONTRACT ON THIS CHAIN ("+err.Error()+")")
+			} else {
+				lines = append(lines, fmt.Sprintf("    new admin: a contract (code %d, label %q)", info.CodeID, info.Label))
 			}
 		default:
 			lines = append(lines, n+"(not decoded) "+compactJSON(m.Raw))

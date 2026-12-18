@@ -390,10 +390,18 @@ Run with a MEMBER's key (`ME_ADMIN_KMS_KEY`, dev only `ME_ADMIN_KEY_HEX`). The c
 chainctl multisig status [--proposal N]                   # threshold, members, recent proposals; or one proposal and its votes
 chainctl multisig propose --execute-contract ADDR --msg-file msg.json [--title T] [--description D]   # prints the hash, then proposal_id=N
 chainctl multisig propose --migrate-contract ADDR --code-id N --code-sha256 HEX --msg-file migrate.json
+chainctl multisig propose --update-admin-contract ADDR --new-admin ADDR --confirm-new-admin ADDR   # hand a contract's CosmWasm admin to a new multisig; IRREVERSIBLE once executed
 chainctl multisig vote --proposal N --vote yes|no|abstain|veto   # first prints what the proposal does (its messages; a migrate with the code id and its hash); unreadable proposal = nothing sent
 chainctl multisig execute --proposal N                    # anyone, once passed
 chainctl multisig close --proposal N                      # anyone, once an unpassed proposal has expired
 ```
+
+`--update-admin-contract` hands the right to migrate a contract (the CosmWasm admin) from this multisig to another one, as a `WasmMsg::UpdateAdmin`. It is checked
+before anything is sent: the new admin must be repeated exactly, must be a contract on the chain (an account nobody controls would make the contract
+unmigratable for good), must not be the proposing multisig or the contract itself, and this multisig must be the contract's current admin (else the
+proposal would pass a vote and then fail to execute). `vote` and `execute` print who receives the admin and whether it is a contract. Proven on the
+real chain (`lib/chain/chainsim`): a second multisig takes the treasury's admin by a 2-of-3 vote, the old multisig's migration is then refused by the
+chain, and the new one's succeeds.
 
 `msg.json` is the target contract's ExecuteMsg, for example `{"pause":{}}` (the `chain.*Msg` builders write them; the vectors in
 `lib/testdata/chain-vectors.json` show each one). Your own proposal counts as your yes vote.

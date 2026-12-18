@@ -295,6 +295,70 @@ func TestMultisigHoldsAdminAuthorityOnTheRealChain(t *testing.T) {
 		}
 		pay.ok("", "case_ms5", 10, rulesNew) // state survived
 	})
+	t.Run("the multisig hands the CosmWasm admin to a new multisig, and the new one governs", func(t *testing.T) {
+		// A second multisig with other members (acting as the three new holders), instantiated from the stored multisig code.
+		dep := clientFor(t, s.c, "deployer", instGas)
+		init, err := chain.MultisigInstantiateMsg([]chain.MultisigVoter{{Addr: acc["stranger"].Addr, Weight: 1}, {Addr: acc["funder"].Addr, Weight: 1}, {Addr: acc["outsider"].Addr, Weight: 1}}, 2, votingPeriod)
+		if err != nil {
+			t.Fatal(err)
+		}
+		newMs, _, err := dep.Instantiate(ctx(t), s.dep.Contracts["multisig"].CodeID, "new multisig", init, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// chainctl refuses these itself, before a transaction exists, so nothing reaches the chain.
+		beforeSending := func(who, want string, args ...string) {
+			t.Helper()
+			n := s.c.Height()
+			if _, err := s.as(who, args...); err == nil || strings.Contains(err.Error(), "failed in block") || !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s as %s: want chainctl to refuse with %q before sending, got: %v", strings.Join(args, " "), who, want, err)
+			}
+			if s.c.Height() != n {
+				t.Fatalf("a block was produced by a refused command")
+			}
+		}
+		// Refused before any vote: a new admin that is a plain account, and a contract the multisig does not administer.
+		beforeSending("m1", "not a contract on this chain", "multisig", "propose", "--update-admin-contract", treasury, "--new-admin", acc["stranger"].Addr, "--confirm-new-admin", acc["stranger"].Addr)
+		beforeSending("m1", "is not the CosmWasm admin", "multisig", "propose", "--update-admin-contract", newMs, "--new-admin", treasury, "--confirm-new-admin", treasury)
+		beforeSending("m1", "--confirm-new-admin must equal", "multisig", "propose", "--update-admin-contract", treasury, "--new-admin", newMs, "--confirm-new-admin", ms)
+
+		out := s.ok("multisig propose --update-admin-contract (treasury)", "m1", "multisig", "propose", "--update-admin-contract", treasury, "--new-admin", newMs, "--confirm-new-admin", newMs)
+		id := strings.TrimPrefix(strings.Fields(out)[1], "proposal_id=")
+		if _, admin := s.contractInfo(treasury); admin != ms {
+			t.Fatalf("one vote changed the admin to %q", admin)
+		}
+		vote("", "m2", id, "yes")
+		execute("multisig execute (hand the treasury to the new multisig)", "outsider", id)
+		if _, admin := s.contractInfo(treasury); admin != newMs {
+			t.Fatalf("the chain records CosmWasm admin %q, want the new multisig %s", admin, newMs)
+		}
+
+		// The old multisig can no longer migrate the treasury, and the new one can.
+		wasm := workingArtifact(t, "glassbox_treasury.wasm")
+		newSHA := chain.WasmSHA256(wasm)
+		code, _, err := clientFor(t, s.c, "deployer", storeGas).StoreCode(ctx(t), wasm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mig := fileOf("migrate-after-handover")([]byte("{}"), nil)
+		// The old multisig may still propose a migration, but the chain refuses it at execution: it is no longer the admin.
+		oldOut := s.ok("", "m1", "multisig", "propose", "--migrate-contract", treasury, "--code-id", fmt.Sprint(code), "--code-sha256", newSHA, "--msg-file", mig)
+		oldID := strings.TrimPrefix(strings.Fields(oldOut)[1], "proposal_id=")
+		vote("", "m2", oldID, "yes")
+		s.refused("outsider", "unauthorized", "multisig", "execute", "--proposal", oldID)
+		if _, admin := s.contractInfo(treasury); admin != newMs {
+			t.Fatalf("admin %q", admin)
+		}
+		// The new multisig, voting with its own members, migrates the treasury: the authority really moved.
+		nout := s.ok("", "stranger", "multisig", "propose", "--contract", newMs, "--migrate-contract", treasury, "--code-id", fmt.Sprint(code), "--code-sha256", newSHA, "--msg-file", mig)
+		nid := strings.TrimPrefix(strings.Fields(nout)[1], "proposal_id=")
+		s.ok("", "funder", "multisig", "vote", "--contract", newMs, "--proposal", nid, "--vote", "yes")
+		s.ok("", "outsider", "multisig", "execute", "--contract", newMs, "--proposal", nid)
+		if got, admin := s.contractInfo(treasury); got != code || admin != newMs {
+			t.Fatalf("treasury: code %d admin %q after the new multisig migrated it", got, admin)
+		}
+		pay.ok("", "case_ms6", 10, rulesNew) // the treasury and its settings are untouched by the handover
+	})
 }
 
 func mustB2[T any](v T, err error) T {

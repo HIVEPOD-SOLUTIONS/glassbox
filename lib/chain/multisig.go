@@ -75,6 +75,20 @@ func WasmMigrateCosmosMsg(contract string, newCodeID uint64, msg []byte) (json.R
 		"contract_addr": contract, "new_code_id": newCodeID, "msg": base64.StdEncoding.EncodeToString(msg)}}})
 }
 
+// WasmUpdateAdminCosmosMsg is the CosmosMsg::Wasm(WasmMsg::UpdateAdmin) that makes the multisig hand the CosmWasm admin of contract
+// (the right to migrate it to any code) to newAdmin. It works only if the multisig is the contract's current CosmWasm admin, and
+// it cannot be undone by anyone but newAdmin. An empty newAdmin is refused: clearing the admin would make the contract immutable.
+func WasmUpdateAdminCosmosMsg(contract, newAdmin string) (json.RawMessage, error) {
+	if contract == "" {
+		return nil, errors.New("a wasm update-admin needs a contract address")
+	}
+	if newAdmin == "" {
+		return nil, errors.New("a wasm update-admin needs a new admin address (clearing the admin, which makes the contract immutable, is not offered)")
+	}
+	return marshalNoEscape(map[string]any{"wasm": map[string]any{"update_admin": map[string]any{
+		"contract_addr": contract, "admin": newAdmin}}})
+}
+
 // MultisigProposeMsg is ExecuteMsg::Propose. The proposer's own vote counts as a yes. The proposal
 // expires after the multisig's voting period.
 func MultisigProposeMsg(title, description string, msgs ...json.RawMessage) ([]byte, error) {
@@ -123,12 +137,13 @@ func MultisigListProposalsQuery() ([]byte, error) {
 }
 
 // ProposalMsg is one message of a multisig proposal, decoded for display. Kind is "execute" or
-// "migrate" (Contract, Msg and, for a migrate, CodeID are set) or "other" for anything else, which
+// "migrate" (Contract, Msg and, for a migrate, CodeID are set), "update_admin" (Contract and NewAdmin) or "other" for anything else, which
 // is shown through Raw, the CosmosMsg exactly as the contract returned it.
 type ProposalMsg struct {
 	Kind     string
 	Contract string
 	CodeID   uint64
+	NewAdmin string // for an update_admin: the account that becomes the contract's CosmWasm admin
 	Msg      []byte
 	Raw      json.RawMessage
 }
@@ -175,16 +190,32 @@ func parseProposalMsg(m json.RawMessage) ProposalMsg {
 				CodeID   uint64 `json:"new_code_id"`
 				Msg      []byte `json:"msg"`
 			} `json:"migrate"`
+			UpdateAdmin *struct {
+				Contract string `json:"contract_addr"`
+				Admin    string `json:"admin"`
+			} `json:"update_admin"`
 		} `json:"wasm"`
 	}
 	if json.Unmarshal(m, &w) != nil {
 		return other
 	}
+	w2 := w.Wasm
+	n := 0
+	for _, set := range []bool{w2.Execute != nil, w2.Migrate != nil, w2.UpdateAdmin != nil} {
+		if set {
+			n++
+		}
+	}
+	if n != 1 {
+		return other
+	}
 	switch {
-	case w.Wasm.Execute != nil && w.Wasm.Migrate == nil:
-		return ProposalMsg{Kind: "execute", Contract: w.Wasm.Execute.Contract, Msg: w.Wasm.Execute.Msg, Raw: m}
-	case w.Wasm.Migrate != nil && w.Wasm.Execute == nil:
-		return ProposalMsg{Kind: "migrate", Contract: w.Wasm.Migrate.Contract, CodeID: w.Wasm.Migrate.CodeID, Msg: w.Wasm.Migrate.Msg, Raw: m}
+	case w2.Execute != nil:
+		return ProposalMsg{Kind: "execute", Contract: w2.Execute.Contract, Msg: w2.Execute.Msg, Raw: m}
+	case w2.Migrate != nil:
+		return ProposalMsg{Kind: "migrate", Contract: w2.Migrate.Contract, CodeID: w2.Migrate.CodeID, Msg: w2.Migrate.Msg, Raw: m}
+	case w2.UpdateAdmin != nil:
+		return ProposalMsg{Kind: "update_admin", Contract: w2.UpdateAdmin.Contract, NewAdmin: w2.UpdateAdmin.Admin, Raw: m}
 	}
 	return other
 }
