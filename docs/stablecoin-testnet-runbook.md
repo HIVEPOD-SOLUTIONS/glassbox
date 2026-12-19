@@ -125,7 +125,7 @@ It polls the gateway for signed approvals and pays each one from the treasury. I
 It needs two bearer tokens, both from `POST /v1/delegations` as admin (shown once, so save them in a password manager), both with the agent's `did:key`:
 
 * `GLASSBOX_PAYOUT_TOKEN`: `{"agent_did": ..., "tools": ["treasury.pay"], "per_tx_usd": 500, "per_period_usd": 1000, "period_secs": 86400, "ttl_secs": ...}`. This one is registered on chain
-  with `chainctl delegations register` (section 4), with the same agent address and token hash.
+  with `chainctl register-delegation` (section 4), with the same agent address and token hash.
 * `GLASSBOX_PAYOUT_READER_TOKEN`: `{"agent_did": ..., "tools": ["approval.pending"], "ttl_secs": ...}`. Finding work and moving money are separate permissions. It moves no money, so it is not registered on chain.
 
 Put both in `~/glassbox/.env.vm` on the server, then `docker compose -f docker-compose.cd.yml --env-file .env.vm up -d payout-agent`. The compose file refuses to start without them.
