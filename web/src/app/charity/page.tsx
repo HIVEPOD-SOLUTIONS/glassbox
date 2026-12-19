@@ -7,6 +7,8 @@ import Link from "next/link";
 import { HeroAmount } from "@/components/amount";
 import { RecordRow } from "@/components/record-row";
 import { StaffGate } from "@/components/staff-gate";
+import { NotifySettings } from "@/components/notify-settings";
+import { staffTransport } from "@/lib/notify";
 import { PasskeysPanel } from "@/components/passkeys-panel";
 import { AwardControl, ConfirmButton } from "@/components/inline-actions";
 import { ChainCheckButton } from "@/components/chain-check";
@@ -31,6 +33,9 @@ type Delegation = {
   revoked_at: string | null;
   spent_in_period_usd: number;
 };
+
+// One transport for the page, so the settings do not reload on every render.
+const staffNotify = staffTransport();
 
 export default function CharityPage() {
   return <StaffGate>{(staff, signOut) => <Dashboard staff={staff} signOut={signOut} />}</StaffGate>;
@@ -331,6 +336,11 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
         ) : (
           <ul className="rows">{blocks.map((e) => <RecordRow key={e.index} entry={e} />)}</ul>
         )}
+      </section>
+
+      <section className="panel stack-8" aria-labelledby="notify">
+        <h2 id="notify" className="section-heading">Notifications</h2>
+        <NotifySettings transport={staffNotify} title="How you are told about work waiting for you" />
       </section>
 
       <section className="panel stack-8" aria-labelledby="audit">

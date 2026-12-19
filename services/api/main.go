@@ -64,6 +64,7 @@ func main() {
 	if app.noticesOn() {
 		go app.runDonorNotices(ctx)
 	}
+	go app.runNotifier(ctx)
 	if app.rampOn() && app.ramp.mode == "float" {
 		go app.runRamp(ctx)
 	}
@@ -193,6 +194,20 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if a.donors != nil {
 		log.Printf("api: donor accounts are on: each has a wallet that pays into the treasury %s (email codes: %v)", a.chainVerify.contract, a.donors.mailer != nil)
 	}
+	{
+		var m donorMailer
+		site := strings.TrimSpace(os.Getenv("DONOR_SITE_URL"))
+		if a.donors != nil {
+			m, site = a.donors.mailer, a.donors.siteURL
+		} else if m, err = donorMailerFromEnv(os.Getenv, a.dev); err != nil {
+			return nil, err
+		}
+		if a.notifier, err = notifierFromEnv(os.Getenv, a.dev, m, site); err != nil {
+			return nil, err
+		}
+		log.Printf("api: notifications can use: email %v, text %v, push %v (each person chooses; nothing is on until they switch it on)",
+			a.notifier.available("email"), a.notifier.available("sms"), a.notifier.available("push"))
+	}
 	if a.ramp, err = rampFromEnv(os.Getenv, a.dev, a.donors); err != nil {
 		return nil, err
 	}
@@ -311,6 +326,18 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/donor/email/verify", a.donor(a.donorEmailVerify))
 	mux.HandleFunc("POST /v1/donor/email/remove", a.donor(a.donorEmailRemove))
 	mux.HandleFunc("POST /v1/donor/notifications", a.donor(a.donorNotices))
+	mux.HandleFunc("GET /v1/donor/notify", a.donor(a.donorNotify("get")))
+	mux.HandleFunc("POST /v1/donor/notify", a.donor(a.donorNotify("set")))
+	mux.HandleFunc("POST /v1/donor/notify/push", a.donor(a.donorNotify("push")))
+	mux.HandleFunc("POST /v1/donor/notify/push/remove", a.donor(a.donorNotify("unpush")))
+	mux.HandleFunc("GET /v1/me/notify", a.staff(rolesAnyone, a.staffNotify("get")))
+	mux.HandleFunc("POST /v1/me/notify", a.staff(rolesAnyone, a.staffNotify("set")))
+	mux.HandleFunc("POST /v1/me/notify/push", a.staff(rolesAnyone, a.staffNotify("push")))
+	mux.HandleFunc("POST /v1/me/notify/push/remove", a.staff(rolesAnyone, a.staffNotify("unpush")))
+	mux.HandleFunc("GET /v1/applications/{id}/notify", h(a.applicantNotify("get")))
+	mux.HandleFunc("POST /v1/applications/{id}/notify", h(a.applicantNotify("set")))
+	mux.HandleFunc("POST /v1/applications/{id}/notify/push", h(a.applicantNotify("push")))
+	mux.HandleFunc("POST /v1/applications/{id}/notify/push/remove", h(a.applicantNotify("unpush")))
 	mux.HandleFunc("GET /v1/ramp/config", h(a.rampConfig))
 	mux.HandleFunc("POST /v1/donor/ramp/quote", a.donor(a.rampQuoteHandler))
 	mux.HandleFunc("POST /v1/donor/ramp/topup", a.donor(a.rampTopup))

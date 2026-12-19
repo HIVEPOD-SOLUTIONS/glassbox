@@ -342,7 +342,10 @@ func (a *App) createTreasuryAction(w http.ResponseWriter, r *http.Request, s Sta
 	err = a.tx(r.Context(), func(tx pgx.Tx) error {
 		_, err := tx.Exec(r.Context(), `INSERT INTO treasury_actions (id, charity_id, action, params, msg, status, requested_by, note)
 			VALUES ($1,$2,$3,$4,$5,'pending',$6,NULLIF($7,''))`, id, a.charityID, ac.Name, params, string(msg), s.ID, in.Note)
-		return err
+		if err != nil || ac.Immediate {
+			return err
+		}
+		return a.notifyStaff(r.Context(), tx, rolesAdmin, "treasury_action", nil, id)
 	})
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {

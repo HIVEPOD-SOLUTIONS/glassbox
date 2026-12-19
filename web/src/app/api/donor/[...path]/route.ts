@@ -45,10 +45,20 @@ const ROUTES: Record<string, Route> = {
   "recover-link": { method: "POST", api: "/v1/donations/recover-link" },
 };
 
+// Notification settings share one path for reading and changing, so they are keyed by method as well.
+const NOTIFY: Record<string, Route> = {
+  "GET notify": { method: "GET", api: "/v1/donor/notify" },
+  "POST notify": { method: "POST", api: "/v1/donor/notify" },
+  "POST notify/push": { method: "POST", api: "/v1/donor/notify/push" },
+  "POST notify/push/remove": { method: "POST", api: "/v1/donor/notify/push/remove" },
+};
+
 const REVOKE = /^passkeys\/(dpk_[A-Za-z0-9_-]{1,64})\/revoke$/;
 const RAMP_ORDER = /^ramp\/orders\/(rmp_[A-Za-z0-9_-]{1,64})(\/simulate)?$/;
 
-function lookup(path: string): Route | null {
+function lookup(path: string, method: string): Route | null {
+  const notify = NOTIFY[`${method} ${path}`];
+  if (notify) return notify;
   const direct = ROUTES[path];
   if (direct) return direct;
   const m = REVOKE.exec(path);
@@ -60,7 +70,7 @@ function lookup(path: string): Route | null {
 
 async function handle(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
   const { path } = await ctx.params;
-  const route = lookup(path.join("/"));
+  const route = lookup(path.join("/"), req.method);
   if (!route || route.method !== req.method) return NextResponse.json({ error: "not found" }, { status: 404 });
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };

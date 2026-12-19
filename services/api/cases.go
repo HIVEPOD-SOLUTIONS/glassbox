@@ -481,7 +481,10 @@ func (a *App) verifyIdentity(w http.ResponseWriter, r *http.Request, s Staff) er
 		if err == nil && tag.RowsAffected() == 0 {
 			return pgx.ErrNoRows
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return a.notifyCase(r.Context(), tx, appID, "identity_verified", nil, appID)
 	})
 	if err != nil {
 		return err
@@ -631,6 +634,9 @@ func (a *App) completeDecision(ctx context.Context, tx pgx.Tx, d *decisionRow, t
 		if _, err := tx.Exec(ctx, `UPDATE decisions SET log_index=$2, leaf_hash=$3 WHERE id=$1`, d.ID, i, leaf); err != nil {
 			return err
 		}
+	}
+	if err := a.notifyDecision(ctx, tx, d); err != nil {
+		return err
 	}
 	if d.Outcome == "approved" && (!d.NeedsHuman || d.ReviewedBy != "") {
 		var n int
@@ -954,8 +960,10 @@ func (a *App) openAppeal(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(r.Context(), `UPDATE appeals SET log_index=$2 WHERE id=$1`, id, int64(idx))
-		return err
+		if _, err = tx.Exec(r.Context(), `UPDATE appeals SET log_index=$2 WHERE id=$1`, id, int64(idx)); err != nil {
+			return err
+		}
+		return a.notifyStaff(r.Context(), tx, rolesReview, "appeal_opened", nil, id)
 	})
 	if err != nil {
 		return err
@@ -1051,6 +1059,9 @@ func (a *App) resolveAppeal(w http.ResponseWriter, r *http.Request, s Staff) err
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), `UPDATE appeals SET status='resolved', outcome=$2, reviewer_id=$3, resolved_log_index=$4 WHERE id=$1`, r.PathValue("id"), in.Outcome, s.ID, int64(idx)); err != nil {
+			return err
+		}
+		if err := a.notifyCase(r.Context(), tx, appID, "appeal_result", nil, r.PathValue("id")); err != nil {
 			return err
 		}
 		if in.Outcome == "upheld" {

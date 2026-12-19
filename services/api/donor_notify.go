@@ -30,6 +30,20 @@ func (a *App) noticesOn() bool { return a.donors != nil && a.donors.mailer != ni
 // enqueueDonorNotice writes a notice for the donor if they have this kind switched on and a verified address. It is a no-op otherwise, and
 // for a notice already written (the unique index), so it is safe to call from an event that may repeat.
 func (a *App) enqueueDonorNotice(ctx context.Context, tx pgx.Tx, kind, donorID, donationID, payoutID string, cents int64) error {
+	// The same two events also go out as a text or a push to a donor who switched those on (notify.go); their email is this file's.
+	if a.notifierOn() && donorID != "" {
+		var program string
+		if donationID != "" {
+			_ = tx.QueryRow(ctx, `SELECT program FROM donations WHERE id=$1`, donationID).Scan(&program)
+		}
+		ev, dedupe := "gift_receipt", donationID
+		if kind == "used" {
+			ev, dedupe = "gift_used", payoutID+":"+donationID
+		}
+		if err := a.notify(ctx, tx, kindDonor, donorID, ev, map[string]any{"cents": cents, "program": program}, dedupe); err != nil {
+			return err
+		}
+	}
 	if !a.noticesOn() || donorID == "" {
 		return nil
 	}

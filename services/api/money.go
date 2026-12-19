@@ -1084,6 +1084,9 @@ func (a *App) finishPayoutTx(ctx context.Context, tx pgx.Tx, id, newStatus, txRe
 			return 0, err
 		}
 	}
+	if err := a.notifyPayoutSent(ctx, tx, id); err != nil {
+		return 0, err
+	}
 	if left > 0 {
 		// The money has moved, so the payout is recorded as sent regardless; but the donations no longer hold all
 		// of it (the pool was drawn down by other payouts while this one was marked failed). Say so loudly.

@@ -11,9 +11,14 @@ import { formatTs, formatUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon } from "@/components/icons";
 import { PayFromWallet } from "@/components/donor-pay";
 import { DonorRamp } from "@/components/donor-ramp";
+import { NotifySettings } from "@/components/notify-settings";
+import { donorTransport } from "@/lib/notify";
 import { receiptText } from "@/lib/saved-links";
 
 type Program = { id: string; description?: string };
+
+// One transport for the page, so the settings do not reload on every render.
+const donorNotify = donorTransport();
 
 function ErrorLine({ text }: { text: string }) {
   if (!text) return null;
@@ -573,6 +578,7 @@ function SecurityCard({ me, onChanged }: { me: DonorMe; onChanged: () => void })
           ))}
         </div>
       )}
+      <NotifySettings transport={donorNotify} title="Notifications by email, text and browser" />
       {note && <p className="status status-ok"><CheckIcon />{note}</p>}
       <ErrorLine text={error} />
     </section>

@@ -79,6 +79,20 @@ func (a *App) rampMove(ctx context.Context, id, from, to, detail string, extra f
 				return err
 			}
 		}
+		if to == "completed" {
+			var donor, kind string
+			var cents int64
+			if err := tx.QueryRow(ctx, `SELECT donor_id, kind, usd_cents FROM ramp_orders WHERE id=$1`, id).Scan(&donor, &kind, &cents); err != nil {
+				return err
+			}
+			ev := "topup_done"
+			if kind == "cashout" {
+				ev = "cashout_done"
+			}
+			if err := a.notify(ctx, tx, kindDonor, donor, ev, map[string]any{"cents": cents}, id); err != nil {
+				return err
+			}
+		}
 		return a.rampEvent(ctx, tx, id, to, detail)
 	})
 	return moved, err

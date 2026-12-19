@@ -34,6 +34,7 @@ type App struct {
 	charityID    string
 	charityDID   string
 	vault        *Vault
+	notifier     *notifier // email, text and push for every role (notify.go); its channels are only what is configured, never what anyone wants
 	ledger       *lib.LogClient
 	apiKey       *lib.Signer     // donation and appeal records
 	rulesKey     *lib.Signer     // decisions and payout approvals
