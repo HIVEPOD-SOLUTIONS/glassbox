@@ -291,15 +291,17 @@ func runStatus(ctx context.Context, group, envVar string, getenv func(string) st
 	return nil
 }
 
-// runDeposit sends funds to the treasury with ExecuteMsg::Deposit. Anyone may deposit, so the signing
-// key is whichever one the environment names (ME_ADMIN_KMS_KEY or ME_ADMIN_KEY_HEX, as for the other
-// treasury commands); it pays the amount and the fee. The denom is the fee denom, which is the
-// treasury's on every deployment this repository makes; the contract refuses any other coin.
+// runDeposit puts funds into the treasury. Anyone may deposit, so the signing key is whichever one the
+// environment names (ME_ADMIN_KMS_KEY or ME_ADMIN_KEY_HEX, as for the other treasury commands); it pays the
+// amount and the fee. A native treasury is sent ExecuteMsg::Deposit with the fee denom as funds (the
+// treasury's own denom on every native deployment this repository makes; the contract refuses any other
+// coin). A treasury that holds an MRC20 token is asked for its token and sent that token's Send, which
+// calls the treasury's Receive hook; the key must then hold the token, and pay the fee in the fee denom.
 func runDeposit(ctx context.Context, args []string, getenv func(string) string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("chainctl treasury deposit", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage = func() { fmt.Fprint(errOut, adminUsage) }
-	amount := fs.String("amount", "", "amount in the treasury's base units (for example umec)")
+	amount := fs.String("amount", "", "amount in the treasury's base units (for example umec, or the token's 6-decimal units)")
 	yes := yesFlag(fs)
 	ref := fs.String("donation-ref", "", "the donation record this deposit belongs to")
 	program := fs.String("program", "", "the program the money is for")
@@ -324,10 +326,42 @@ func runDeposit(ctx context.Context, args []string, getenv func(string) string, 
 	if err != nil {
 		return fmt.Errorf("chain configuration: %w", err)
 	}
-	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+contract, "action:   treasury deposit "+*amount+" "+cfg.FeeDenom+" "+string(msg)); err != nil {
+	// Ask the treasury what it holds. An instance made before token support has no cw20 field and reads as native.
+	raw, err := client.SmartQuery(ctx, contract, []byte(`{"config":{}}`))
+	if err != nil {
+		return fmt.Errorf("treasury deposit: read the treasury's config: %w", err)
+	}
+	var held struct {
+		Denom string `json:"denom"`
+		Cw20  string `json:"cw20"`
+	}
+	if err := json.Unmarshal(raw, &held); err != nil {
+		return fmt.Errorf("treasury deposit: unreadable config: %w", err)
+	}
+	if held.Cw20 != "" {
+		tmsg, err := chain.TreasuryTokenDepositMsg(contract, *amount, *ref, *program)
+		if err != nil {
+			return err
+		}
+		if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "token:    "+held.Cw20, "contract: "+contract, "action:   treasury deposit "+*amount+" token units "+string(msg)); err != nil {
+			return err
+		}
+		hash, err := client.Execute(ctx, held.Cw20, tmsg, nil)
+		if err != nil {
+			return fmt.Errorf("treasury deposit: %w", err)
+		}
+		fmt.Fprintln(out, hash)
+		return nil
+	}
+	// A native treasury holds the coin its config names. That is the fee coin on most deployments, but a bank-denom stablecoin is not.
+	coin := held.Denom
+	if coin == "" {
+		coin = cfg.FeeDenom
+	}
+	if err := gateSend(ctx, client, cfg, getenv, *yes, errOut, "contract: "+contract, "action:   treasury deposit "+*amount+" "+coin+" "+string(msg)); err != nil {
 		return err
 	}
-	hash, err := client.Execute(ctx, contract, msg, []chain.Coin{{Denom: cfg.FeeDenom, Amount: *amount}})
+	hash, err := client.Execute(ctx, contract, msg, []chain.Coin{{Denom: coin, Amount: *amount}})
 	if err != nil {
 		return fmt.Errorf("treasury deposit: %w", err)
 	}

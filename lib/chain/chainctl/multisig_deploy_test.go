@@ -229,7 +229,7 @@ func TestDeployConfigMeIDOptions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, _ := cfg.treasuryInit("tst1x")
+		b, _ := cfg.treasuryInit("tst1x", "")
 		var m map[string]any
 		json.Unmarshal(b, &m)
 		return m

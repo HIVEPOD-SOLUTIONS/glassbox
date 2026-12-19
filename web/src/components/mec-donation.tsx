@@ -17,6 +17,8 @@ import type { ChainInfo, OpenWallet } from "@/lib/me-wallet";
 type Info = {
   enabled: boolean; contract?: string; denom?: string; units_per_cent?: string; chain_id?: string;
   rest_url?: string; bech32_prefix?: string; fee_amount?: string; gas_limit?: string; gift_wallets?: boolean;
+  /** Set when the treasury holds a stablecoin: a deposit is that token's Send, which a key pasted into this page does not make. */
+  token_contract?: string;
 };
 type Recorded = { donation_id: string; amount_usd: string; program: string; tx_hash: string; tracking_token?: string; duplicate?: boolean };
 
@@ -69,7 +71,7 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
   }
 
   const chainInfo: ChainInfo | null =
-    info.contract && info.denom && info.chain_id && info.rest_url && info.bech32_prefix && info.fee_amount && info.gas_limit
+    !info.token_contract && info.contract && info.denom && info.chain_id && info.rest_url && info.bech32_prefix && info.fee_amount && info.gas_limit
       ? { contract: info.contract, denom: info.denom, chain_id: info.chain_id, rest_url: info.rest_url, bech32_prefix: info.bech32_prefix, fee_amount: info.fee_amount, gas_limit: info.gas_limit }
       : null;
   const fmt = (units: bigint) => `${units} ${info.denom ?? ""}`;
@@ -133,7 +135,7 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
 
   return (
     <section className="panel stack-12" aria-labelledby="mec">
-      <h2 id="mec" className="section-heading">Give in MEC</h2>
+      <h2 id="mec" className="section-heading">Give in {info.token_contract ? info.denom : "MEC"}</h2>
       <p className="small">
         Send coins straight to the charity&rsquo;s treasury contract on {info.chain_id || "the chain"}. The gift is recorded from the chain itself, so it
         cannot be claimed without the money arriving. {send_ ? "" : "Enter an amount in whole cents above to see what to send."}
@@ -142,6 +144,12 @@ export function MecDonation({ program, amountUsd }: { program: string; amountUsd
         <>
           <DonorPayInline program={program} amountUsd={amountUsd} />
           {info.gift_wallets && <GiftWalletPay program={program} amountUsd={amountUsd} />}
+          {info.token_contract && (
+            <p className="caption">
+              This treasury holds {info.denom}, a stablecoin. Give from your account wallet above, or deposit with the token&rsquo;s Send (for example
+              <span className="mono"> chainctl treasury deposit</span>) and paste the transaction hash below.
+            </p>
+          )}
           {chainInfo && (
             <section className="stack-8" aria-labelledby="wallet-pay">
               <h3 id="wallet-pay" className="label">Pay here with a wallet key</h3>

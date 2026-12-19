@@ -44,6 +44,7 @@ pub(super) fn setup_admin(f: impl FnOnce(&mut InstantiateMsg)) -> T {
     let rules = SigningKey::from_bytes(&[7; 32]);
     let mut init = InstantiateMsg {
         denom: DENOM.into(),
+        cw20: None,
         rules_pubkey: pk(&rules),
         delegations: deleg.to_string(),
         units_per_cent: Uint128::new(UNITS_PER_CENT),

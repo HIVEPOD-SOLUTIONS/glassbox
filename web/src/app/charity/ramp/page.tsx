@@ -14,7 +14,7 @@ type RampStatus = {
   mode: string;
   sandbox: boolean;
   partner: string | null;
-  reserve?: { address: string; paused: boolean; balance_units?: string; balance_usd?: string; denom?: string };
+  reserve?: { address: string; paused: boolean; balance_units?: string; balance_usd?: string; denom?: string; token?: string; fee_denom?: string; fee_balance_units?: string };
   float: { currency: string; balance_minor: number; balance: string }[];
   open_orders: number;
 };
@@ -140,7 +140,7 @@ function Ramp({ staff, signOut }: { staff: StaffMember; signOut: () => void }) {
         <>
           <p className="status status-warn" style={{ margin: 0 }}>
             <InfoIcon size={14} />
-            Test network and sandbox partner. No real MEC or mobile money moves.
+            Test network and sandbox partner. No real money moves.
           </p>
 
           <section className="panel stack-16" aria-labelledby="reserve">
@@ -154,7 +154,10 @@ function Ramp({ staff, signOut }: { staff: StaffMember; signOut: () => void }) {
                   {s.reserve.balance_usd !== undefined ? `$${s.reserve.balance_usd}` : "Balance unavailable"}
                 </p>
                 {s.reserve.balance_units !== undefined && <p className="small">{s.reserve.balance_units} {s.reserve.denom}</p>}
-                <p className="small">Send test MEC to this address to fund top-ups. It pays out only to donors' own wallets.</p>
+                {s.reserve.fee_denom && s.reserve.fee_balance_units !== undefined && (
+                  <p className="small">{s.reserve.fee_balance_units} {s.reserve.fee_denom} for network fees: the {s.reserve.denom} cannot pay them, so keep some {s.reserve.fee_denom} here too. It also pays the fees it sponsors for donors, when that is switched on.</p>
+                )}
+                <p className="small">Send test {s.reserve.denom ?? "MEC"} to this address to fund top-ups. It pays out only to donors' own wallets.</p>
                 <p className="mono" style={{ wordBreak: "break-all" }} data-testid="reserve-address">{s.reserve.address}</p>
                 <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
                   <button type="button" className="btn btn-secondary" onClick={() => copy(s.reserve!.address)}>{copied ? "Copied" : "Copy address"}</button>

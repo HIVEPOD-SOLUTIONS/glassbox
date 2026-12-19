@@ -33,7 +33,8 @@ var (
 
 // treasuryConfig is the part of the contract's `config` answer a donation needs.
 type treasuryConfig struct {
-	Denom        string `json:"denom"`
+	Denom        string `json:"denom"` // the native coin, or the token's symbol
+	Cw20         string `json:"cw20"`  // the token contract when the treasury holds a stablecoin; empty for a native treasury
 	UnitsPerCent string `json:"units_per_cent"`
 }
 
@@ -71,6 +72,7 @@ type chainDeposit struct {
 	Ref, Program string
 	Units        *big.Int
 	Denom        string
+	Cw20         string // the token the deposit was made in; empty for a native deposit
 	Height       int64
 }
 
@@ -120,7 +122,7 @@ func (v *chainVerifier) deposit(ctx context.Context, hash string) (*chainDeposit
 		if !ok || !uintDigitsRe.MatchString(attr["amount"]) || units.Sign() <= 0 {
 			return nil, fail(http.StatusUnprocessableEntity, "the deposit's amount could not be read")
 		}
-		found = append(found, chainDeposit{Ref: attr["donation_ref"], Program: attr["program"], Units: units, Denom: attr["denom"]})
+		found = append(found, chainDeposit{Ref: attr["donation_ref"], Program: attr["program"], Units: units, Denom: attr["denom"], Cw20: attr["cw20"]})
 	}
 	switch len(found) {
 	case 0:
@@ -154,9 +156,10 @@ func (a *App) chainDonationInfo(w http.ResponseWriter, r *http.Request) error {
 	// public REST address, the address prefix, and a fee the testnet accepts (its minimum is 10,000 umec for a transaction).
 	lib.WriteJSON(w, http.StatusOK, map[string]any{
 		"enabled": true, "contract": a.chainVerify.contract, "denom": cfg.Denom, "units_per_cent": cfg.UnitsPerCent,
+		"token_contract": cfg.Cw20, "fee_denom": lib.EnvOr("ME_FEE_DENOM", ""), // set when the treasury holds a stablecoin: deposits are the token's Send, and fees are the native coin
 		"chain_id": lib.EnvOr("ME_CHAIN_ID", ""), "rest_url": a.chainVerify.rest, "bech32_prefix": lib.EnvOr("ME_BECH32_PREFIX", "me"),
 		"fee_amount": lib.EnvOr("ME_FEE_AMOUNT", "10000"), "gas_limit": lib.EnvOr("ME_GAS_LIMIT", "400000"),
-		"gift_wallets": a.giftWallets != nil, // a donor with no wallet can be given a one-time deposit address (gift_wallet.go)
+		"gift_wallets": a.giftWallets != nil && !a.giftWallets.separateFee(cfg), // a donor with no wallet can be given a one-time deposit address (gift_wallet.go)
 	})
 	return nil
 }
@@ -212,7 +215,7 @@ func (a *App) recordChainDeposit(ctx context.Context, hash string) (map[string]a
 	if err != nil {
 		return nil, false, fail(http.StatusBadGateway, "the chain did not answer")
 	}
-	if dep.Denom != cfg.Denom {
+	if dep.Denom != cfg.Denom || dep.Cw20 != cfg.Cw20 {
 		return nil, false, fail(http.StatusUnprocessableEntity, "that deposit is not in the treasury's coin")
 	}
 	per, _ := new(big.Int).SetString(cfg.UnitsPerCent, 10)

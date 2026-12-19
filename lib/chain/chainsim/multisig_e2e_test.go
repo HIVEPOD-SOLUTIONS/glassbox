@@ -39,6 +39,17 @@ func TestMultisigHoldsAdminAuthorityOnTheRealChain(t *testing.T) {
 		t.Fatalf("the v0.1.0 anchor fixture: %v", err)
 	}
 	cfg["contracts"].(map[string]any)["anchor"] = map[string]any{"wasm": oldAnchor, "sha256": chain.WasmSHA256(oldAnchorBytes)}
+	// The treasury likewise starts as v0.1.0 (a native coin only, no `cw20` in its config) and is migrated to the token-capable code below, with
+	// its settings and payouts intact: this is the upgrade an already-deployed treasury goes through.
+	oldTreasury, err := filepath.Abs(filepath.Join("testdata", "glassbox_treasury_v0.1.0.wasm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldTreasuryBytes, err := os.ReadFile(oldTreasury)
+	if err != nil {
+		t.Fatalf("the v0.1.0 treasury fixture: %v", err)
+	}
+	cfg["contracts"].(map[string]any)["treasury"] = map[string]any{"wasm": oldTreasury, "sha256": chain.WasmSHA256(oldTreasuryBytes)}
 	cfg["multisig"] = map[string]any{
 		"members":            []map[string]any{{"address": acc["m1"].Addr, "weight": 1}, {"address": acc["m2"].Addr, "weight": 1}, {"address": acc["m3"].Addr, "weight": 1}},
 		"threshold":          2,
@@ -303,6 +314,18 @@ func TestMultisigHoldsAdminAuthorityOnTheRealChain(t *testing.T) {
 		execute("multisig execute (migrate treasury)", "outsider", id)
 		if got, admin := s.contractInfo(treasury); got != newCode || admin != ms {
 			t.Fatalf("treasury: code %d admin %q after the multisig migrated it", got, admin)
+		}
+		// The old config has no token field: it reads back as a native treasury, and the balance and settings are unchanged.
+		raw, err := clientFor(t, s.c, "stranger", execGas).SmartQuery(ctx(t), treasury, []byte(`{"config":{}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cf struct {
+			Denom string  `json:"denom"`
+			Cw20  *string `json:"cw20"`
+		}
+		if err := json.Unmarshal(raw, &cf); err != nil || cf.Denom != HubFeeDenom || cf.Cw20 != nil {
+			t.Fatalf("after the upgrade the config reads %s (%v)", raw, err)
 		}
 		pay.ok("", "case_ms5", 10, rulesNew) // state survived
 	})

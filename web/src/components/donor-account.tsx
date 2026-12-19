@@ -276,6 +276,8 @@ function WalletCard({ me, onRefresh, refreshing }: { me: DonorMe; onRefresh: () 
         <p>
           <span className="num" style={{ fontSize: "1.6rem", fontWeight: 600 }}>{formatUsd(Number(w.balance_usd ?? "0"))}</span>{" "}
           <span className="caption mono">{w.balance_units} {w.denom}</span>
+          {w.fee_denom && w.fee_balance_units !== undefined && !w.fee_granted && <span className="caption mono"> · {w.fee_balance_units} {w.fee_denom} for fees</span>}
+          {w.fee_granted && <span className="caption"> · network fees covered by the charity</span>}
         </p>
       ) : (
         <p className="small">{w.balance_error ?? "The balance is not available right now."}</p>
@@ -287,7 +289,11 @@ function WalletCard({ me, onRefresh, refreshing }: { me: DonorMe; onRefresh: () 
       </div>
       <p className="caption">
         Send {w.denom ?? "MEC"} to this address from any wallet or exchange to fund it. It can only pay into this charity&rsquo;s treasury, and only when you approve a gift.
-        {w.fee_units ? ` Each gift also costs a network fee of ${w.fee_units} ${w.denom}.` : ""} The wallet&rsquo;s key is kept sealed by the service, which holds this money
+        {w.fee_units ? ` Each gift also costs a network fee of ${w.fee_units} ${w.fee_denom ?? w.denom}.` : ""}
+        {w.fee_denom ? ` The fee is paid in ${w.fee_denom}, not in ${w.denom}.` : ""}
+        {w.fee_sponsored === "grant" ? ` The charity covers that fee for your wallet, so you only need ${w.denom}.` : ""}
+        {w.fee_sponsored === "drip" ? ` The charity sends your wallet a little ${w.fee_denom} when it runs short, so you only need ${w.denom}.` : ""}
+        {w.fee_denom && !w.fee_sponsored ? ` The wallet needs a little of both.` : ""} The wallet&rsquo;s key is kept sealed by the service, which holds this money
         for you: keep to test amounts while this runs on a test network.
       </p>
     </section>

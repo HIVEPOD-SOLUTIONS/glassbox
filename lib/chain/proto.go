@@ -97,8 +97,9 @@ func encodeTxBody(anyMsgs ...[]byte) []byte {
 }
 
 // AuthInfo { signer_infos=1, fee=2 }; SignerInfo { public_key=1, mode_info=2, sequence=3 };
-// ModeInfo { single=1 { mode=1 } }; Fee { amount=1, gas_limit=2 }
-func encodeAuthInfo(pubKey []byte, sequence uint64, fee []Coin, gasLimit uint64) []byte {
+// ModeInfo { single=1 { mode=1 } }; Fee { amount=1, gas_limit=2, payer=3, granter=4 }
+// A granter, when set, pays the fee from a fee grant it made to the signer (cosmos.feegrant).
+func encodeAuthInfo(pubKey []byte, sequence uint64, fee []Coin, gasLimit uint64, granter string) []byte {
 	var pk []byte
 	pk = appendBytes(pk, 1, pubKey)
 	var single []byte
@@ -114,6 +115,9 @@ func encodeAuthInfo(pubKey []byte, sequence uint64, fee []Coin, gasLimit uint64)
 		f = appendLen(f, 1, encodeCoin(c))
 	}
 	f = appendUint(f, 2, gasLimit)
+	if granter != "" {
+		f = appendString(f, 4, granter)
+	}
 	var b []byte
 	b = appendLen(b, 1, si)
 	return appendLen(b, 2, f)

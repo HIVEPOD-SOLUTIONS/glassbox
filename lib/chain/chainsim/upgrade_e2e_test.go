@@ -92,9 +92,9 @@ func TestUpgradesSettingsAndMeIDOnTheRealChain(t *testing.T) {
 			if v, _ := tx.Attr("wasm", "action"); v != "migrate" {
 				t.Fatalf("%s: migrate event %+v", n, tx.Events)
 			}
-			// The anchor has its own version (0.2.0: it gained an admin handover); the other contracts are still at the workspace's.
+			// The anchor (an admin handover) and the treasury (it can hold a token) have their own 0.2.0; the delegations contract is still at the workspace's.
 			want := "0.1.0"
-			if n == "anchor" {
+			if n == "anchor" || n == "treasury" {
 				want = "0.2.0"
 			}
 			if from, _ := tx.Attr("wasm", "from_version"); from != want {

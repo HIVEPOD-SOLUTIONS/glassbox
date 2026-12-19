@@ -132,7 +132,11 @@ func (a *App) reserveAddress(ctx context.Context) (addr string, paused bool, err
 	return
 }
 
-func (a *App) reserveClient(ctx context.Context, denom string) (*chain.Client, error) {
+func (a *App) reserveClient(ctx context.Context, cfg *treasuryConfig) (*chain.Client, error) {
+	feeCoin, err := a.donors.chain.feeCoin(cfg)
+	if err != nil {
+		return nil, err
+	}
 	var sealed []byte
 	var addr string
 	if err := a.tx(ctx, func(tx pgx.Tx) error {
@@ -145,7 +149,7 @@ func (a *App) reserveClient(ctx context.Context, denom string) (*chain.Client, e
 		return nil, errors.New("the reserve wallet's key could not be opened")
 	}
 	defer wipe(key)
-	cl, err := a.donors.chain.clientFor(a.chainVerify, denom, key)
+	cl, err := a.donors.chain.clientFor(a.chainVerify, feeCoin, key)
 	if err != nil || cl.Address() != addr {
 		return nil, errors.New("the reserve wallet's key does not match its address")
 	}
@@ -164,6 +168,11 @@ const (
 // sendCoins sends units of denom from cl's account to `to` and says what happened. `to` is always an address this module chose.
 func sendCoins(ctx context.Context, cl *chain.Client, to, denom string, units *big.Int) (string, sendOutcome, error) {
 	res, err := cl.Send(ctx, to, []chain.Coin{{Denom: denom, Amount: units.String()}})
+	return classifySend(res, err)
+}
+
+// classifySend says what became of a send, from what the client returned.
+func classifySend(res *chain.TxResult, err error) (string, sendOutcome, error) {
 	var failed *chain.TxFailedError
 	var notIncluded *chain.NotIncludedError
 	var notSent *chain.NotSentError
@@ -180,41 +189,58 @@ func sendCoins(ctx context.Context, cl *chain.Client, to, denom string, units *b
 	return "", sentAmbiguous, err
 }
 
-// findTransfer looks for a bank transfer already on the chain from `from` to `to` of exactly units, not claimed by another order. It exists so a
-// second attempt after a stop never pays twice.
-func (a *App) findTransfer(ctx context.Context, cl *chain.Client, from, to, denom string, units *big.Int) (string, error) {
-	found, _, err := cl.FindTxsByEvent(ctx, "transfer", "recipient", to, 1, 30)
+// findTransfer looks for a transfer of the treasury's asset already on the chain from `from` to `to` of exactly units, not claimed by another
+// order. It exists so a second attempt after a stop never pays twice. A native treasury's transfer is a bank `transfer` event; a token's is the
+// token contract's own `wasm` event (action transfer, from, to, amount).
+func (a *App) findTransfer(ctx context.Context, cl *chain.Client, cfg *treasuryConfig, from, to string, units *big.Int) (string, error) {
+	evType, key := "transfer", "recipient"
+	if cfg.isToken() {
+		evType, key = "wasm", "to"
+	}
+	found, _, err := cl.FindTxsByEvent(ctx, evType, key, to, 1, 30)
 	if err != nil {
 		return "", err
 	}
-	want := units.String() + denom
 	for _, tx := range found {
-		for _, ev := range tx.Events {
-			if ev.Type != "transfer" {
-				continue
-			}
-			at := map[string]string{}
-			for _, x := range ev.Attributes {
-				if _, seen := at[x.Key]; !seen {
-					at[x.Key] = x.Value
-				}
-			}
-			if at["sender"] != from || at["recipient"] != to || at["amount"] != want {
-				continue
-			}
-			var n int
-			h := strings.ToUpper(tx.Hash)
-			if err := a.tx(ctx, func(t pgx.Tx) error {
-				return t.QueryRow(ctx, `SELECT count(*) FROM ramp_orders WHERE wallet_tx=$1 OR reserve_tx=$1`, h).Scan(&n)
-			}); err != nil {
-				return "", err
-			}
-			if n == 0 {
-				return h, nil
-			}
+		var hit bool
+		if cfg.isToken() {
+			hit = tokenTransferIn(tx.Events, cfg.Cw20, from, to, units)
+		} else {
+			hit = nativeTransferIn(tx.Events, from, to, units.String()+cfg.Denom)
+		}
+		if !hit {
+			continue
+		}
+		var n int
+		h := strings.ToUpper(tx.Hash)
+		if err := a.tx(ctx, func(t pgx.Tx) error {
+			return t.QueryRow(ctx, `SELECT count(*) FROM ramp_orders WHERE wallet_tx=$1 OR reserve_tx=$1`, h).Scan(&n)
+		}); err != nil {
+			return "", err
+		}
+		if n == 0 {
+			return h, nil
 		}
 	}
 	return "", nil
+}
+
+func nativeTransferIn(events []chain.Event, from, to, amount string) bool {
+	for _, ev := range events {
+		if ev.Type != "transfer" {
+			continue
+		}
+		at := map[string]string{}
+		for _, x := range ev.Attributes {
+			if _, seen := at[x.Key]; !seen {
+				at[x.Key] = x.Value
+			}
+		}
+		if at["sender"] == from && at["recipient"] == to && at["amount"] == amount {
+			return true
+		}
+	}
+	return false
 }
 
 // txIncluded asks the chain how a transaction ended: (true, true) succeeded, (true, false) failed, (false, _) not in a block yet.
@@ -382,12 +408,12 @@ func (a *App) reserveSend(ctx context.Context, o *rampOrder, cfg *treasuryConfig
 	if o.attempts >= rampMaxAttempts {
 		return a.reviewRamp(ctx, o, fmt.Sprintf("the send failed %d times", o.attempts))
 	}
-	cl, err := a.reserveClient(ctx, cfg.Denom)
+	cl, err := a.reserveClient(ctx, cfg)
 	if err != nil {
 		return a.reviewRamp(ctx, o, err.Error())
 	}
 	if o.attempts > 0 {
-		h, err := a.findTransfer(ctx, cl, cl.Address(), donorAddr, cfg.Denom, o.units)
+		h, err := a.findTransfer(ctx, cl, cfg, cl.Address(), donorAddr, o.units)
 		if err != nil {
 			return a.reviewRamp(ctx, o, "an earlier send may have landed and the chain cannot be searched to tell")
 		}
@@ -395,20 +421,19 @@ func (a *App) reserveSend(ctx context.Context, o *rampOrder, cfg *treasuryConfig
 			return true, a.setRampCols(ctx, o.id, `reserve_tx=$2`, h) // found: the next step confirms it, and nothing is sent again
 		}
 	}
-	fee, _ := new(big.Int).SetString(a.donors.chain.feeAmount, 10)
-	bal, err := cl.Balance(ctx, cl.Address(), cfg.Denom)
+	funds, err := a.fundsFor(ctx, cfg, cl.Address(), o.units)
 	if err != nil {
 		return false, err
 	}
-	if bal.Cmp(new(big.Int).Add(o.units, fee)) < 0 {
+	if !funds.enough() {
 		return false, a.tx(ctx, func(tx pgx.Tx) error { // wait for the reserve to be topped up; say so once
-			return a.rampEventOnce(ctx, tx, o.id, "reserve_low", "The charity's MEC reserve is low; this will go through once it is topped up.")
+			return a.rampEventOnce(ctx, tx, o.id, "reserve_low", "The charity's reserve is low; this will go through once it is topped up.")
 		})
 	}
 	if err := a.setRampCols(ctx, o.id, `attempts=attempts+1`); err != nil {
 		return false, err
 	}
-	hash, out, err := sendCoins(ctx, cl, donorAddr, cfg.Denom, o.units)
+	hash, out, err := sendAsset(ctx, cl, cfg, donorAddr, o.units)
 	switch out {
 	case sentOK:
 		if err := a.setRampCols(ctx, o.id, `reserve_tx=$2`, hash); err != nil {
@@ -457,11 +482,11 @@ func (a *App) cashoutLanded(ctx context.Context, o *rampOrder, cfg *treasuryConf
 		if err != nil {
 			return false, err
 		}
-		cl, err := a.donorWalletClient(ctx, o.donorID, cfg.Denom)
+		cl, err := a.donorWalletClient(ctx, o.donorID, cfg)
 		if err != nil {
 			return a.reviewRamp(ctx, o, "the wallet could not be opened")
 		}
-		h, err := a.findTransfer(ctx, cl, donorAddr, resv, cfg.Denom, o.units)
+		h, err := a.findTransfer(ctx, cl, cfg, donorAddr, resv, o.units)
 		if err != nil {
 			return a.reviewRamp(ctx, o, "the wallet's transfer cannot be found: the chain cannot be searched")
 		}

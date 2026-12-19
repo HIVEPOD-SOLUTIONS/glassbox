@@ -69,6 +69,7 @@ type Options struct {
 	MinGasPrice string        // decimal in HubFeeDenom, default 0.02; "0" disables the check
 	Accounts    []string      // names of funded accounts to create
 	Funds       string        // umec per account, default 1_000_000 MEC
+	ExtraDenom  string        // another bank denom every account also holds Funds of (a native stablecoin), none by default
 	BlockEvery  time.Duration // how often the miner looks for transactions, default 20ms
 	BlockTime   time.Duration // chain clock advance per block, default 5s
 }
@@ -165,7 +166,11 @@ func New(t testing.TB, o Options) *Chain {
 		if !ok {
 			t.Fatalf("bad funds %q", o.Funds)
 		}
-		balances = append(balances, banktypes.Balance{Address: addr, Coins: sdk.NewCoins(sdk.NewCoin(HubFeeDenom, amt))})
+		coins := sdk.NewCoins(sdk.NewCoin(HubFeeDenom, amt))
+		if o.ExtraDenom != "" {
+			coins = coins.Add(sdk.NewCoin(o.ExtraDenom, amt))
+		}
+		balances = append(balances, banktypes.Balance{Address: addr, Coins: coins})
 	}
 	gs := wasmapp.NewDefaultGenesisState(app.AppCodec())
 	gs, err = wasmapp.GenesisStateWithValSet(app.AppCodec(), gs, valSet, genAccs, balances...)

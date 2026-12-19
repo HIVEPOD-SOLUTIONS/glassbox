@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the four contracts (anchor, delegations, treasury, multisig) as wasm that cosmwasm-vm 1.4 (wasmvm 1.4.1, wasmd 0.43.0) accepts, write
+# Build the five contracts (anchor, delegations, treasury, multisig, stablecoin) as wasm that cosmwasm-vm 1.4 (wasmvm 1.4.1, wasmd 0.43.0) accepts, write
 # them to contracts/artifacts/ with sha256 sums, and check them with the wasm-check tests.
 #
 # Why not plain `cargo build --release --target wasm32-unknown-unknown` on current stable: rustc
@@ -20,8 +20,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 MODE="${GLASSBOX_WASM_MODE:-pinned}"
-PKGS=(-p glassbox-anchor -p glassbox-delegations -p glassbox-treasury -p glassbox-multisig)
-NAMES=(glassbox_anchor glassbox_delegations glassbox_treasury glassbox_multisig)
+PKGS=(-p glassbox-anchor -p glassbox-delegations -p glassbox-treasury -p glassbox-multisig -p glassbox-stablecoin)
+NAMES=(glassbox_anchor glassbox_delegations glassbox_treasury glassbox_multisig glassbox_stablecoin)
 REMAP="--remap-path-prefix=$PWD=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 # RUSTFLAGS replaces .cargo/config.toml's rustflags, so --import-undefined is repeated here.
 BASEFLAGS="-C link-arg=--import-undefined $REMAP"

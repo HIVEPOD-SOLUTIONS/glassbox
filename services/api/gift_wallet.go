@@ -43,6 +43,8 @@ var giftWalletLimit = newRateLimiter(10, time.Hour) // new addresses per client 
 // giftWallets is the chain settings a gift wallet needs beyond the verifier's: what to sign with, and what the deposit costs.
 type giftWallets struct {
 	chainID, prefix, feeAmount string
+	feeDenom                   string // the native coin that pays network fees; needed when the treasury's asset is not that coin (a stablecoin)
+	sponsor                    feeSponsor
 	gas                        uint64
 	poll                       time.Duration
 	wait                       time.Duration // how long a deposit is waited for in a block before the next pass takes over
@@ -72,7 +74,7 @@ func walletSettings(flag string, getenv func(string) string, cv *chainVerifier, 
 			return nil, errors.New(flag + "=1 keeps donors' keys sealed with the vault key, which must be wrapped by KMS (GLASSBOX_KEY_PROVIDER=aws-kms) outside development")
 		}
 	}
-	g := &giftWallets{chainID: strings.TrimSpace(getenv("ME_CHAIN_ID")), prefix: lib.EnvOr("ME_BECH32_PREFIX", "me"), feeAmount: lib.EnvOr("ME_FEE_AMOUNT", "10000"), poll: giftPollEvery, wait: 45 * time.Second}
+	g := &giftWallets{chainID: strings.TrimSpace(getenv("ME_CHAIN_ID")), prefix: lib.EnvOr("ME_BECH32_PREFIX", "me"), feeAmount: lib.EnvOr("ME_FEE_AMOUNT", "10000"), feeDenom: strings.TrimSpace(getenv("ME_FEE_DENOM")), poll: giftPollEvery, wait: 45 * time.Second}
 	if g.chainID == "" {
 		return nil, errors.New(flag + "=1 needs ME_CHAIN_ID")
 	}
@@ -81,6 +83,9 @@ func walletSettings(flag string, getenv func(string) string, cv *chainVerifier, 
 		return nil, errors.New("ME_GAS_LIMIT and ME_FEE_AMOUNT must be positive integers")
 	}
 	g.gas = gas
+	if g.sponsor, err = feeSponsorFromEnv(getenv, g.feeAmount); err != nil {
+		return nil, err
+	}
 	return g, nil
 }
 
@@ -137,6 +142,10 @@ func (a *App) createGiftWallet(w http.ResponseWriter, r *http.Request) error {
 	cfg, err := a.chainVerify.config(ctx)
 	if err != nil {
 		return fail(http.StatusBadGateway, "the chain did not answer")
+	}
+	if a.giftWallets.separateFee(cfg) {
+		// A one-time address would have to be sent both the token and the native coin for the fee: use a donor account, or deposit with the token's Send.
+		return fail(http.StatusConflict, "one-time deposit addresses are not offered while the treasury holds %s: use your account wallet, or deposit with the token's Send", cfg.Denom)
 	}
 	per, ok := new(big.Int).SetString(cfg.UnitsPerCent, 10)
 	if !ok || per.Sign() <= 0 {
@@ -401,24 +410,7 @@ func (a *App) stepGiftWallet(ctx context.Context, g giftRow) error {
 }
 
 func (a *App) giftBalance(ctx context.Context, g giftRow, denom string) (*big.Int, error) {
-	// Balances are public: read through the verifier's REST, so no key is opened just to look.
-	code, body, err := a.chainVerify.get(ctx, "/cosmos/bank/v1beta1/balances/"+g.address+"/by_denom?denom="+denom)
-	if err != nil || code != http.StatusOK {
-		return nil, errors.New("the chain did not answer")
-	}
-	var r struct {
-		Balance struct {
-			Amount string `json:"amount"`
-		} `json:"balance"`
-	}
-	if err := json.Unmarshal(body, &r); err != nil {
-		return nil, errors.New("the balance could not be read")
-	}
-	n, ok := new(big.Int).SetString(r.Balance.Amount, 10)
-	if !ok {
-		return nil, errors.New("the balance could not be read")
-	}
-	return n, nil
+	return a.chainVerify.bankBalance(ctx, g.address, denom)
 }
 
 // sendGiftDeposit sends everything but the fee, in whole cents, into the treasury, unless this wallet has already sent a transaction (the

@@ -15,7 +15,7 @@ Read from the live node's own `node_info` on 2026-11-27 (read-only):
 | | |
 |---|---|
 | chain id | `mechain_400-1` |
-| app | `me-hub v2.0.18` |
+| app | `me-hub v2.0.18` (v2.0.20 on 2026-12-18; same SDK, wasmd and wasmvm) |
 | cosmos-sdk / CometBFT / wasmd / wasmvm | v0.47.13 / 0.37.5 / v0.43.0 / v1.4.1 |
 | bech32 prefix | `me` |
 | fee denom | `umec`, 8 decimals (1 MEC = 10^8 umec) |
@@ -30,6 +30,11 @@ check. **Confirm them yourself** before putting a key anywhere near them. This t
 Consequences that shaped the code: wasmvm 1.4.1 runs CosmWasm 1.x contracts only, so the contracts are
 `cosmwasm-std` 1.5.11 (`interface_version_8`; 1.4.5 builds abort on instantiate, see below); it rejects wasm with bulk-memory instructions, so they are built
 with Rust 1.81.0, not current stable.
+
+## Stablecoins
+
+There is no stablecoin on this testnet (checked 2026-12-18): the only token standard in the official docs is MRC20, and the only non-native bank denom is an IBC `urax`.
+The treasury can hold an MRC20 token, and `chainctl deploy` can deploy a test one. See `docs/stablecoin.md`.
 
 ## Contract binaries: what was verified on the real VM
 

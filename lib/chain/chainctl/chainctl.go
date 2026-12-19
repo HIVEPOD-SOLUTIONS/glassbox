@@ -103,6 +103,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out, er
 		return runFeegrant(ctx, rest, getenv, out, errOut)
 	case "treasury", "anchor", "delegations":
 		return runAdmin(ctx, cmd, rest, getenv, out, errOut)
+	case "stablecoin":
+		return runStablecoin(ctx, rest, getenv, out, errOut)
 	}
 	fs := flag.NewFlagSet("chainctl "+cmd, flag.ContinueOnError)
 	fs.SetOutput(errOut)

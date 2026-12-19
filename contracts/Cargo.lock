@@ -326,6 +326,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cw20-base"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17ad79e86ea3707229bf78df94e08732e8f713207b4a77b2699755596725e7d9"
+dependencies = [
+ "cosmwasm-schema",
+ "cosmwasm-std",
+ "cw-storage-plus",
+ "cw2",
+ "cw20",
+ "schemars",
+ "semver",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "cw3"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -602,8 +619,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "glassbox-treasury"
+name = "glassbox-stablecoin"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cosmwasm-schema",
+ "cosmwasm-std",
+ "cw-multi-test",
+ "cw20",
+ "cw20-base",
+ "glassbox-common",
+ "thiserror",
+]
+
+[[package]]
+name = "glassbox-treasury"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -613,10 +644,12 @@ dependencies = [
  "cw-multi-test",
  "cw-storage-plus",
  "cw2",
+ "cw20",
  "ed25519-dalek",
  "glassbox-anchor",
  "glassbox-common",
  "glassbox-delegations",
+ "glassbox-stablecoin",
  "rand_core 0.6.4",
  "serde_json",
  "sha2 0.10.9",

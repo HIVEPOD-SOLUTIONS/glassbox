@@ -1,0 +1,24 @@
+{
+  "contracts": {
+    "anchor":      { "wasm": "../contracts/artifacts/glassbox_anchor.wasm",      "sha256": "<from contracts/artifacts/checksums.txt>" },
+    "delegations": { "wasm": "../contracts/artifacts/glassbox_delegations.wasm", "sha256": "<from contracts/artifacts/checksums.txt>" },
+    "treasury":    { "wasm": "../contracts/artifacts/glassbox_treasury.wasm",    "sha256": "<from contracts/artifacts/checksums.txt>" },
+    "stablecoin":  { "wasm": "../contracts/artifacts/glassbox_stablecoin.wasm",  "sha256": "<from contracts/artifacts/checksums.txt>" }
+  },
+  "anchor":      { "operators": ["<ANCHOR_OPERATOR_ADDRESS>"], "log_pubkey": "<LOG_SIGNER_DID>" },
+  "delegations": { "admins": ["<DELEGATION_ADMIN_ADDRESS>"] },
+  "stablecoin": {
+    "name": "Glassbox Test Dollar",
+    "symbol": "tUSD",
+    "minter": "<MINTER_ADDRESS>",
+    "cap": "1000000000000",
+    "initial_balances": [ { "address": "<DEPLOYER_ADDRESS>", "amount": "100000000" } ]
+  },
+  "treasury": { "rules_pubkey": "<RULES_SIGNER_DID>", "units_per_cent": "10000" },
+  "label_prefix": "glassbox-testnet-tusd-1",
+  "admin": "<MIGRATE_ADMIN_ADDRESS>",
+  "gas": {
+    "store_code":  { "gas_limit": 60000000, "fee": "1200000" },
+    "instantiate": { "gas_limit": 800000,   "fee": "16000" }
+  }
+}

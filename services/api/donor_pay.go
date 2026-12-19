@@ -61,14 +61,22 @@ func (a *App) donorPayBegin(w http.ResponseWriter, r *http.Request, d donorSess)
 	if err != nil {
 		return err
 	}
-	bal, cfg, err := a.chainBalance(ctx, addr)
+	cfg, err := a.chainVerify.config(ctx)
 	if err != nil {
 		return fail(http.StatusBadGateway, "the chain did not answer")
 	}
 	per, _ := new(big.Int).SetString(cfg.UnitsPerCent, 10)
 	fee, _ := new(big.Int).SetString(a.donors.chain.feeAmount, 10)
 	gift := new(big.Int).Mul(big.NewInt(c), per)
-	need := new(big.Int).Add(gift, fee)
+	a.coverFee(ctx, cfg, d.id, addr)
+	funds, err := a.fundsFor(ctx, cfg, addr, gift)
+	if err != nil {
+		var he httpErr
+		if errors.As(err, &he) {
+			return err
+		}
+		return fail(http.StatusBadGateway, "the chain did not answer")
+	}
 
 	var passkeys int
 	var hasEmail bool
@@ -86,10 +94,12 @@ func (a *App) donorPayBegin(w http.ResponseWriter, r *http.Request, d donorSess)
 	}); err != nil {
 		return err
 	}
-	if bal.Cmp(need) < 0 {
+	if !funds.enough() {
+		short, feeShort := funds.shortfall()
 		lib.WriteJSON(w, http.StatusConflict, map[string]any{
-			"error":         fmt.Sprintf("your wallet holds %s %s and this gift needs %s (the gift and a %s fee): add funds to your wallet address first", bal, cfg.Denom, need, fee),
-			"balance_units": bal.String(), "needed_units": need.String(), "shortfall_units": new(big.Int).Sub(need, bal).String(), "address": addr, "denom": cfg.Denom,
+			"error":         funds.explain(cfg, "this gift") + ": add funds to your wallet address first",
+			"balance_units": funds.Asset.String(), "needed_units": funds.AssetNeed.String(), "shortfall_units": short.String(), "address": addr, "denom": cfg.Denom,
+			"fee_denom": funds.FeeDenom, "fee_balance_units": funds.Fee.String(), "fee_needed_units": funds.FeeNeed.String(), "fee_shortfall_units": feeShort.String(),
 		})
 		return nil
 	}
@@ -204,7 +214,6 @@ func (a *App) payFromWallet(ctx context.Context, w http.ResponseWriter, donorID 
 		return fail(http.StatusBadGateway, "the chain did not answer")
 	}
 	per, _ := new(big.Int).SetString(cfg.UnitsPerCent, 10)
-	fee, _ := new(big.Int).SetString(a.donors.chain.feeAmount, 10)
 	gift := new(big.Int).Mul(big.NewInt(plan.Cents), per)
 
 	payID, ref := newToken("dpay_"), "dw_"+giftRef()
@@ -229,22 +238,24 @@ func (a *App) payFromWallet(ctx context.Context, w http.ResponseWriter, donorID 
 	if err != nil {
 		return err
 	}
-	cl, err := a.donorWalletClient(ctx, donorID, cfg.Denom)
+	if waddr, aerr := a.donorAddress(ctx, donorID); aerr == nil {
+		a.coverFee(ctx, cfg, donorID, waddr)
+	}
+	cl, err := a.donorWalletClient(ctx, donorID, cfg)
 	if err != nil {
 		_ = a.setDonorPayment(ctx, payID, `status='needs_review', error=$2`, err.Error())
 		return fail(http.StatusInternalServerError, "your wallet could not be opened: nothing was sent, and the charity has been told")
 	}
-	bal, err := cl.Balance(ctx, cl.Address(), cfg.Denom)
+	funds, err := a.fundsFor(ctx, cfg, cl.Address(), gift)
 	if err != nil {
 		_ = a.setDonorPayment(ctx, payID, `status='failed', error='the balance could not be read'`)
 		return fail(http.StatusBadGateway, "the chain did not answer: nothing was sent")
 	}
-	if bal.Cmp(new(big.Int).Add(gift, fee)) < 0 {
+	if !funds.enough() {
 		_ = a.setDonorPayment(ctx, payID, `status='failed', error='the balance is too low'`)
 		return fail(http.StatusConflict, "your wallet no longer holds enough for this gift: nothing was sent")
 	}
-	msg, _ := json.Marshal(map[string]any{"deposit": map[string]string{"donation_ref": ref, "program": plan.Program}})
-	res, err := cl.ExecuteTx(ctx, a.chainVerify.contract, msg, []chain.Coin{{Denom: cfg.Denom, Amount: gift.String()}})
+	res, err := depositIntoTreasury(ctx, cl, a.chainVerify.contract, cfg, ref, plan.Program, gift)
 	var failed *chain.TxFailedError
 	var notIncluded *chain.NotIncludedError
 	var notSent *chain.NotSentError
@@ -356,7 +367,7 @@ func (a *App) reconcileDonorPayments(ctx context.Context, donorID string) {
 			if err != nil {
 				continue
 			}
-			cl, err := a.donorWalletClient(ctx, donorID, cfg.Denom)
+			cl, err := a.donorWalletClient(ctx, donorID, cfg)
 			if err != nil {
 				continue
 			}

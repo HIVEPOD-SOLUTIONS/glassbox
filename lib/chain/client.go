@@ -32,7 +32,10 @@ type Config struct {
 	Bech32Prefix string
 	FeeDenom     string
 	FeeAmount    string // integer, base units
-	GasLimit     uint64
+	// FeeGranter, when set, is an account that has made a fee grant (cosmos.feegrant) to this client's account: it pays each transaction's fee
+	// from that grant, so this account needs no balance of the fee coin. The chain refuses the transaction if the grant is missing or spent.
+	FeeGranter string
+	GasLimit   uint64
 	// The signing key comes from exactly one of these three. In production it is KMSKeyID (or a
 	// Signer you built yourself): the private key then never exists in this process.
 	PrivateKey []byte     // 32-byte secp256k1 key (local/test); never logged or put in an error
@@ -105,6 +108,14 @@ func NewClient(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.FeeGranter != "" {
+		if hrp, data, err := bech32.DecodeToBase256(cfg.FeeGranter); err != nil || hrp != cfg.Bech32Prefix || len(data) != 20 {
+			return nil, fmt.Errorf("chain config: FeeGranter must be a valid %s1... address", cfg.Bech32Prefix)
+		}
+		if cfg.FeeGranter == addr {
+			return nil, errors.New("chain config: FeeGranter is the signing account itself")
+		}
+	}
 	hc := cfg.HTTPClient
 	if hc == nil {
 		hc = &http.Client{Timeout: 20 * time.Second}
@@ -164,7 +175,7 @@ func (c *Client) signTx(ctx context.Context, anyMsg []byte, accountNumber, seque
 	if c.cfg.FeeAmount == "0" {
 		fee = nil
 	}
-	authInfo := encodeAuthInfo(c.pub, sequence, fee, c.cfg.GasLimit)
+	authInfo := encodeAuthInfo(c.pub, sequence, fee, c.cfg.GasLimit, c.cfg.FeeGranter)
 	signBytes := encodeSignDoc(body, authInfo, c.cfg.ChainID, accountNumber)
 	digest := sha256.Sum256(signBytes)
 	raw, err := c.sgn.SignDigest(ctx, digest[:])

@@ -104,7 +104,14 @@ export function PayFromWallet({ program, amountUsd, onPaid }: { program: string;
       {short && (
         <div className="stack-8">
           <p className="small">
-            Send at least <strong className="mono">{short.shortfall_units} {short.denom}</strong> more to your wallet address, then try again:
+            {short.shortfall_units !== "0" && (
+              <>Send at least <strong className="mono">{short.shortfall_units} {short.denom}</strong> more to your wallet address</>
+            )}
+            {short.shortfall_units !== "0" && short.fee_shortfall_units && short.fee_shortfall_units !== "0" && " and "}
+            {short.fee_shortfall_units && short.fee_shortfall_units !== "0" && (
+              <>{short.shortfall_units === "0" ? "Send" : ""} at least <strong className="mono">{short.fee_shortfall_units} {short.fee_denom}</strong> for the network fee</>
+            )}
+            , then try again:
           </p>
           <input className="input mono" readOnly value={short.address} onFocus={(e) => e.currentTarget.select()} aria-label="Your wallet address" />
           <button className="btn btn-secondary btn-compact" type="button" onClick={() => navigator.clipboard?.writeText(short.address).then(() => setCopied(true), () => setCopied(false))}>

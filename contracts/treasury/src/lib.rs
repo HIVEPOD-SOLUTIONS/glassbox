@@ -14,9 +14,10 @@ use cosmwasm_schema::{cw_serde, QueryResponses};
 #[cfg(not(feature = "library"))]
 use cosmwasm_std::entry_point;
 use cosmwasm_std::{
-    coins, to_json_binary, Addr, BankMsg, Binary, Deps, DepsMut, Env, Event, MessageInfo, Response,
-    StdError, StdResult, Timestamp, Uint128,
+    coins, from_json, to_json_binary, Addr, BankMsg, Binary, Coin, CosmosMsg, Deps, DepsMut, Env,
+    Event, MessageInfo, QuerierWrapper, Response, StdError, StdResult, Timestamp, Uint128, WasmMsg,
 };
+use cw20::{BalanceResponse, Cw20ExecuteMsg, Cw20QueryMsg, Cw20ReceiveMsg, TokenInfoResponse};
 use cw_storage_plus::{Item, Map};
 
 use canon::ApprovalFields;
@@ -59,6 +60,16 @@ pub enum ContractError {
     AlreadyPaid(String),
     #[error("send exactly one coin of denom {0}, non-zero")]
     BadFunds(String),
+    #[error("this treasury holds the token {0}: deposit with that token's Send, not with funds")]
+    WrongAsset(String),
+    #[error("this treasury holds a native coin: it takes no token deposits")]
+    NotATokenTreasury,
+    #[error("only the treasury's token contract may call Receive")]
+    NotTheToken,
+    #[error("a token deposit must be a non-zero amount with no funds attached")]
+    BadTokenDeposit,
+    #[error("invalid token: {0}")]
+    InvalidToken(String),
     #[error("this message takes no funds")]
     FundsNotAccepted,
     #[error("payments are paused")]
@@ -113,7 +124,13 @@ pub enum ContractError {
 
 #[cw_serde]
 pub struct Config {
+    /// The asset's name. For a native treasury it is the bank denom. For a token treasury it is the
+    /// token's symbol (checked against the token at instantiate), kept for display and events.
     pub denom: String,
+    /// Set when the treasury holds an MRC20 (CW20) token instead of a native coin. Absent on every
+    /// treasury made before this field existed, which read back as native.
+    #[serde(default)]
+    pub cw20: Option<Addr>,
     /// Raw 32-byte ed25519 public key of the rules service.
     pub rules_pubkey: Binary,
     /// The glassbox-delegations contract.
@@ -128,6 +145,10 @@ pub struct Config {
 #[derive(Default)]
 pub struct InstantiateMsg {
     pub denom: String,
+    /// The MRC20 token contract this treasury holds. When set, `denom` must be that token's symbol,
+    /// deposits arrive through the token's `Send`, and payouts and sweeps are token `Transfer`s.
+    #[serde(default)]
+    pub cw20: Option<String>,
     pub rules_pubkey: Binary,
     pub delegations: String,
     pub units_per_cent: Uint128,
@@ -185,6 +206,8 @@ pub enum ExecuteMsg {
         donation_ref: String,
         program: String,
     },
+    /// The MRC20 `Send` hook: a deposit of the treasury's token. Only the token contract may call it.
+    Receive(Cw20ReceiveMsg),
     Pay {
         case_id: String,
         amount_usd: String,
@@ -265,6 +288,15 @@ pub enum ExecuteMsg {
     AcceptAdmin {},
 }
 
+/// What the `msg` of a token `Send` to the treasury says.
+#[cw_serde]
+pub enum ReceiveMsg {
+    Deposit {
+        donation_ref: String,
+        program: String,
+    },
+}
+
 #[cw_serde]
 pub struct Payout {
     pub amount_cents: u64,
@@ -296,6 +328,7 @@ pub struct GlobalSpentResponse {
 #[cw_serde]
 pub struct ConfigResponse {
     pub denom: String,
+    pub cw20: Option<Addr>,
     pub delegations: Addr,
     pub units_per_cent: Uint128,
     pub rules_pubkey: Binary,
@@ -362,6 +395,45 @@ enum DelegationQuery {
 }
 
 const CONFIG: Item<Config> = Item::new("config");
+
+/// The treasury's holding of its asset, native or token, as a coin named `cfg.denom`.
+pub(crate) fn asset_balance(q: &QuerierWrapper, cfg: &Config, holder: &Addr) -> StdResult<Coin> {
+    match &cfg.cw20 {
+        None => q.query_balance(holder, cfg.denom.clone()),
+        Some(token) => {
+            let b: BalanceResponse = q.query_wasm_smart(
+                token,
+                &Cw20QueryMsg::Balance {
+                    address: holder.to_string(),
+                },
+            )?;
+            Ok(Coin {
+                denom: cfg.denom.clone(),
+                amount: b.balance,
+            })
+        }
+    }
+}
+
+/// The message that moves `units` of the treasury's asset out to `to`.
+pub(crate) fn asset_send(cfg: &Config, to: &str, units: Uint128) -> StdResult<CosmosMsg> {
+    Ok(match &cfg.cw20 {
+        None => BankMsg::Send {
+            to_address: to.to_string(),
+            amount: coins(units.u128(), &cfg.denom),
+        }
+        .into(),
+        Some(token) => WasmMsg::Execute {
+            contract_addr: token.to_string(),
+            msg: to_json_binary(&Cw20ExecuteMsg::Transfer {
+                recipient: to.to_string(),
+                amount: units,
+            })?,
+            funds: vec![],
+        }
+        .into(),
+    })
+}
 const PAYOUTS: Map<&str, Payout> = Map::new("payouts");
 /// (unix seconds, cents) per delegation, pruned as entries leave the rolling window.
 const SPEND: Map<&str, Vec<(u64, u64)>> = Map::new("spend");
@@ -394,6 +466,26 @@ pub fn instantiate(
         ));
     }
     let delegations = deps.api.addr_validate(&msg.delegations)?;
+    let cw20 = match &msg.cw20 {
+        None => None,
+        Some(t) => {
+            let token = deps.api.addr_validate(t)?;
+            // A token contract answers TokenInfo; anything else is a typo or the wrong address.
+            let info: TokenInfoResponse = deps
+                .querier
+                .query_wasm_smart(&token, &Cw20QueryMsg::TokenInfo {})
+                .map_err(|e| {
+                    ContractError::InvalidToken(format!("{t} did not answer TokenInfo: {e}"))
+                })?;
+            if info.symbol != msg.denom {
+                return Err(ContractError::InvalidToken(format!(
+                    "denom {:?} is not the token's symbol {:?}",
+                    msg.denom, info.symbol
+                )));
+            }
+            Some(token)
+        }
+    };
     let st = admin::init(
         &deps,
         msg.admin,
@@ -412,6 +504,7 @@ pub fn instantiate(
         deps.storage,
         &Config {
             denom: msg.denom,
+            cw20,
             rules_pubkey: msg.rules_pubkey,
             delegations,
             units_per_cent: msg.units_per_cent,
@@ -433,6 +526,9 @@ pub fn execute(
             program,
         } => {
             let cfg = CONFIG.load(deps.storage)?;
+            if let Some(token) = &cfg.cw20 {
+                return Err(ContractError::WrongAsset(token.to_string()));
+            }
             if info.funds.len() != 1
                 || info.funds[0].denom != cfg.denom
                 || info.funds[0].amount.is_zero()
@@ -445,6 +541,29 @@ pub fn execute(
                     .add_attribute("program", program)
                     .add_attribute("amount", info.funds[0].amount)
                     .add_attribute("denom", cfg.denom),
+            ))
+        }
+        ExecuteMsg::Receive(r) => {
+            let cfg = CONFIG.load(deps.storage)?;
+            let token = cfg.cw20.clone().ok_or(ContractError::NotATokenTreasury)?;
+            if info.sender != token {
+                return Err(ContractError::NotTheToken);
+            }
+            if !info.funds.is_empty() || r.amount.is_zero() {
+                return Err(ContractError::BadTokenDeposit);
+            }
+            let ReceiveMsg::Deposit {
+                donation_ref,
+                program,
+            } = from_json(&r.msg)?;
+            Ok(Response::new().add_event(
+                Event::new("glassbox_deposit")
+                    .add_attribute("donation_ref", donation_ref)
+                    .add_attribute("program", program)
+                    .add_attribute("amount", r.amount)
+                    .add_attribute("denom", cfg.denom)
+                    .add_attribute("cw20", token)
+                    .add_attribute("depositor", r.sender),
             ))
         }
         ExecuteMsg::Pay {
@@ -621,17 +740,18 @@ fn pay(
         // A plain attribute lands in the `wasm` event, which the REST tx search can query
         // (`wasm.case_id=<id>`); the hyphenated glassbox_payout event below cannot be searched.
         .add_attribute("case_id", case_id.clone())
-        .add_message(BankMsg::Send {
-            to_address: to.to_string(),
-            amount: coins(units.u128(), &cfg.denom),
-        })
-        .add_event(
-            Event::new("glassbox_payout")
+        .add_message(asset_send(&cfg, to.as_str(), units)?)
+        .add_event({
+            let ev = Event::new("glassbox_payout")
                 .add_attribute("case_id", case_id)
                 .add_attribute("amount", units)
                 .add_attribute("denom", cfg.denom)
-                .add_attribute("recipient", to),
-        ))
+                .add_attribute("recipient", to);
+            match &cfg.cw20 {
+                Some(t) => ev.add_attribute("cw20", t),
+                None => ev,
+            }
+        }))
 }
 
 /// Admin-of-the-code (the CosmWasm migrate admin set at instantiate) upgrades the contract to a
@@ -651,17 +771,14 @@ pub fn query(deps: Deps, env: Env, msg: QueryMsg) -> StdResult<Binary> {
     match msg {
         QueryMsg::Balance {} => {
             let cfg = CONFIG.load(deps.storage)?;
-            to_json_binary(
-                &deps
-                    .querier
-                    .query_balance(env.contract.address, cfg.denom)?,
-            )
+            to_json_binary(&asset_balance(&deps.querier, &cfg, &env.contract.address)?)
         }
         QueryMsg::Config {} => {
             let cfg = CONFIG.load(deps.storage)?;
             let st = admin::load(deps)?;
             to_json_binary(&ConfigResponse {
                 denom: cfg.denom,
+                cw20: cfg.cw20,
                 delegations: cfg.delegations,
                 units_per_cent: cfg.units_per_cent,
                 rules_pubkey: cfg.rules_pubkey,

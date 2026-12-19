@@ -50,6 +50,14 @@ func (a *App) rampConfig(w http.ResponseWriter, r *http.Request) error {
 	if a.ramp.mode == "provider" {
 		out["sell_url"] = a.ramp.sellURL
 	}
+	// What the donor converts to and from: MEC, or the stablecoin the treasury holds. Best effort: the page says MEC if the chain is slow.
+	if a.chainVerify != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if cfg, err := a.chainVerify.config(ctx); err == nil {
+			out["asset"] = cfg.Denom
+		}
+	}
 	lib.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
@@ -216,13 +224,16 @@ func (a *App) rampTopup(w http.ResponseWriter, r *http.Request, d donorSess) err
 	if paused {
 		return fail(http.StatusServiceUnavailable, "conversions are paused for now")
 	}
-	bal, _, err := a.chainBalance(ctx, resv)
+	tcfg, err := a.chainVerify.config(ctx)
 	if err != nil {
 		return fail(http.StatusBadGateway, "the chain did not answer")
 	}
-	fee, _ := new(big.Int).SetString(a.donors.chain.feeAmount, 10)
-	if bal.Cmp(new(big.Int).Add(q.Units, fee)) < 0 {
-		return fail(http.StatusServiceUnavailable, "the charity has run out of MEC to sell for now: try a smaller amount or come back later")
+	funds, err := a.fundsFor(ctx, tcfg, resv, q.Units)
+	if err != nil {
+		return fail(http.StatusBadGateway, "the chain did not answer")
+	}
+	if !funds.enough() {
+		return fail(http.StatusServiceUnavailable, "the charity has run out of %s to sell for now: try a smaller amount or come back later", tcfg.Denom)
 	}
 	id := newToken("rmp_")
 	expires := time.Now().Add(rampPayWindow)
@@ -422,13 +433,17 @@ func (a *App) rampCashoutBegin(w http.ResponseWriter, r *http.Request, d donorSe
 	if passkeys == 0 {
 		return fail(http.StatusForbidden, "cashing out needs a passkey on your account: add one first")
 	}
-	bal, err := a.donorBalance(ctx, d.id)
+	donorAddr, err := a.donorAddress(ctx, d.id)
+	if err != nil {
+		return err
+	}
+	a.coverFee(ctx, cfg, d.id, donorAddr)
+	funds, err := a.fundsFor(ctx, cfg, donorAddr, q.Units)
 	if err != nil {
 		return fail(http.StatusBadGateway, "the chain did not answer")
 	}
-	fee, _ := new(big.Int).SetString(a.donors.chain.feeAmount, 10)
-	if need := new(big.Int).Add(q.Units, fee); bal.Cmp(need) < 0 {
-		return fail(http.StatusConflict, "your wallet holds %s %s and this needs %s (the amount and a %s network fee)", bal, cfg.Denom, need, fee)
+	if !funds.enough() {
+		return fail(http.StatusConflict, "%s", funds.explain(cfg, "this"))
 	}
 	var u wUser
 	if err := a.tx(ctx, func(tx pgx.Tx) error {
@@ -526,12 +541,15 @@ func (a *App) rampCashoutFinish(w http.ResponseWriter, r *http.Request, d donorS
 	if err != nil {
 		return err
 	}
-	cl, err := a.donorWalletClient(ctx, d.id, cfg.Denom)
+	if waddr, aerr := a.donorAddress(ctx, d.id); aerr == nil {
+		a.coverFee(ctx, cfg, d.id, waddr)
+	}
+	cl, err := a.donorWalletClient(ctx, d.id, cfg)
 	if err != nil {
 		_, _ = a.rampMove(ctx, id, "sending", "needs_review", "Your wallet could not be opened. Nothing was sent.", nil)
 		return fail(http.StatusInternalServerError, "your wallet could not be opened: nothing was sent, and the charity has been told")
 	}
-	hash, out, serr := sendCoins(ctx, cl, resv, cfg.Denom, q.Units)
+	hash, out, serr := sendAsset(ctx, cl, cfg, resv, q.Units)
 	switch out {
 	case sentOK, sentPending:
 		if err := a.setRampCols(ctx, id, `wallet_tx=$2`, hash); err != nil {
@@ -564,6 +582,14 @@ func (a *App) rampAdminStatus(w http.ResponseWriter, r *http.Request, _ Staff) e
 			res["balance_units"], res["denom"] = bal.String(), cfg.Denom
 			if per, ok := new(big.Int).SetString(cfg.UnitsPerCent, 10); ok {
 				res["balance_usd"] = unitsToUSD(bal, per)
+			}
+			if a.donors.chain.separateFee(cfg) { // the reserve pays fees in the native coin, which a stablecoin cannot cover
+				if cfg.isToken() {
+					res["token"] = cfg.Cw20
+				}
+				if fb, fd, err := a.feeBalanceOf(ctx, cfg, addr); err == nil {
+					res["fee_denom"], res["fee_balance_units"] = fd, fb.String()
+				}
 			}
 		}
 		out["reserve"] = res

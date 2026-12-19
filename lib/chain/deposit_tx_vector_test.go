@@ -46,7 +46,7 @@ func buildDepositVector() depositTxVector {
 	pub, _ := hex.DecodeString(v.PubKeyHex)
 	funds := []Coin{{Denom: v.Denom, Amount: v.Amount}}
 	body := encodeTxBody(encodeAny(typeURLExecute, encodeMsgExecute(v.Sender, v.Contract, []byte(v.Msg), funds)))
-	auth := encodeAuthInfo(pub, v.Sequence, []Coin{{Denom: v.Denom, Amount: v.FeeAmount}}, v.GasLimit)
+	auth := encodeAuthInfo(pub, v.Sequence, []Coin{{Denom: v.Denom, Amount: v.FeeAmount}}, v.GasLimit, "")
 	v.BodyHex = hex.EncodeToString(body)
 	v.AuthInfoHex = hex.EncodeToString(auth)
 	v.SignDocHex = hex.EncodeToString(encodeSignDoc(body, auth, v.ChainID, v.AccountNumber))

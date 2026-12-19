@@ -23,6 +23,8 @@ func adminRig(t *testing.T) *rig {
 	r := newRig(t)
 	r.env["ME_TREASURY_CONTRACT"] = treasuryAddr
 	r.env["ME_ANCHOR_CONTRACT"] = anchorAddr
+	// A native treasury: its config has no cw20 field. A test of a token treasury installs its own answer.
+	r.node.SetSmart(treasuryAddr, func([]byte) ([]byte, error) { return []byte(`{"denom":"` + r.env["ME_FEE_DENOM"] + `"}`), nil })
 	return r
 }
 
@@ -343,6 +345,45 @@ func TestTreasuryDepositSendsFundsWithTheMessage(t *testing.T) {
 	}
 	if len(r.node.Problems()) != 0 {
 		t.Fatal(r.node.Problems())
+	}
+}
+
+// A treasury that holds a bank-denom stablecoin (not the fee coin) is sent that coin as funds, and the fee is still paid in the fee coin.
+func TestTreasuryDepositToANativeStablecoinTreasuryUsesThatDenom(t *testing.T) {
+	r := adminRig(t)
+	r.node.SetSmart(treasuryAddr, func([]byte) ([]byte, error) { return []byte(`{"denom":"uusd"}`), nil })
+	if out, errOut, err := r.run("treasury", "deposit", "--amount", "2500000", "--donation-ref", "don_8", "--program", "relief"); err != nil {
+		t.Fatalf("%v %s %s", err, errOut, out)
+	}
+	txs := r.node.Submitted()
+	if len(txs) != 1 || txs[0].Contract != treasuryAddr || len(txs[0].Funds) != 1 || txs[0].Funds[0].Denom != "uusd" || txs[0].Funds[0].Amount != "2500000" {
+		t.Fatalf("sent %+v", txs)
+	}
+}
+
+// A treasury that holds a token is deposited into with the token's Send: the transaction goes to the token
+// contract, carries no funds, and the hook is the treasury's own deposit message.
+func TestTreasuryDepositToATokenTreasuryUsesTheTokensSend(t *testing.T) {
+	r := adminRig(t)
+	const token = "tst1stablecoincontract"
+	r.node.SetSmart(treasuryAddr, func([]byte) ([]byte, error) {
+		return []byte(`{"denom":"tUSD","cw20":"` + token + `"}`), nil
+	})
+	want, err := chain.TreasuryTokenDepositMsg(treasuryAddr, "2500000", "don_7", "relief")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, err := r.run("treasury", "deposit", "--amount", "2500000", "--donation-ref", "don_7", "--program", "relief")
+	if err != nil {
+		t.Fatalf("%v %s", err, errOut)
+	}
+	txs := r.node.Submitted()
+	if len(txs) != 1 {
+		t.Fatalf("%d transactions sent", len(txs))
+	}
+	tx := txs[0]
+	if tx.Contract != token || string(tx.Msg) != string(want) || len(tx.Funds) != 0 || strings.TrimSpace(out) != tx.Hash {
+		t.Fatalf("sent %s to %s with funds %+v (out %q), want %s to %s with none", tx.Msg, tx.Contract, tx.Funds, out, want, token)
 	}
 }
 

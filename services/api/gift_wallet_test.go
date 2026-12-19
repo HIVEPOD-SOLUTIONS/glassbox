@@ -33,11 +33,71 @@ type giftNode struct {
 	sent     int
 	hold     bool   // accept a broadcast but do not show the transaction as included
 	rejectAs uint32 // refuse every broadcast with this code
+	// A token treasury: when token is set the treasury holds that MRC20 (symbol tUSD) instead of the native coin. Token balances are in tok;
+	// the native balances still pay every network fee.
+	token string
+	tok   map[string]*big.Int
+	// A native stablecoin: when stableDenom is set the treasury holds that bank denom (a coin that is not the fee coin), kept in stable.
+	stableDenom string
+	stable      map[string]*big.Int
+	// Fee grants, keyed "granter|grantee": what is left of each allowance, in umec.
+	allow map[string]*big.Int
+}
+
+// creditStable gives an address units of the native stablecoin.
+func (n *giftNode) creditStable(addr string, units int64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.stable == nil {
+		n.stable = map[string]*big.Int{}
+	}
+	if n.stable[addr] == nil {
+		n.stable[addr] = new(big.Int)
+	}
+	n.stable[addr].Add(n.stable[addr], big.NewInt(units))
+}
+
+func (n *giftNode) stableOf(addr string) *big.Int {
+	if n.stable[addr] == nil {
+		return new(big.Int)
+	}
+	return n.stable[addr]
+}
+
+// allowanceOf is what is left of the fee grant granter made to grantee (nil when there is none).
+func (n *giftNode) allowanceOf(granter, grantee string) *big.Int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.allow[granter+"|"+grantee]
+}
+
+// creditToken gives an address units of the token (a token treasury only).
+func (n *giftNode) creditToken(addr string, units int64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.tok == nil {
+		n.tok = map[string]*big.Int{}
+	}
+	if n.tok[addr] == nil {
+		n.tok[addr] = new(big.Int)
+	}
+	n.tok[addr].Add(n.tok[addr], big.NewInt(units))
+}
+
+func (n *giftNode) tokenOf(addr string) *big.Int {
+	if n.tok[addr] == nil {
+		return new(big.Int)
+	}
+	return n.tok[addr]
 }
 
 type giftTx struct {
 	hash, sender, contract, ref, program, denom, amount string
 	to                                                  string // set for a plain bank send (a ramp order)
+	tokenOp                                             string // "send" or "transfer": a call to the token contract
+	recip                                               string // who the token goes to: the treasury for a send, the recipient for a transfer
+	granter                                             string // the account whose fee grant pays this transaction's fee
+	kind, grantee, limit                                string // a fee grant ("grant") or its revocation ("revoke"), to whom, and the spend limit
 }
 
 func (n *giftNode) credit(addr string, units int64) {
@@ -80,10 +140,61 @@ func decodeExec(txBytes []byte) (giftTx, error) {
 	}
 	any0 := protoFields(protoFields(raw[1][0])[1][0])
 	msg := protoFields(any0[2][0])
+	granter := ""
+	if len(raw[2]) > 0 {
+		if fee := protoFields(raw[2][0])[2]; len(fee) > 0 {
+			if g := protoFields(fee[0])[4]; len(g) > 0 {
+				granter = string(g[0])
+			}
+		}
+	}
+	tx, err := decodeMsg(txBytes, any0, msg)
+	tx.granter = granter
+	return tx, err
+}
+
+func decodeMsg(txBytes []byte, any0, msg map[protowire.Number][][]byte) (giftTx, error) {
+	sum := sha256.Sum256(txBytes)
+	hash := strings.ToUpper(hex.EncodeToString(sum[:]))
+	switch {
+	case strings.HasSuffix(string(any0[1][0]), "MsgGrantAllowance"):
+		basic := protoFields(protoFields(msg[3][0])[2][0])
+		coin := protoFields(basic[1][0])
+		return giftTx{hash: hash, sender: string(msg[1][0]), kind: "grant", grantee: string(msg[2][0]), limit: string(coin[2][0]), denom: string(coin[1][0])}, nil
+	case strings.HasSuffix(string(any0[1][0]), "MsgRevokeAllowance"):
+		return giftTx{hash: hash, sender: string(msg[1][0]), kind: "revoke", grantee: string(msg[2][0])}, nil
+	}
 	if strings.Contains(string(any0[1][0]), "MsgSend") {
 		coin := protoFields(msg[3][0])
-		sum := sha256.Sum256(txBytes)
-		return giftTx{hash: strings.ToUpper(hex.EncodeToString(sum[:])), sender: string(msg[1][0]), to: string(msg[2][0]), denom: string(coin[1][0]), amount: string(coin[2][0])}, nil
+		return giftTx{hash: hash, sender: string(msg[1][0]), to: string(msg[2][0]), denom: string(coin[1][0]), amount: string(coin[2][0])}, nil
+	}
+	if strings.Contains(string(msg[3][0]), `"send"`) || strings.Contains(string(msg[3][0]), `"transfer"`) {
+		var tk struct {
+			Send struct {
+				Contract, Amount string
+				Msg              []byte
+			} `json:"send"`
+			Transfer struct{ Recipient, Amount string } `json:"transfer"`
+		}
+		if err := json.Unmarshal(msg[3][0], &tk); err != nil {
+			return giftTx{}, err
+		}
+		t := giftTx{hash: hash, sender: string(msg[1][0]), contract: string(msg[2][0])}
+		if tk.Send.Contract != "" {
+			var hook struct {
+				Deposit struct {
+					Ref     string `json:"donation_ref"`
+					Program string `json:"program"`
+				} `json:"deposit"`
+			}
+			if err := json.Unmarshal(tk.Send.Msg, &hook); err != nil {
+				return giftTx{}, err
+			}
+			t.tokenOp, t.recip, t.amount, t.ref, t.program = "send", tk.Send.Contract, tk.Send.Amount, hook.Deposit.Ref, hook.Deposit.Program
+		} else {
+			t.tokenOp, t.recip, t.amount = "transfer", tk.Transfer.Recipient, tk.Transfer.Amount
+		}
+		return t, nil
 	}
 	funds := protoFields(msg[5][0])
 	var m struct {
@@ -95,12 +206,27 @@ func decodeExec(txBytes []byte) (giftTx, error) {
 	if err := json.Unmarshal(msg[3][0], &m); err != nil {
 		return giftTx{}, err
 	}
-	sum := sha256.Sum256(txBytes)
-	return giftTx{hash: strings.ToUpper(hex.EncodeToString(sum[:])), sender: string(msg[1][0]), contract: string(msg[2][0]),
+	return giftTx{hash: hash, sender: string(msg[1][0]), contract: string(msg[2][0]),
 		ref: m.Deposit.Ref, program: m.Deposit.Program, denom: string(funds[1][0]), amount: string(funds[2][0])}, nil
 }
 
 func (t giftTx) response() string {
+	if t.tokenOp != "" {
+		ev := func(typ string, attrs ...[2]string) string {
+			var parts []string
+			for _, a := range attrs {
+				parts = append(parts, fmt.Sprintf(`{"key":%q,"value":%q}`, a[0], a[1]))
+			}
+			return fmt.Sprintf(`{"type":%q,"attributes":[%s]}`, typ, strings.Join(parts, ","))
+		}
+		evs := []string{ev("message", [2]string{"sender", t.sender}),
+			ev("wasm", [2]string{"_contract_address", t.contract}, [2]string{"action", "transfer"}, [2]string{"from", t.sender}, [2]string{"to", t.recip}, [2]string{"amount", t.amount})}
+		if t.tokenOp == "send" {
+			evs = append(evs, ev("wasm-glassbox_deposit", [2]string{"_contract_address", t.recip}, [2]string{"donation_ref", t.ref}, [2]string{"program", t.program},
+				[2]string{"amount", t.amount}, [2]string{"denom", "tUSD"}, [2]string{"cw20", t.contract}, [2]string{"depositor", t.sender}))
+		}
+		return fmt.Sprintf(`{"txhash":%q,"height":"1234","code":0,"events":[%s]}`, t.hash, strings.Join(evs, ","))
+	}
 	if t.to != "" {
 		return fmt.Sprintf(`{"txhash":%q,"height":"1234","code":0,"events":[%s,%s]}`, t.hash,
 			fmt.Sprintf(`{"type":"message","attributes":[{"key":"sender","value":%q}]}`, t.sender),
@@ -123,15 +249,29 @@ func (n *giftNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer n.mu.Unlock()
 	p := r.URL.Path
 	switch {
+	case strings.Contains(p, "/smart/") && n.token != "" && strings.Contains(p, "/contract/"+n.token+"/"):
+		raw, _ := base64.URLEncoding.DecodeString(p[strings.LastIndex(p, "/smart/")+len("/smart/"):])
+		var q struct {
+			Balance struct{ Address string } `json:"balance"`
+		}
+		_ = json.Unmarshal(raw, &q)
+		fmt.Fprintf(w, `{"data":{"balance":"%s"}}`, n.tokenOf(q.Balance.Address))
+	case strings.Contains(p, "/smart/") && n.token != "":
+		fmt.Fprintf(w, `{"data":{"denom":"tUSD","cw20":%q,"units_per_cent":"10000"}}`, n.token)
+	case strings.Contains(p, "/smart/") && n.stableDenom != "":
+		fmt.Fprintf(w, `{"data":{"denom":%q,"units_per_cent":"10000"}}`, n.stableDenom)
 	case strings.Contains(p, "/smart/"):
 		fmt.Fprint(w, `{"data":{"denom":"umec","units_per_cent":"10000"}}`)
 	case strings.HasPrefix(p, "/cosmos/bank/v1beta1/balances/"):
 		addr := strings.Split(strings.TrimPrefix(p, "/cosmos/bank/v1beta1/balances/"), "/")[0]
-		b := n.balances[addr]
+		b, denom := n.balances[addr], "umec"
+		if d := r.URL.Query().Get("denom"); n.stableDenom != "" && d == n.stableDenom {
+			b, denom = n.stable[addr], d
+		}
 		if b == nil {
 			b = new(big.Int)
 		}
-		fmt.Fprintf(w, `{"balance":{"denom":"umec","amount":"%s"}}`, b)
+		fmt.Fprintf(w, `{"balance":{"denom":%q,"amount":"%s"}}`, denom, b)
 	case strings.HasPrefix(p, "/cosmos/auth/v1beta1/accounts/"):
 		fmt.Fprint(w, `{"account":{"account_number":"5","sequence":"0"}}`)
 	case p == "/cosmos/tx/v1beta1/txs" && r.Method == http.MethodPost:
@@ -149,36 +289,16 @@ func (n *giftNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, `{"tx_response":{"txhash":%q,"code":%d,"codespace":"sdk","raw_log":"refused"}}`, tx.hash, n.rejectAs)
 			return
 		}
-		amt, _ := new(big.Int).SetString(tx.amount, 10)
-		if tx.to != "" && (n.balances[tx.sender] == nil || n.balances[tx.sender].Cmp(new(big.Int).Add(amt, big.NewInt(10000))) < 0) {
-			fmt.Fprintf(w, `{"tx_response":{"txhash":%q,"code":5,"codespace":"sdk","raw_log":"insufficient funds"}}`, tx.hash)
+		n.broadcast(w, tx)
+	case strings.HasPrefix(p, "/cosmos/feegrant/v1beta1/allowance/"):
+		parts := strings.Split(strings.TrimPrefix(p, "/cosmos/feegrant/v1beta1/allowance/"), "/")
+		if len(parts) == 2 && n.allow[parts[0]+"|"+parts[1]] != nil {
+			fmt.Fprintf(w, `{"allowance":{"granter":%q,"grantee":%q,"allowance":{"@type":"/cosmos.feegrant.v1beta1.BasicAllowance","spend_limit":[{"denom":"umec","amount":"%s"}],"expiration":"2099-01-01T00:00:00Z"}}}`,
+				parts[0], parts[1], n.allow[parts[0]+"|"+parts[1]])
 			return
 		}
-		if tx.to != "" {
-			n.balances[tx.sender].Sub(n.balances[tx.sender], amt).Sub(n.balances[tx.sender], big.NewInt(10000))
-			if n.balances[tx.to] == nil {
-				n.balances[tx.to] = new(big.Int)
-			}
-			n.balances[tx.to].Add(n.balances[tx.to], amt)
-			n.sent++
-			if !n.hold {
-				n.txs[tx.hash] = tx
-				n.order = append(n.order, tx.hash)
-			}
-			fmt.Fprintf(w, `{"tx_response":{"txhash":%q,"code":0}}`, tx.hash)
-			return
-		}
-		if n.balances[tx.sender] == nil || n.balances[tx.sender].Cmp(new(big.Int).Add(amt, big.NewInt(10000))) < 0 {
-			fmt.Fprintf(w, `{"tx_response":{"txhash":%q,"code":5,"codespace":"sdk","raw_log":"insufficient funds"}}`, tx.hash)
-			return
-		}
-		n.balances[tx.sender].Sub(n.balances[tx.sender], amt).Sub(n.balances[tx.sender], big.NewInt(10000))
-		n.sent++
-		if !n.hold {
-			n.txs[tx.hash] = tx
-			n.order = append(n.order, tx.hash)
-		}
-		fmt.Fprintf(w, `{"tx_response":{"txhash":%q,"code":0}}`, tx.hash)
+		w.WriteHeader(500)
+		fmt.Fprint(w, `{"code":2,"message":"fee-grant not found: unknown request"}`)
 	case strings.HasPrefix(p, "/cosmos/tx/v1beta1/txs/"):
 		if tx, ok := n.txs[strings.TrimPrefix(p, "/cosmos/tx/v1beta1/txs/")]; ok {
 			fmt.Fprintf(w, `{"tx_response":%s}`, tx.response())
@@ -190,7 +310,7 @@ func (n *giftNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		q, _ := url.QueryUnescape(r.URL.Query().Get("events"))
 		var found []string
 		for _, h := range n.order {
-			if strings.Contains(q, n.txs[h].sender) || (n.txs[h].to != "" && strings.Contains(q, n.txs[h].to)) {
+			if strings.Contains(q, n.txs[h].sender) || (n.txs[h].to != "" && strings.Contains(q, n.txs[h].to)) || (n.txs[h].recip != "" && strings.Contains(q, n.txs[h].recip)) {
 				found = append(found, n.txs[h].response())
 			}
 		}
@@ -199,6 +319,100 @@ func (n *giftNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
 		w.WriteHeader(404)
 	}
+}
+
+// broadcast applies one transaction the way the chain would, for the cases the API makes: who pays the fee (the sender, or the granter whose fee
+// grant it names), what the message moves, and an error code when the chain would refuse it.
+func (n *giftNode) broadcast(w http.ResponseWriter, tx giftTx) {
+	refuse := func(code int, log string) {
+		fmt.Fprintf(w, `{"tx_response":{"txhash":%q,"code":%d,"codespace":"sdk","raw_log":%q}}`, tx.hash, code, log)
+	}
+	fee, amt := big.NewInt(10000), new(big.Int)
+	if tx.amount != "" {
+		amt, _ = new(big.Int).SetString(tx.amount, 10)
+	}
+	payer, key := tx.sender, tx.granter+"|"+tx.sender
+	if tx.granter != "" {
+		if n.allow[key] == nil || n.allow[key].Cmp(fee) < 0 {
+			refuse(4, "fee-grant not found or exhausted")
+			return
+		}
+		payer = tx.granter
+	}
+	have := func(m map[string]*big.Int, who string) *big.Int {
+		if m[who] == nil {
+			m[who] = new(big.Int)
+		}
+		return m[who]
+	}
+	// The native coin the sender must hold besides the fee when the message moves native funds.
+	needNative := new(big.Int)
+	if payer == tx.sender {
+		needNative.Set(fee)
+	}
+	stable := n.stableDenom != "" && tx.denom == n.stableDenom
+	switch {
+	case tx.kind == "grant":
+		if n.allow == nil {
+			n.allow = map[string]*big.Int{}
+		}
+		if n.allow[tx.sender+"|"+tx.grantee] != nil {
+			refuse(18, "fee allowance already exists")
+			return
+		}
+		lim, _ := new(big.Int).SetString(tx.limit, 10)
+		n.allow[tx.sender+"|"+tx.grantee] = lim
+	case tx.kind == "revoke":
+		delete(n.allow, tx.sender+"|"+tx.grantee)
+	case tx.tokenOp != "":
+		if n.tokenOf(tx.sender).Cmp(amt) < 0 {
+			refuse(5, "cannot subtract with overflow")
+			return
+		}
+		have(n.tok, tx.sender).Sub(have(n.tok, tx.sender), amt)
+		have(n.tok, tx.recip).Add(have(n.tok, tx.recip), amt)
+	case stable:
+		if n.stable == nil {
+			n.stable = map[string]*big.Int{}
+		}
+		if n.stableOf(tx.sender).Cmp(amt) < 0 {
+			refuse(5, "insufficient funds")
+			return
+		}
+		to := tx.to
+		if to == "" {
+			to = testTreasury
+		}
+		have(n.stable, tx.sender).Sub(have(n.stable, tx.sender), amt)
+		have(n.stable, to).Add(have(n.stable, to), amt)
+	default: // the native coin: a bank send, or a deposit into the treasury
+		needNative.Add(needNative, amt)
+		if n.balances[tx.sender] == nil || n.balances[tx.sender].Cmp(needNative) < 0 {
+			refuse(5, "insufficient funds")
+			return
+		}
+		have(n.balances, tx.sender).Sub(have(n.balances, tx.sender), amt)
+		if tx.to != "" {
+			have(n.balances, tx.to).Add(have(n.balances, tx.to), amt)
+		}
+		needNative.Sub(needNative, amt)
+	}
+	// The fee comes out of the payer's native coin, or out of the grant and the granter's coin.
+	if n.balances[payer] == nil || n.balances[payer].Cmp(fee) < 0 {
+		// Undo nothing: the cases above that move funds already checked the sender can pay, and a granter with no coin is the one failure left.
+		refuse(5, "insufficient fee")
+		return
+	}
+	have(n.balances, payer).Sub(have(n.balances, payer), fee)
+	if tx.granter != "" {
+		n.allow[key].Sub(n.allow[key], fee)
+	}
+	n.sent++
+	if !n.hold {
+		n.txs[tx.hash] = tx
+		n.order = append(n.order, tx.hash)
+	}
+	fmt.Fprintf(w, `{"tx_response":{"txhash":%q,"code":0}}`, tx.hash)
 }
 
 func giftSetup(t *testing.T) (*env, *giftNode) {

@@ -33,6 +33,7 @@ const CONTRACTS: &[&str] = &[
     "glassbox_delegations",
     "glassbox_treasury",
     "glassbox_multisig",
+    "glassbox_stablecoin",
 ];
 
 /// `SUPPORTED_IMPORTS` of cosmwasm-vm 1.4.1 (identical in 1.4.5). The `db_scan`, `db_next*`
@@ -296,7 +297,7 @@ fn entry_points_and_markers() {
                 "{name}: requires capability {cap}, which the target chain is not known to offer"
             );
         }
-        // anchor, delegations and treasury have a migrate entry point (the CosmWasm admin set at
+        // anchor, delegations, treasury and the stablecoin have a migrate entry point (the CosmWasm admin set at
         // instantiate can upgrade them); the multisig has none (its code is fixed). None has
         // sudo, reply or IBC. None declares `stargate` as a required capability: the treasury's ME ID query is
         // a stargate query sent as hand-written JSON, so the contract uploads to a chain without

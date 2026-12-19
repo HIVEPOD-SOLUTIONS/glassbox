@@ -121,6 +121,7 @@ fn build(with_admin: bool) -> Env {
             operator.clone(),
             &treasury::InstantiateMsg {
                 denom: denom.clone(),
+                cw20: None,
                 rules_pubkey: Binary::from(rules_pk),
                 delegations: deleg_addr.to_string(),
                 units_per_cent: Uint128::new(

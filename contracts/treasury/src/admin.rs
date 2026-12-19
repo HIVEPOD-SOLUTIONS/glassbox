@@ -12,12 +12,11 @@
 
 use cosmwasm_schema::cw_serde;
 use cosmwasm_std::{
-    coins, Addr, BankMsg, Binary, Deps, DepsMut, Env, Event, MessageInfo, Response, StdResult,
-    Uint128, Uint256,
+    Addr, Binary, Deps, DepsMut, Env, Event, MessageInfo, Response, StdResult, Uint128, Uint256,
 };
 use cw_storage_plus::Item;
 
-use crate::{ContractError, ExecuteMsg as AdminMsg, CONFIG};
+use crate::{asset_balance, asset_send, ContractError, ExecuteMsg as AdminMsg, CONFIG};
 
 pub const ADMIN_EVENT: &str = "glassbox_admin";
 /// Relative rate changes are measured in basis points of the current rate.
@@ -466,9 +465,7 @@ pub fn execute(
                 }
             }
             let cfg = CONFIG.load(deps.storage)?;
-            let bal = deps
-                .querier
-                .query_balance(env.contract.address.clone(), cfg.denom.clone())?;
+            let bal = asset_balance(&deps.querier, &cfg, &env.contract.address)?;
             if bal.amount < p.amount {
                 return Err(ContractError::SweepExceedsBalance {
                     balance: bal.amount,
@@ -478,10 +475,7 @@ pub fn execute(
             st.pending_sweep = None;
             ADMIN.save(deps.storage, &st)?;
             return Ok(Response::new()
-                .add_message(BankMsg::Send {
-                    to_address: reserve.to_string(),
-                    amount: coins(p.amount.u128(), &cfg.denom),
-                })
+                .add_message(asset_send(&cfg, reserve.as_str(), p.amount)?)
                 .add_event(
                     event("execute_sweep", &info.sender)
                         .add_attribute("amount", p.amount)
@@ -775,8 +769,8 @@ pub fn execute(
                 .add_attribute("min_kyc", p.min_kyc.to_string())
                 .add_attribute("allowed_regions", regions_attr(&p.allowed_regions));
         }
-        // Deposit and Pay are routed by lib.rs and never reach here.
-        AdminMsg::Deposit { .. } | AdminMsg::Pay { .. } => {
+        // Deposit, Receive and Pay are routed by lib.rs and never reach here.
+        AdminMsg::Deposit { .. } | AdminMsg::Receive(_) | AdminMsg::Pay { .. } => {
             return Err(ContractError::InvalidConfig("not an admin message".into()))
         }
     }

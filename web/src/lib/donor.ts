@@ -14,6 +14,13 @@ export type Wallet = {
   balance_usd?: string;
   units_per_cent?: string;
   fee_units?: string;
+  /** Set when the treasury holds a stablecoin: the token contract, and the separate native coin that pays network fees. */
+  token?: string;
+  fee_denom?: string;
+  fee_balance_units?: string;
+  /** "grant" or "drip" when the charity covers this wallet's network fee, and whether a grant can pay one now. */
+  fee_sponsored?: "grant" | "drip";
+  fee_granted?: boolean;
   balance_error?: string;
 };
 
@@ -63,6 +70,8 @@ export type RampConfig = {
   max_usd?: number;
   donor_daily_usd?: number;
   sell_url?: string;
+  /** What is converted: MEC, or the stablecoin the treasury holds. */
+  asset?: string;
 };
 export type RampQuote = { kind: "topup" | "cashout"; usd: string; currency: string; local_amount: string; units: string; denom: string; rate: string; spread_bps: number; sandbox: boolean };
 export type RampOrder = {
@@ -86,7 +95,16 @@ export type RampTopUp = RampOrder | { mode: "provider"; checkout_url: string; ad
 export class ShortBalance extends ApiError {
   constructor(
     message: string,
-    public detail: { address: string; shortfall_units: string; needed_units: string; balance_units: string; denom: string },
+    public detail: {
+      address: string;
+      shortfall_units: string;
+      needed_units: string;
+      balance_units: string;
+      denom: string;
+      fee_denom?: string;
+      fee_shortfall_units?: string;
+      fee_balance_units?: string;
+    },
   ) {
     super(message, 409);
   }

@@ -598,6 +598,7 @@ mod hardening_tests;
 mod invariant_tests;
 mod me_id_tests;
 mod settings_tests;
+mod token_tests;
 
 /// Domain separation: an approval signed by the right rules key for ANOTHER treasury or ANOTHER chain
 /// is refused here, even though the rules key and every other field are the same. (A second treasury

@@ -1,0 +1,25 @@
+[package]
+name = "glassbox-stablecoin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "A mintable, capped MRC20 (CW20) token for a test stablecoin on the ME testnet: a thin wrapper over cw-plus cw20-base"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+library = []
+
+[dependencies]
+cosmwasm-std.workspace = true
+cosmwasm-schema.workspace = true
+cw20.workspace = true
+cw20-base.workspace = true
+glassbox-common.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+cw-multi-test.workspace = true
+anyhow = "1"

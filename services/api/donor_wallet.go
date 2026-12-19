@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -27,27 +26,15 @@ func (a *App) donorAddress(ctx context.Context, donorID string) (string, error) 
 	return addr, err
 }
 
-// chainBalance reads an address's balance in the treasury's coin. Balances are public, so no key is opened to look.
+// chainBalance reads an address's balance of what the treasury holds, its coin or its token. Balances are public, so no key is opened to look.
 func (a *App) chainBalance(ctx context.Context, addr string) (*big.Int, *treasuryConfig, error) {
 	cfg, err := a.chainVerify.config(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	code, body, err := a.chainVerify.get(ctx, "/cosmos/bank/v1beta1/balances/"+addr+"/by_denom?denom="+cfg.Denom)
-	if err != nil || code != http.StatusOK {
-		return nil, nil, errors.New("the chain did not answer")
-	}
-	var r struct {
-		Balance struct {
-			Amount string `json:"amount"`
-		} `json:"balance"`
-	}
-	if err := json.Unmarshal(body, &r); err != nil {
-		return nil, nil, errors.New("the balance could not be read")
-	}
-	n, ok := new(big.Int).SetString(r.Balance.Amount, 10)
-	if !ok {
-		return nil, nil, errors.New("the balance could not be read")
+	n, err := a.chainVerify.assetBalance(ctx, cfg, addr)
+	if err != nil {
+		return nil, nil, err
 	}
 	return n, cfg, nil
 }
@@ -73,7 +60,11 @@ func unitsToUSD(units, perCent *big.Int) string {
 
 // donorWalletOpen unseals the donor's key into a chain client. The caller wipes nothing: the client holds its own copy, and the plaintext
 // key made here is wiped before this returns.
-func (a *App) donorWalletClient(ctx context.Context, donorID, denom string) (*chain.Client, error) {
+func (a *App) donorWalletClient(ctx context.Context, donorID string, cfg *treasuryConfig) (*chain.Client, error) {
+	feeCoin, err := a.donors.chain.feeCoin(cfg)
+	if err != nil {
+		return nil, err
+	}
 	var sealed []byte
 	var addr string
 	if err := a.tx(ctx, func(tx pgx.Tx) error {
@@ -86,12 +77,21 @@ func (a *App) donorWalletClient(ctx context.Context, donorID, denom string) (*ch
 		return nil, errors.New("the wallet's key could not be opened")
 	}
 	defer wipe(key)
-	cl, err := a.donors.chain.clientFor(a.chainVerify, denom, key)
+	cl, err := a.donors.chain.clientFor(a.chainVerify, feeCoin, key)
 	if err != nil {
 		return nil, errors.New("the wallet's key is not usable")
 	}
 	if cl.Address() != addr {
 		return nil, errors.New("the wallet's key does not match its address")
+	}
+	// When the charity's fee grant is what pays this wallet's fee (the wallet holds too little of the fee coin itself), the transaction names it.
+	if a.sponsorOn(cfg) && a.donors.chain.sponsor.mode == "grant" {
+		fee, _ := new(big.Int).SetString(a.donors.chain.feeAmount, 10)
+		if bal, berr := a.chainVerify.bankBalance(ctx, addr, feeCoin); berr == nil && bal.Cmp(fee) < 0 && a.feeGrantCovers(ctx, cfg, addr, fee) {
+			if granted, gerr := cl.WithFeeGranter(a.feeGrantFrom(ctx)); gerr == nil {
+				return granted, nil
+			}
+		}
 	}
 	return cl, nil
 }
@@ -127,6 +127,20 @@ func (a *App) donorMe(w http.ResponseWriter, r *http.Request, d donorSess) error
 		per, _ := new(big.Int).SetString(cfg.UnitsPerCent, 10)
 		wallet["denom"], wallet["balance_units"], wallet["balance_usd"] = cfg.Denom, bal.String(), unitsToUSD(bal, per)
 		wallet["units_per_cent"], wallet["fee_units"] = cfg.UnitsPerCent, a.donors.chain.feeAmount
+		if a.donors.chain.separateFee(cfg) {
+			// A stablecoin cannot pay the network fee: show the coin that does, so a donor can see why a payment is refused.
+			if cfg.isToken() {
+				wallet["token"] = cfg.Cw20
+			}
+			if fb, fd, err := a.feeBalanceOf(ctx, cfg, address); err == nil {
+				wallet["fee_denom"], wallet["fee_balance_units"] = fd, fb.String()
+			}
+			if a.sponsorOn(cfg) {
+				fee, _ := new(big.Int).SetString(a.donors.chain.feeAmount, 10)
+				wallet["fee_sponsored"] = a.donors.chain.sponsor.mode // the charity covers the fee when this wallet is short of it
+				wallet["fee_granted"] = a.feeGrantCovers(ctx, cfg, address, fee)
+			}
+		}
 	} else {
 		wallet["balance_error"] = "the chain did not answer: the balance will show when it does"
 	}

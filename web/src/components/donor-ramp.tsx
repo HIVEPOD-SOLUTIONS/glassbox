@@ -10,27 +10,28 @@ import { BlockIcon, CheckIcon } from "@/components/icons";
 
 const DONE = new Set(["completed", "refunded", "failed", "expired", "needs_review"]);
 
+// {asset} is MEC, or the stablecoin the treasury holds.
 const STATUS: Record<string, string> = {
   awaiting_payment: "Waiting for you to approve on your phone",
-  collected: "Payment received, sending your MEC",
-  sending: "Sending your MEC to the charity",
-  received: "MEC received, paying your mobile money",
+  collected: "Payment received, sending your {asset}",
+  sending: "Sending your {asset} to the charity",
+  received: "{asset} received, paying your mobile money",
   paying: "Paying your mobile money",
-  refunding: "Returning your MEC",
+  refunding: "Returning your {asset}",
   completed: "Done",
-  refunded: "Refunded: your MEC was returned",
+  refunded: "Refunded: your {asset} was returned",
   failed: "Did not go through, nothing was taken",
   expired: "Expired, nothing was taken",
   needs_review: "The charity is looking at this order",
 };
 
-function OrderView({ order, onChange, onSimulate, busy }: { order: RampOrder; onChange: () => void; onSimulate: () => void; busy: boolean }) {
+function OrderView({ order, onChange, onSimulate, busy, asset }: { order: RampOrder; onChange: () => void; onSimulate: () => void; busy: boolean; asset: string }) {
   const ok = order.status === "completed";
   return (
     <div className="stack-8" aria-live="polite">
       <p className={ok ? "status status-ok" : "status"}>
         {ok && <CheckIcon />}
-        {order.kind === "topup" ? "Top-up" : "Cash-out"} of ${order.usd} ({order.local_amount} {order.currency}): {STATUS[order.status] ?? order.status}
+        {order.kind === "topup" ? "Top-up" : "Cash-out"} of ${order.usd} ({order.local_amount} {order.currency}): {(STATUS[order.status] ?? order.status).replaceAll("{asset}", asset)}
       </p>
       {order.sandbox && <p className="caption">Test network: no real mobile money moves.</p>}
       {order.can_simulate && (
@@ -82,6 +83,7 @@ export function DonorRamp({ onChanged }: { onChanged: () => void }) {
     );
   }, []);
 
+  const asset = cfg?.asset ?? "MEC";
   const amount = Number(usd);
   const valid = Number.isFinite(amount) && amount >= (cfg?.min_usd ?? 1) && Math.abs(amount * 100 - Math.round(amount * 100)) < 1e-6;
 
@@ -152,13 +154,13 @@ export function DonorRamp({ onChanged }: { onChanged: () => void }) {
     return (
       <section className="panel stack-12" aria-labelledby="ramp-title">
         <h2 id="ramp-title" className="section-heading">Add funds with mobile money</h2>
-        <p className="small">A ramp partner takes your mobile money and sends MEC straight to your wallet address. Your balance above shows it when it arrives.</p>
+        <p className="small">A ramp partner takes your mobile money and sends {asset} straight to your wallet address. Your balance above shows it when it arrives.</p>
         {link ? (
           <a className="btn btn-primary btn-block" href={link} target="_blank" rel="noopener noreferrer">Continue to our ramp partner</a>
         ) : (
           <button className="btn btn-primary btn-block" type="button" disabled={!!busy} onClick={start}>Get a link</button>
         )}
-        {cfg.sell_url && <a className="small" href={cfg.sell_url} target="_blank" rel="noopener noreferrer">Cash out MEC to mobile money with the partner</a>}
+        {cfg.sell_url && <a className="small" href={cfg.sell_url} target="_blank" rel="noopener noreferrer">Cash out {asset} to mobile money with the partner</a>}
         {error && <p className="status status-error" role="alert"><BlockIcon size={14} />{error}</p>}
       </section>
     );
@@ -167,10 +169,10 @@ export function DonorRamp({ onChanged }: { onChanged: () => void }) {
   const stale = cfg.currencies?.find((c) => c.code === currency)?.stale;
   return (
     <section className="panel stack-12" aria-labelledby="ramp-title">
-      <h2 id="ramp-title" className="section-heading">Mobile money and MEC</h2>
-      {cfg.sandbox && <p className="caption">Test network: no real mobile money moves, and the MEC has no market value. A number ending 0000 is declined and one ending 9999 cannot be paid, to try the failures.</p>}
+      <h2 id="ramp-title" className="section-heading">Mobile money and {asset}</h2>
+      {cfg.sandbox && <p className="caption">Test network: no real mobile money moves, and the {asset} has no market value. A number ending 0000 is declined and one ending 9999 cannot be paid, to try the failures.</p>}
       {order ? (
-        <OrderView order={order} busy={!!busy} onSimulate={simulate} onChange={() => { setOrder(null); setQuote(null); }} />
+        <OrderView asset={asset} order={order} busy={!!busy} onSimulate={simulate} onChange={() => { setOrder(null); setQuote(null); }} />
       ) : (
         <>
           <div role="tablist" aria-label="Direction" style={{ display: "flex", gap: 8 }}>
@@ -178,10 +180,10 @@ export function DonorRamp({ onChanged }: { onChanged: () => void }) {
             <button role="tab" aria-selected={tab === "cashout"} className={`btn btn-compact ${tab === "cashout" ? "btn-primary" : "btn-secondary"}`} onClick={() => setTab("cashout")}>Cash out</button>
           </div>
           <p className="small">
-            {tab === "topup" ? "Pay with mobile money and the MEC arrives in your wallet." : "Your wallet sends MEC to the charity and the mobile money arrives on your phone. You approve it with your passkey."}
+            {tab === "topup" ? `Pay with mobile money and the ${asset} arrives in your wallet.` : `Your wallet sends ${asset} to the charity and the mobile money arrives on your phone. You approve it with your passkey.`}
           </p>
           <label className="field">
-            <span className="label">Amount of MEC, in US dollars</span>
+            <span className="label">Amount of {asset}, in US dollars</span>
             <input className="input" inputMode="decimal" value={usd} onChange={(e) => setUsd(e.target.value)} />
           </label>
           <label className="field">
@@ -197,7 +199,7 @@ export function DonorRamp({ onChanged }: { onChanged: () => void }) {
           {stale && <p className="status status-error" role="alert"><BlockIcon size={14} />The exchange rate is out of date, so orders are paused until the charity refreshes it.</p>}
           {quote && (
             <p className="small" aria-live="polite">
-              {tab === "topup" ? "You pay" : "You receive"} <strong>{quote.local_amount} {quote.currency}</strong> for ${quote.usd} of MEC
+              {tab === "topup" ? "You pay" : "You receive"} <strong>{quote.local_amount} {quote.currency}</strong> for ${quote.usd} of {asset}
               {" "}(<span className="mono">{quote.units} {quote.denom}</span>) at {quote.rate} {quote.currency} per US dollar{quote.spread_bps ? `, including a ${(quote.spread_bps / 100).toFixed(2)}% charge` : ""}.
               {tab === "topup" ? "" : " A network fee is taken from your wallet as well."}
             </p>

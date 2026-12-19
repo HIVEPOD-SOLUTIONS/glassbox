@@ -52,6 +52,8 @@ type DeployConfig struct {
 		Treasury    ContractFile `json:"treasury"`
 		// Multisig is required when the "multisig" section is present and refused otherwise.
 		Multisig ContractFile `json:"multisig,omitempty"`
+		// Stablecoin is required when the "stablecoin" section is present and refused otherwise.
+		Stablecoin ContractFile `json:"stablecoin,omitempty"`
 	} `json:"contracts"`
 	Anchor struct {
 		Operators []string `json:"operators"`  // chain addresses allowed to anchor
@@ -65,7 +67,12 @@ type DeployConfig struct {
 		Admins []string `json:"admins"` // chain addresses allowed to register and revoke delegations
 	} `json:"delegations"`
 	Treasury struct {
-		Denom        string `json:"denom"`
+		// Denom is the asset's name. With a native coin it is the bank denom. With a token (the
+		// "stablecoin" section, or cw20) it is the token's symbol, which the contract checks.
+		Denom string `json:"denom"`
+		// Cw20 is the address of an existing MRC20 token the treasury should hold. Leave it out when
+		// the "stablecoin" section deploys the token: the treasury then holds that one.
+		Cw20         string `json:"cw20,omitempty"`
 		RulesPubkey  string `json:"rules_pubkey"`   // the rules service's ed25519 key: 64 hex, base64, or did:key
 		UnitsPerCent string `json:"units_per_cent"` // base units of Denom paid per US cent
 		// Optional admin controls. With no admin the treasury is immutable. Nothing here has an
@@ -96,6 +103,70 @@ type DeployConfig struct {
 	// contracts (the CosmWasm migrate admin, the treasury admin, the anchor admin) and a delegations
 	// admin. Then admin, anchor.admin and treasury.admin must be left unset: they come from here.
 	Multisig *MultisigConfig `json:"multisig,omitempty"`
+	// Stablecoin, when present, deploys a test stablecoin (an MRC20 token) before the treasury, and the
+	// treasury holds it. Meant for testnets, where no stablecoin exists. See docs/stablecoin.md.
+	Stablecoin *StablecoinConfig `json:"stablecoin,omitempty"`
+}
+
+// StablecoinConfig is the test stablecoin to deploy: six decimals, one token is one US dollar, mintable by
+// Minter up to Cap. It has no value off the testnet.
+type StablecoinConfig struct {
+	Name           string            `json:"name"`
+	Symbol         string            `json:"symbol"`
+	Minter         string            `json:"minter"` // may mint; a multisig contract address works
+	Cap            string            `json:"cap"`    // most that can ever exist, in base units (6 decimals)
+	InitialBalance []StablecoinGrant `json:"initial_balances,omitempty"`
+}
+
+// StablecoinGrant is an opening balance.
+type StablecoinGrant struct {
+	Address string `json:"address"`
+	Amount  string `json:"amount"`
+}
+
+// stablecoinUnitsPerCent is the treasury rate for a six-decimal token worth one dollar.
+const stablecoinUnitsPerCent = "10000"
+
+func (sc StablecoinConfig) check(prefix string) error {
+	if strings.TrimSpace(sc.Name) == "" || len(sc.Name) > 50 {
+		return errors.New("config: stablecoin.name is required (3 to 50 characters)")
+	}
+	if n := len(sc.Symbol); n < 3 || n > 12 {
+		return errors.New("config: stablecoin.symbol must be 3 to 12 characters")
+	}
+	if err := checkAddress(sc.Minter, prefix); err != nil {
+		return fmt.Errorf("config: stablecoin.minter: %w", err)
+	}
+	cap, ok := new(big.Int).SetString(sc.Cap, 10)
+	if !isDigitsStr(sc.Cap) || !ok || cap.Sign() <= 0 {
+		return errors.New("config: stablecoin.cap must be a positive integer string (base units, 6 decimals)")
+	}
+	total := new(big.Int)
+	for _, g := range sc.InitialBalance {
+		if err := checkAddress(g.Address, prefix); err != nil {
+			return fmt.Errorf("config: stablecoin.initial_balances %q: %w", g.Address, err)
+		}
+		n, ok := new(big.Int).SetString(g.Amount, 10)
+		if !isDigitsStr(g.Amount) || !ok || n.Sign() <= 0 {
+			return fmt.Errorf("config: stablecoin.initial_balances %q: amount must be a positive integer string", g.Address)
+		}
+		total.Add(total, n)
+	}
+	if total.Cmp(cap) > 0 {
+		return errors.New("config: stablecoin.initial_balances add up to more than stablecoin.cap")
+	}
+	return nil
+}
+
+func (sc StablecoinConfig) initMsg() ([]byte, error) {
+	bal := []map[string]string{}
+	for _, g := range sc.InitialBalance {
+		bal = append(bal, map[string]string{"address": g.Address, "amount": g.Amount})
+	}
+	return json.Marshal(map[string]any{
+		"name": sc.Name, "symbol": sc.Symbol, "decimals": 6, "initial_balances": bal,
+		"mint": map[string]any{"minter": sc.Minter, "cap": sc.Cap},
+	})
 }
 
 // ContractFile points at a wasm file; Sha256 (hex) optionally pins its checksum.
@@ -138,10 +209,15 @@ var allContracts = append([]string{"multisig"}, contractOrder...)
 
 // order is the contracts this config deploys, in deployment order: the multisig first when there is one.
 func (cfg DeployConfig) order() []string {
-	if cfg.Multisig == nil {
-		return contractOrder
+	var o []string
+	if cfg.Multisig != nil {
+		o = append(o, "multisig")
 	}
-	return allContracts
+	o = append(o, "anchor", "delegations")
+	if cfg.Stablecoin != nil {
+		o = append(o, "stablecoin") // before the treasury, whose instantiate names it
+	}
+	return append(o, "treasury")
 }
 
 func parsePubkey(s string) ([]byte, error) {
@@ -179,6 +255,9 @@ func LoadDeployConfig(path, prefix string) (DeployConfig, error) {
 	}
 	dir := filepath.Dir(path)
 	files := []*ContractFile{&cfg.Contracts.Anchor, &cfg.Contracts.Delegations, &cfg.Contracts.Treasury}
+	if cfg.Stablecoin != nil {
+		files = append(files, &cfg.Contracts.Stablecoin)
+	}
 	if cfg.Multisig != nil {
 		files = append(files, &cfg.Contracts.Multisig)
 	} else if cfg.Contracts.Multisig.Wasm != "" || cfg.Contracts.Multisig.Sha256 != "" {
@@ -228,8 +307,30 @@ func LoadDeployConfig(path, prefix string) (DeployConfig, error) {
 	if _, err := parsePubkey(cfg.Treasury.RulesPubkey); err != nil {
 		return cfg, fmt.Errorf("config: treasury.rules_pubkey: %w", err)
 	}
+	if cfg.Stablecoin != nil {
+		if err := cfg.Stablecoin.check(prefix); err != nil {
+			return cfg, err
+		}
+		if cfg.Treasury.Cw20 != "" {
+			return cfg, errors.New("config: treasury.cw20 and the stablecoin section both name the treasury's token: use one")
+		}
+		if cfg.Treasury.Denom != "" && cfg.Treasury.Denom != cfg.Stablecoin.Symbol {
+			return cfg, fmt.Errorf("config: treasury.denom %q is not the stablecoin's symbol %q (leave it out)", cfg.Treasury.Denom, cfg.Stablecoin.Symbol)
+		}
+		cfg.Treasury.Denom = cfg.Stablecoin.Symbol
+		if cfg.Treasury.UnitsPerCent != stablecoinUnitsPerCent {
+			return cfg, fmt.Errorf("config: treasury.units_per_cent must be %s for a six-decimal stablecoin worth one dollar (1 cent is 10000 of 1000000 units)", stablecoinUnitsPerCent)
+		}
+	} else if cfg.Contracts.Stablecoin.Wasm != "" || cfg.Contracts.Stablecoin.Sha256 != "" {
+		return cfg, errors.New("config: contracts.stablecoin is set but there is no stablecoin section")
+	}
+	if cfg.Treasury.Cw20 != "" {
+		if err := checkAddress(cfg.Treasury.Cw20, prefix); err != nil {
+			return cfg, fmt.Errorf("config: treasury.cw20: %w", err)
+		}
+	}
 	if cfg.Treasury.Denom == "" {
-		return cfg, errors.New("config: treasury.denom is required")
+		return cfg, errors.New("config: treasury.denom is required (for a token, its symbol)")
 	}
 	if n, ok := new(big.Int).SetString(cfg.Treasury.UnitsPerCent, 10); !ok || n.Sign() <= 0 {
 		return cfg, errors.New("config: treasury.units_per_cent must be a positive integer string")
@@ -318,10 +419,18 @@ func (cfg DeployConfig) delegationsInit() ([]byte, error) {
 	return json.Marshal(map[string]any{"admins": cfg.Delegations.Admins})
 }
 
-func (cfg DeployConfig) treasuryInit(delegations string) ([]byte, error) {
+// treasuryInit is the treasury's InstantiateMsg. token is the stablecoin this deploy made, if any;
+// otherwise treasury.cw20 (an existing token) is used, or the treasury holds the native coin.
+func (cfg DeployConfig) treasuryInit(delegations, token string) ([]byte, error) {
 	pk, _ := parsePubkey(cfg.Treasury.RulesPubkey)
 	t := cfg.Treasury
 	m := map[string]any{"denom": t.Denom, "rules_pubkey": pk, "delegations": delegations, "units_per_cent": t.UnitsPerCent}
+	if token == "" {
+		token = t.Cw20
+	}
+	if token != "" {
+		m["cw20"] = token
+	}
 	// The optional fields are left out when unset, so a config without them instantiates exactly as before.
 	if t.Admin != "" {
 		m["admin"] = t.Admin
@@ -726,7 +835,7 @@ func runDeploy(ctx context.Context, df deployFlags, configPath, outPath string, 
 		return err
 	}
 	p := plan{wasm: map[string][]byte{}}
-	files := map[string]ContractFile{"multisig": cfg.Contracts.Multisig, "anchor": cfg.Contracts.Anchor, "delegations": cfg.Contracts.Delegations, "treasury": cfg.Contracts.Treasury}
+	files := map[string]ContractFile{"multisig": cfg.Contracts.Multisig, "anchor": cfg.Contracts.Anchor, "delegations": cfg.Contracts.Delegations, "treasury": cfg.Contracts.Treasury, "stablecoin": cfg.Contracts.Stablecoin}
 	order := cfg.order()
 	for _, name := range order {
 		w, err := os.ReadFile(files[name].Wasm)
@@ -742,8 +851,8 @@ func runDeploy(ctx context.Context, df deployFlags, configPath, outPath string, 
 	if err != nil {
 		return err
 	}
-	if ccfg.FeeDenom != cfg.Treasury.Denom {
-		// not an error in general (the treasury may hold another token) but almost always a typo
+	if cfg.Treasury.Cw20 == "" && cfg.Stablecoin == nil && ccfg.FeeDenom != cfg.Treasury.Denom {
+		// not an error in general (the treasury may hold another coin) but almost always a typo
 		fmt.Fprintf(out, "note: treasury.denom %q differs from the fee denom %q\n", cfg.Treasury.Denom, ccfg.FeeDenom)
 	}
 	p.chainID, p.deployer, p.denom = ccfg.ChainID, cl.Address(), ccfg.FeeDenom
@@ -806,7 +915,12 @@ func runDeploy(ctx context.Context, df deployFlags, configPath, outPath string, 
 		}
 		inits["anchor"], _ = eff.anchorInit()
 		inits["delegations"], _ = eff.delegationsInit()
-		inits["treasury"], _ = eff.treasuryInit(cl.Address()) // placeholder address: the real one exists only after instantiating delegations
+		token := ""
+		if cfg.Stablecoin != nil {
+			inits["stablecoin"], _ = cfg.Stablecoin.initMsg()
+			token = cl.Address() // placeholder: the token's real address exists only after instantiating it
+		}
+		inits["treasury"], _ = eff.treasuryInit(cl.Address(), token) // placeholder address: the real one exists only after instantiating delegations
 		for _, name := range order {
 			tx, err := storeCl.BuildStoreCodeTx(ctx, p.wasm[name], an, seq)
 			if err != nil {
@@ -875,8 +989,14 @@ func runDeploy(ctx context.Context, df deployFlags, configPath, outPath string, 
 			msg, _ = eff.anchorInit()
 		case "delegations":
 			msg, _ = eff.delegationsInit()
+		case "stablecoin":
+			msg, _ = cfg.Stablecoin.initMsg()
 		case "treasury":
-			msg, _ = eff.treasuryInit(d.Contracts["delegations"].Address)
+			token := ""
+			if sc := d.Contracts["stablecoin"]; sc != nil {
+				token = sc.Address
+			}
+			msg, _ = eff.treasuryInit(d.Contracts["delegations"].Address, token)
 		}
 		addr, hash, err := instCl.Instantiate(ctx, d.Contracts[name].CodeID, label(name), msg, admin, nil)
 		if hash != "" {
@@ -902,6 +1022,11 @@ func runDeploy(ctx context.Context, df deployFlags, configPath, outPath string, 
 	}
 	if m := d.Contracts["multisig"]; m != nil {
 		d.Env["ME_MULTISIG_CONTRACT"] = m.Address
+	}
+	if sc := d.Contracts["stablecoin"]; sc != nil {
+		d.Env["ME_STABLECOIN_CONTRACT"] = sc.Address
+	} else if cfg.Treasury.Cw20 != "" {
+		d.Env["ME_STABLECOIN_CONTRACT"] = cfg.Treasury.Cw20
 	}
 	if err := save(); err != nil {
 		return err

@@ -2,6 +2,7 @@ package chain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/btcsuite/btcd/btcutil/bech32"
@@ -116,4 +117,84 @@ func (c *Client) RevokeFee(ctx context.Context, grantee string) (*TxResult, erro
 		return nil, err
 	}
 	return c.send(ctx, encodeAny(typeURLRevokeAllowance, encodeMsgRevokeAllowance(c.addr, strings.TrimSpace(grantee))))
+}
+
+// WithFeeGranter returns a client for the same account, key and node whose transactions are paid from the fee grant that granter made to this
+// account. An empty granter returns a client that pays its own fees. The chain refuses a transaction when there is no grant or it is spent.
+func (c *Client) WithFeeGranter(granter string) (*Client, error) {
+	n := *c
+	n.cfg.FeeGranter = strings.TrimSpace(granter)
+	if n.cfg.FeeGranter != "" {
+		if err := c.checkGrantee(n.cfg.FeeGranter); err != nil {
+			return nil, fmt.Errorf("granter: %w", err)
+		}
+	}
+	return &n, nil
+}
+
+// FeeAllowance is what is left of a basic fee grant.
+type FeeAllowance struct {
+	Granter, Grantee string
+	SpendLimit       Coin      // what remains; the zero Coin when the grant has no limit
+	Expires          time.Time // the zero time when it does not expire
+}
+
+// FeeAllowance reads the fee grant granter made to grantee. It returns nil, nil when there is none. A grant that is not a plain BasicAllowance
+// (a periodic or filtered one) is returned as an error: this code only makes and understands basic grants.
+func (c *Client) FeeAllowance(ctx context.Context, granter, grantee string) (*FeeAllowance, error) {
+	if err := c.checkAddr(granter); err != nil {
+		return nil, fmt.Errorf("granter: %w", err)
+	}
+	if err := c.checkAddr(grantee); err != nil {
+		return nil, fmt.Errorf("grantee: %w", err)
+	}
+	code, body, err := c.get(ctx, FeeAllowancePath(granter, grantee))
+	if err != nil {
+		return nil, fmt.Errorf("fee allowance: %w", err)
+	}
+	return ParseFeeAllowance(code, body, granter, grantee)
+}
+
+// FeeAllowancePath is the REST path of the grant granter made to grantee, for callers that fetch it themselves.
+func FeeAllowancePath(granter, grantee string) string {
+	return "/cosmos/feegrant/v1beta1/allowance/" + granter + "/" + grantee
+}
+
+// ParseFeeAllowance reads the node's answer to FeeAllowancePath: nil, nil when there is no grant.
+func ParseFeeAllowance(code int, body []byte, granter, grantee string) (*FeeAllowance, error) {
+	if code != 200 {
+		// The node answers a missing grant with an error whose text says so (the status varies by version).
+		if strings.Contains(strings.ToLower(string(body)), "not found") || strings.Contains(strings.ToLower(string(body)), "no fee allowance") {
+			return nil, nil
+		}
+		return nil, &QueryError{Status: code, Message: trunc(body)}
+	}
+	var r struct {
+		Allowance struct {
+			Allowance struct {
+				Type       string `json:"@type"`
+				SpendLimit []Coin `json:"spend_limit"`
+				Expiration string `json:"expiration"`
+			} `json:"allowance"`
+		} `json:"allowance"`
+	}
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, fmt.Errorf("fee allowance: unreadable answer %s", trunc(body))
+	}
+	a := r.Allowance.Allowance
+	if a.Type != typeURLBasicAllowance {
+		return nil, fmt.Errorf("fee allowance: %s is not a basic allowance", a.Type)
+	}
+	out := &FeeAllowance{Granter: granter, Grantee: grantee}
+	if len(a.SpendLimit) > 0 {
+		out.SpendLimit = a.SpendLimit[0]
+	}
+	if a.Expiration != "" {
+		t, err := time.Parse(time.RFC3339, a.Expiration)
+		if err != nil {
+			return nil, fmt.Errorf("fee allowance: unreadable expiration %q", a.Expiration)
+		}
+		out.Expires = t
+	}
+	return out, nil
 }
