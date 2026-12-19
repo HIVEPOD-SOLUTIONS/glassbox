@@ -347,8 +347,8 @@ func (a *App) createApplication(w http.ResponseWriter, r *http.Request) error {
 			facts, _ = json.Marshal(in.Facts)
 			status = "facts_pending"
 		}
-		if _, err := tx.Exec(r.Context(), `INSERT INTO recipients (id, charity_id, phone_enc, name_enc, salt_enc, payout_address, email_enc, notify_sms, notify_email) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-			rcpID, a.charityID, a.vault.Seal([]byte(in.Phone), rcpID), a.vault.Seal([]byte(in.Name), rcpID), a.vault.Seal(salt, rcpID), payoutAddr, emailEnc, notifySMS, notifyEmail); err != nil {
+		if _, err := tx.Exec(r.Context(), `INSERT INTO recipients (id, charity_id, phone_enc, name_enc, salt_enc, payout_address, email_enc, notify_sms, notify_email, phone_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			rcpID, a.charityID, a.vault.Seal([]byte(in.Phone), rcpID), a.vault.Seal([]byte(in.Name), rcpID), a.vault.Seal(salt, rcpID), payoutAddr, emailEnc, notifySMS, notifyEmail, a.phoneHash(in.Phone)); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO applications (id, charity_id, recipient_id, channel, status, program, access_token_hash) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
@@ -558,6 +558,20 @@ func (a *App) evaluate(w http.ResponseWriter, r *http.Request) error {
 		}
 		d = decisionRow{ID: lib.NewID("dec"), AppID: appID, RuleVersionID: ruleRow, Outcome: out.Outcome, Amount: out.Amount,
 			ReasonCode: out.ReasonCode, ReasonText: out.ReasonText, NeedsHuman: out.NeedsHuman}
+		// Someone supported recently who applies again is not refused, but a person looks before any payment (repeat.go).
+		if d.Outcome == "approved" && !d.NeedsHuman {
+			prior, err := a.repeatApplication(r.Context(), tx, appID)
+			if err != nil {
+				return err
+			}
+			if prior != "" {
+				d.NeedsHuman = true
+				d.ReasonText += " A staff member will check this case before any payment."
+				if _, err := tx.Exec(r.Context(), `UPDATE applications SET repeat_of=$2 WHERE id=$1`, appID, prior); err != nil {
+					return err
+				}
+			}
+		}
 		if _, err := tx.Exec(r.Context(), `INSERT INTO decisions (id, charity_id, application_id, rule_version_id, outcome, amount, reason_code, reason_text, needs_human)
 			VALUES ($1,$2,$3,$4,$5,NULLIF($6::numeric,0),$7,$8,$9)`, d.ID, a.charityID, appID, ruleRow, d.Outcome, d.Amount, d.ReasonCode, d.ReasonText, d.NeedsHuman); err != nil {
 			return err
@@ -798,6 +812,15 @@ func (a *App) reviewDecision(w http.ResponseWriter, r *http.Request, s Staff) er
 				return fail(http.StatusForbidden, "the person who overturned the appeal cannot also approve the payment: another staff member must")
 			}
 		}
+		if in.Approve && evidenceRequired() {
+			var n int
+			if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM case_evidence WHERE application_id=$1`, d.AppID).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return fail(http.StatusConflict, "this case has no supporting document: ask the applicant to attach one before it is approved")
+			}
+		}
 		d.ReviewedBy = s.ID
 		extra := map[string]any{"human_review": map[string]any{"reviewer_role": s.Role, "reviewer": s.ID, "approved": in.Approve}}
 		if !in.Approve {
@@ -825,20 +848,21 @@ func (a *App) reviewDecision(w http.ResponseWriter, r *http.Request, s Staff) er
 func (a *App) reviewQueue(w http.ResponseWriter, r *http.Request, _ Staff) error {
 	out := []map[string]any{}
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
-		rows, err := tx.Query(r.Context(), `SELECT id, application_id, amount::float8, decided_at FROM decisions
-			WHERE outcome='approved' AND needs_human AND reviewed_by IS NULL ORDER BY decided_at`)
+		rows, err := tx.Query(r.Context(), `SELECT d.id, d.application_id, d.amount::float8, d.decided_at, COALESCE(ap.repeat_of,''), (SELECT count(*) FROM case_evidence ce WHERE ce.application_id=ap.id) FROM decisions d JOIN applications ap ON ap.id=d.application_id
+			WHERE d.outcome='approved' AND d.needs_human AND d.reviewed_by IS NULL ORDER BY d.decided_at`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id, app string
+			var id, app, repeatOf string
 			var amt float64
 			var at time.Time
-			if err := rows.Scan(&id, &app, &amt, &at); err != nil {
+			var evidence int
+			if err := rows.Scan(&id, &app, &amt, &at, &repeatOf, &evidence); err != nil {
 				return err
 			}
-			out = append(out, map[string]any{"decision_id": id, "case_id": app, "amount": amt, "opened": at.UTC().Format(time.RFC3339)})
+			out = append(out, map[string]any{"decision_id": id, "case_id": app, "amount": amt, "opened": at.UTC().Format(time.RFC3339), "repeat_of": repeatOf, "evidence": evidence})
 		}
 		return rows.Err()
 	})
@@ -851,7 +875,7 @@ func (a *App) listCases(w http.ResponseWriter, r *http.Request, _ Staff) error {
 	var addrs []string // the payout address of out[i], "" for none; used only to look up ME IDs
 	err := a.tx(r.Context(), func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `SELECT ap.id, ap.program, ap.channel, ap.status, ap.created_at, r.identity_status,
-			COALESCE(d.outcome,''), COALESCE(d.amount,0)::float8, COALESCE(d.reason_code,''), COALESCE(r.payout_address,'')
+			COALESCE(d.outcome,''), COALESCE(d.amount,0)::float8, COALESCE(d.reason_code,''), COALESCE(r.payout_address,''), COALESCE(ap.repeat_of,''), (SELECT count(*) FROM case_evidence ce WHERE ce.application_id=ap.id)
 			FROM applications ap JOIN recipients r ON r.id=ap.recipient_id LEFT JOIN decisions d ON d.application_id=ap.id
 			ORDER BY ap.created_at DESC LIMIT 200`)
 		if err != nil {
@@ -859,16 +883,17 @@ func (a *App) listCases(w http.ResponseWriter, r *http.Request, _ Staff) error {
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id, program, channel, status, ident, outcome, reason, addr string
+			var id, program, channel, status, ident, outcome, reason, addr, repeatOf string
 			var at time.Time
 			var amt float64
-			if err := rows.Scan(&id, &program, &channel, &status, &at, &ident, &outcome, &amt, &reason, &addr); err != nil {
+			var evidence int
+			if err := rows.Scan(&id, &program, &channel, &status, &at, &ident, &outcome, &amt, &reason, &addr, &repeatOf, &evidence); err != nil {
 				return err
 			}
 			// The address itself is never sent to the staff page: only whether there is one (below)
 			// and, from the Hub, where its ME ID stands.
 			out = append(out, map[string]any{"case_id": id, "program": program, "channel": channel, "status": status, "created_at": at.UTC().Format(time.RFC3339),
-				"identity_status": ident, "outcome": outcome, "amount": amt, "reason_code": reason, "has_wallet": addr != ""})
+				"identity_status": ident, "outcome": outcome, "amount": amt, "reason_code": reason, "has_wallet": addr != "", "repeat_of": repeatOf, "evidence": evidence})
 			addrs = append(addrs, addr)
 		}
 		return rows.Err()

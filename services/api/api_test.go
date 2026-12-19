@@ -124,6 +124,9 @@ type env struct {
 
 func setup(t *testing.T) *env {
 	t.Helper()
+	// Most tests make several cases from one test phone number and expect each to be approved on its own. The repeat check (repeat.go) would hold the
+	// later ones for a person, so it is off here; repeat_test.go turns it on.
+	t.Setenv("REPEAT_APPLICANT_DAYS", "0")
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL not set")

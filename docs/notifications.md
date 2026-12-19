@@ -125,7 +125,7 @@ migration `0021_notifications.sql`.
 |---|---|
 | Donor | a gift of mine is recorded; a payout uses my gift; a top-up reaches my wallet; a cash-out is sent |
 | Applicant | a decision is made; staff verify my identity; a payment is sent to me; my appeal is decided |
-| Reviewer, programme lead | a case needs a person to review it; a decision is appealed |
+| Reviewer, programme lead | a case needs a person to review it; a decision is appealed; proof is added to a case waiting on them |
 | Programme lead, admin | a payout needs a person (a provider has not answered for 15 minutes) |
 | Admin | a treasury action waits for approval; an agent's permission expires within 3 days |
 

@@ -85,6 +85,47 @@ export const getNotifications = (caseId: string, token: string) =>
 export const saveNotifications = (caseId: string, token: string, change: NotificationChange) =>
   send<NotificationSettings>(`/v1/applications/${encodeURIComponent(caseId)}/notifications`, change, { "X-Access-Token": token });
 
+/** A document an applicant attached to show why they need help (GET /v1/applications/{id}/evidence). */
+export type EvidenceItem = { id: string; name: string; content_type: string; size: number; added_at?: string };
+export type EvidenceList = { items: EvidenceItem[]; max_files: number; max_bytes: number };
+
+/** The same limits the API enforces; checking first saves reading a file we know will be refused. */
+export const EVIDENCE_MAX_BYTES = 5 * 1024 * 1024;
+const EVIDENCE_NAME = /\.(pdf|png|jpe?g)$/i;
+
+/** A plain-language reason this file cannot be attached, or "" when it can. */
+export function evidenceFileProblem(file: { name: string; size: number }): string {
+  if (file.size > EVIDENCE_MAX_BYTES) return "That file is over 5 MB. Please choose a smaller one.";
+  if (file.size === 0) return "That file is empty.";
+  if (!EVIDENCE_NAME.test(file.name)) return "Please choose a PDF, PNG or JPEG file.";
+  return "";
+}
+
+/** Standard base64 of some bytes, built in slices so a large file never becomes one huge argument list. */
+export function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + step)));
+  }
+  return btoa(bin);
+}
+
+export const evidencePath = (caseId: string, id?: string, action?: string) =>
+  `/v1/applications/${encodeURIComponent(caseId)}/evidence${id ? `/${encodeURIComponent(id)}` : ""}${action ? `/${action}` : ""}`;
+
+export const listEvidence = (caseId: string, token: string) => getWithToken<EvidenceList>(evidencePath(caseId), token);
+
+export async function addEvidence(caseId: string, token: string, file: File): Promise<EvidenceItem> {
+  const problem = evidenceFileProblem(file);
+  if (problem) throw new ApiError(problem, 400);
+  const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+  return send<EvidenceItem>(evidencePath(caseId), { name: file.name, data }, { "X-Access-Token": token });
+}
+
+export const removeEvidence = (caseId: string, token: string, id: string) =>
+  send<unknown>(evidencePath(caseId, id, "remove"), {}, { "X-Access-Token": token });
+
 export type Treasury = {
   donated: number;
   paid_out: number;

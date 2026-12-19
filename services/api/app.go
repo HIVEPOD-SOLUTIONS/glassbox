@@ -30,29 +30,31 @@ import (
 // App holds the API service's dependencies. One deployment serves one charity; every statement
 // runs in a transaction that sets app.charity_id so row-level security applies.
 type App struct {
-	db           *pgxpool.Pool
-	charityID    string
-	charityDID   string
-	vault        *Vault
-	notifier     *notifier // email, text and push for every role (notify.go); its channels are only what is configured, never what anyone wants
-	ledger       *lib.LogClient
-	apiKey       *lib.Signer     // donation and appeal records
-	rulesKey     *lib.Signer     // decisions and payout approvals
-	charityKey   *lib.Signer     // delegations; also the Biscuit root key
-	internalSrc  *secrets.Source // INTERNAL_TOKEN, rotating when it comes from Secrets Manager
-	staffSrc     *secrets.Source // STAFF_TOKEN
-	donationSrc  *secrets.Source // DONATION_TOKEN (optional): when set, the only bearer that may record a gift, instead of the internal token
-	meID         *MEIDChecker    // nil unless ME_ID_REQUIRED=1
-	meLookup     *MEIDChecker    // nil unless ME_REST_URL is set: shows ME ID status even when not required
-	meCache      meIDCache       // recent ME ID lookups, so staff lists do not re-ask the Hub
-	giftWallets  *giftWallets    // nil unless GIFT_WALLETS=1: one-time deposit addresses for donors without a wallet (gift_wallet.go)
-	ramp         *ramp           // nil unless RAMP_MODE is float or provider: converting mobile money and MEC for a donor wallet (ramp.go)
-	donors       *donors         // nil unless DONOR_ACCOUNTS=1: donor profiles, each with a wallet the donor pays from (donor_auth.go)
-	chainVerify  *chainVerifier  // nil unless ME_REST_URL and ME_TREASURY_CONTRACT are set: completing an ME payout is checked on chain
-	dev          bool            // GLASSBOX_DEV_KEYS=1: development, where the simulated rail and unverified ME settlement are allowed
-	payoutToken  string          // PAYOUT_TOKEN: when set, the endpoints that change payout state need it, not the internal token
-	donationDemo bool            // DONATION_MODE=demo: anyone may record a donation (development and demos only)
-	approvalTT   time.Duration
+	db             *pgxpool.Pool
+	charityID      string
+	charityDID     string
+	vault          *Vault
+	evidence       evidenceObjects // where new proof-of-need files go; nil means the database (evidence_store.go)
+	evidencePrefix string
+	notifier       *notifier // email, text and push for every role (notify.go); its channels are only what is configured, never what anyone wants
+	ledger         *lib.LogClient
+	apiKey         *lib.Signer     // donation and appeal records
+	rulesKey       *lib.Signer     // decisions and payout approvals
+	charityKey     *lib.Signer     // delegations; also the Biscuit root key
+	internalSrc    *secrets.Source // INTERNAL_TOKEN, rotating when it comes from Secrets Manager
+	staffSrc       *secrets.Source // STAFF_TOKEN
+	donationSrc    *secrets.Source // DONATION_TOKEN (optional): when set, the only bearer that may record a gift, instead of the internal token
+	meID           *MEIDChecker    // nil unless ME_ID_REQUIRED=1
+	meLookup       *MEIDChecker    // nil unless ME_REST_URL is set: shows ME ID status even when not required
+	meCache        meIDCache       // recent ME ID lookups, so staff lists do not re-ask the Hub
+	giftWallets    *giftWallets    // nil unless GIFT_WALLETS=1: one-time deposit addresses for donors without a wallet (gift_wallet.go)
+	ramp           *ramp           // nil unless RAMP_MODE is float or provider: converting mobile money and MEC for a donor wallet (ramp.go)
+	donors         *donors         // nil unless DONOR_ACCOUNTS=1: donor profiles, each with a wallet the donor pays from (donor_auth.go)
+	chainVerify    *chainVerifier  // nil unless ME_REST_URL and ME_TREASURY_CONTRACT are set: completing an ME payout is checked on chain
+	dev            bool            // GLASSBOX_DEV_KEYS=1: development, where the simulated rail and unverified ME settlement are allowed
+	payoutToken    string          // PAYOUT_TOKEN: when set, the endpoints that change payout state need it, not the internal token
+	donationDemo   bool            // DONATION_MODE=demo: anyone may record a donation (development and demos only)
+	approvalTT     time.Duration
 	// The signing domain of the approvals this API issues on a chain rail (ME_CHAIN_ID and
 	// ME_TREASURY_CONTRACT): the treasury contract refuses an approval that does not carry its own. Both
 	// empty with no chain (the simulated rail).

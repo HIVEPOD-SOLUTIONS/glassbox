@@ -4,6 +4,7 @@
 // There are no accounts: the case code and the private access code shown with your decision open it.
 import { useState } from "react";
 import { NotificationSettings } from "@/components/notification-settings";
+import { EvidenceUpload } from "@/components/evidence-upload";
 import { ApplicantNotifySettings } from "@/components/notify-settings";
 
 export default function SettingsPage() {
@@ -47,6 +48,7 @@ export default function SettingsPage() {
         <div className="panel stack-16">
           <NotificationSettings caseId={open.id} token={open.token} />
           <ApplicantNotifySettings caseId={open.id} token={open.token} />
+          <EvidenceUpload caseId={open.id} token={open.token} />
           <button className="text-action" onClick={() => { setOpen(null); setAccess(""); }}>
             Close
           </button>

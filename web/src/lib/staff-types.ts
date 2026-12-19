@@ -1,6 +1,8 @@
 // Shapes of the staff API responses the dashboard and its audit share.
-export type QueueItem = { decision_id: string; case_id: string; amount: number; opened: string };
+export type QueueItem = { decision_id: string; case_id: string; amount: number; opened: string; /** An earlier approved case of the same person, when this one is held for that reason. */ repeat_of?: string; /** How many proof-of-need documents the applicant attached. */ evidence?: number };
 export type CaseRow = {
+  /** How many proof-of-need documents the applicant attached. */
+  evidence?: number;
   case_id: string;
   program: string;
   channel: string;
@@ -12,6 +14,8 @@ export type CaseRow = {
   reason_code: string;
   /** Whether the recipient gave a payout wallet. The address itself is never sent to staff. */
   has_wallet?: boolean;
+  /** An earlier approved case of the same person (same phone or payout address) within the repeat window. */
+  repeat_of?: string;
   /** Where the wallet's ME ID stands; absent when there is no wallet or ME ID lookup is off. */
   wallet?: WalletState;
 };

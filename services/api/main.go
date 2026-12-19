@@ -194,6 +194,12 @@ func NewAppWith(ctx context.Context, pool *pgxpool.Pool, res *secrets.Resolver) 
 	if a.donors != nil {
 		log.Printf("api: donor accounts are on: each has a wallet that pays into the treasury %s (email codes: %v)", a.chainVerify.contract, a.donors.mailer != nil)
 	}
+	if a.evidence, a.evidencePrefix, err = evidenceObjectsFromEnv(os.Getenv); err != nil {
+		return nil, err
+	}
+	if a.evidence != nil {
+		log.Printf("api: proof-of-need documents are kept in S3 (sealed first), under %s", a.evidencePrefix)
+	}
 	{
 		var m donorMailer
 		site := strings.TrimSpace(os.Getenv("DONOR_SITE_URL"))
@@ -362,6 +368,11 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/applications/{id}/notifications", h(a.getNotifications))
 	mux.HandleFunc("POST /v1/applications/{id}/notifications", h(a.setNotifications))
 	mux.HandleFunc("PUT /v1/applications/{id}/payout-address", h(a.setPayoutAddress))
+	mux.HandleFunc("GET /v1/applications/{id}/evidence", h(a.evidenceList))
+	mux.HandleFunc("POST /v1/applications/{id}/evidence", h(a.evidenceAdd))
+	mux.HandleFunc("POST /v1/applications/{id}/evidence/{eid}/remove", h(a.evidenceRemove))
+	mux.HandleFunc("GET /v1/cases/{id}/evidence", a.staff(rolesReview, a.staffEvidenceList))
+	mux.HandleFunc("GET /v1/cases/{id}/evidence/{eid}", a.staff(rolesReview, a.staffEvidenceGet))
 
 	// Rules engine: internal callers or the applicant themself. Idempotent.
 	mux.HandleFunc("POST /v1/evaluate/{id}", h(a.evaluate))

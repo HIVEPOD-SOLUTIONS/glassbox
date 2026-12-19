@@ -74,6 +74,10 @@ var notifyCatalog = []notifyEvent{
 
 	{Key: "case_review", Kind: kindStaff, Roles: rolesReview, Label: "A case needs a person to review it", Subject: "A case needs review",
 		Text: func(map[string]any) string { return "A case is waiting for a person to review it." }},
+	{Key: "evidence_added", Kind: kindStaff, Roles: rolesReview, Label: "Proof is added to a case waiting for review", Subject: "Proof was added to a case",
+		Text: func(map[string]any) string {
+			return "An applicant added supporting documents to a case that is waiting for review."
+		}},
 	{Key: "appeal_opened", Kind: kindStaff, Roles: rolesReview, Label: "A decision is appealed", Subject: "A decision was appealed",
 		Text: func(map[string]any) string { return "An applicant appealed a decision. It is waiting for a reviewer." }},
 	{Key: "payout_stuck", Kind: kindStaff, Roles: rolesProposers, Label: "A payout needs a person", Subject: "A payout needs a person",

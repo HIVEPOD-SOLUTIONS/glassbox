@@ -2,7 +2,7 @@
 
 // Charity dashboard: treasury, review queue, cases, appeals, rules, agent permissions, blocked actions.
 // Everything here reads and writes the real API as the signed-in staff member.
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { HeroAmount } from "@/components/amount";
 import { RecordRow } from "@/components/record-row";
@@ -12,6 +12,7 @@ import { staffTransport } from "@/lib/notify";
 import { PasskeysPanel } from "@/components/passkeys-panel";
 import { AwardControl, ConfirmButton } from "@/components/inline-actions";
 import { ChainCheckButton } from "@/components/chain-check";
+import { CaseEvidence } from "@/components/case-evidence";
 import { CaseActivityButton } from "@/components/case-activity";
 import { StuckPayoutsPanel } from "@/components/payout-resolution";
 import { CaseSupportPanel, DonorEmailSettings, MoneyPanel, SettingsPanel } from "@/components/operations";
@@ -48,6 +49,7 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
   const [rule, setRule] = useState<PublishedRule | null>(null);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [cases, setCases] = useState<CaseRow[]>([]);
+  const [proofOpen, setProofOpen] = useState<string | null>(null);
   const [appeals, setAppeals] = useState<Appeal[]>([]);
   const [delegations, setDelegations] = useState<Delegation[]>([]);
   const [blocks, setBlocks] = useState<LogEntry[]>([]);
@@ -133,7 +135,8 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
                 <li key={c.decision_id} className="row">
                   <div className="row-main">
                     <p className="row-title mono" style={{ fontSize: 13 }}>{c.case_id}</p>
-                    <p className="small">Over the review threshold</p>
+                    <p className="small">{c.repeat_of ? `Applied again: this person was supported before (case ${c.repeat_of.slice(0, 14)}…)` : "Over the review threshold"}</p>
+                    <p className="caption">{c.evidence ? `${c.evidence} ${c.evidence === 1 ? "document" : "documents"} attached` : "no documents attached"}</p>
                     <p className="caption">{formatTs(c.opened)}</p>
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
@@ -183,16 +186,32 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>Case</th><th>Status</th><th>Decision</th><th>Identity</th><th>Wallet</th><th /></tr>
+                <tr><th>Case</th><th>Status</th><th>Decision</th><th>Identity</th><th>Wallet</th><th>Proof</th><th /></tr>
               </thead>
               <tbody>
                 {cases.map((c) => (
-                  <tr key={c.case_id}>
+                  <Fragment key={c.case_id}>
+                  <tr>
                     <td className="mono">{c.case_id.slice(0, 14)}…</td>
                     <td>{c.status}</td>
-                    <td>{c.outcome ? `${c.outcome}${c.amount ? ` ${formatUsd(c.amount)}` : ""}` : "none yet"}</td>
+                    <td>{c.outcome ? `${c.outcome}${c.amount ? ` ${formatUsd(c.amount)}` : ""}` : "none yet"}{c.repeat_of ? " · repeat applicant" : ""}</td>
                     <td>{c.identity_status}</td>
                     <td className={`small ${walletLabel(c).tone === "warn" ? "status-warn" : walletLabel(c).tone === "ok" ? "status-ok" : ""}`}>{walletLabel(c).text}</td>
+                    <td className="small">
+                      {c.evidence ? `${c.evidence} ${c.evidence === 1 ? "document" : "documents"}` : "none"}
+                      {!!c.evidence && can(staff, "reviewer", "program_lead", "admin") && (
+                        <>
+                          {" "}
+                          <button
+                            className="btn btn-ghost btn-compact"
+                            aria-expanded={proofOpen === c.case_id}
+                            onClick={() => setProofOpen(proofOpen === c.case_id ? null : c.case_id)}
+                          >
+                            {proofOpen === c.case_id ? "Hide" : "View"}
+                          </button>
+                        </>
+                      )}
+                    </td>
                     <td>
                       {c.identity_status !== "verified" && c.outcome === "approved" && can(staff, "reviewer", "program_lead", "admin") && (
                         <button className="btn btn-secondary btn-compact" onClick={() => act(() => staffCall(`/v1/applications/${c.case_id}/verify-identity`, "POST"))}>
@@ -203,6 +222,14 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
                       {c.outcome === "approved" && <CaseActivityButton caseId={c.case_id} />}
                     </td>
                   </tr>
+                  {proofOpen === c.case_id && (
+                    <tr>
+                      <td colSpan={7}>
+                        <CaseEvidence caseId={c.case_id} />
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

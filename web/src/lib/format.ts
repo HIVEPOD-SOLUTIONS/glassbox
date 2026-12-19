@@ -29,3 +29,10 @@ export function shortHash(h: string, n = 10): string {
   const body = hex.length > n * 2 ? `${hex.slice(0, n)}…${hex.slice(-4)}` : hex;
   return algo ? `${algo}:${body}` : body;
 }
+
+/** A file size people can read: "820 KB", "2.4 MB". */
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}

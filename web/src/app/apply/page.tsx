@@ -10,6 +10,7 @@ import { formatUsd, splitUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon, ClockIcon, InfoIcon } from "@/components/icons";
 import { DecisionAudit } from "@/components/decision-audit";
 import { NotificationSettings } from "@/components/notification-settings";
+import { EvidenceUpload } from "@/components/evidence-upload";
 import { ApplicantNotifySettings } from "@/components/notify-settings";
 import { RuleAudit } from "@/components/rule-audit";
 import { MeIdStatusLine, WalletHelp } from "./me-wallet";
@@ -403,6 +404,12 @@ export default function ApplyPage() {
               <p className="label">Contact settings</p>
               <NotificationSettings caseId={session.id} token={session.token} />
               <ApplicantNotifySettings caseId={session.id} token={session.token} />
+            </div>
+          )}
+
+          {session && (
+            <div className="panel stack-8">
+              <EvidenceUpload caseId={session.id} token={session.token} />
             </div>
           )}
 
