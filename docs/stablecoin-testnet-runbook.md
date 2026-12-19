@@ -135,6 +135,9 @@ To rotate: issue a new delegation, register the money one on chain, replace the 
 
 ## If something goes wrong
 
+* **A payout fails with `out of gas` (code 11)**: the stablecoin payout needs a little over 400,000 gas. Set `ME_GAS_LIMIT=600000` and `ME_FEE_AMOUNT=15000` in `.env.vm`
+  and recreate `api` and `gateway` (the tag and prefix are CI's: `sudo IMAGE_PREFIX=iphe TAG=<running tag> docker compose -f docker-compose.cd.yml --env-file .env.vm up -d --no-deps --force-recreate api gateway`).
+  The agent retries a failed payout up to 3 times; a failed transaction changes nothing but costs its fee.
 * **A store step fails with out of gas**: nothing is stored; raise the gas limit and fee and run again with a fresh `--out`.
 * **Part of the deploy landed**: `deployment.json` lists what exists. The unused contracts cost nothing to leave; deploy again with a new `label_prefix`.
 * **To go back**: put the old four contract addresses back in `.env.vm`, remove `ME_FEE_DENOM` and `DONOR_FEE_SPONSOR`, restart. The old treasury was never touched.
