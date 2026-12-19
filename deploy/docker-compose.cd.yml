@@ -23,6 +23,17 @@ services:
     image: ${IMAGE_PREFIX}/glassbox-gateway:${TAG:-latest}
     depends_on: [log]
 
+  # Pays signed approvals from the treasury through the gateway. It gets only its two bearer tokens, not .env.vm: no
+  # database URL, no internal token. Both are Biscuit tokens from POST /v1/delegations (see docs/stablecoin-testnet-runbook.md).
+  payout-agent:
+    image: ${IMAGE_PREFIX}/glassbox-agent:${TAG:-latest}
+    restart: unless-stopped
+    environment:
+      GATEWAY_URL: http://gateway:8082
+      GLASSBOX_PAYOUT_TOKEN: ${GLASSBOX_PAYOUT_TOKEN:?GLASSBOX_PAYOUT_TOKEN is not set in .env.vm}
+      GLASSBOX_PAYOUT_READER_TOKEN: ${GLASSBOX_PAYOUT_READER_TOKEN:?GLASSBOX_PAYOUT_READER_TOKEN is not set in .env.vm}
+    depends_on: [gateway]
+
   anchor:
     <<: *service
     image: ${IMAGE_PREFIX}/glassbox-anchor:${TAG:-latest}

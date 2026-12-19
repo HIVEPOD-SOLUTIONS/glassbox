@@ -117,6 +117,22 @@ deposits are checked against the new treasury's token. Donor wallets made earlie
 What to watch: `docker compose logs api | grep "fee sponsor"` (anything printed is a sponsorship that was refused or failed, with why), and the `donor_fee_sponsorships` table
 (one row per grant or drip, `status = done`).
 
+## 7. The payout agent
+
+The gateway pays only when a payout agent asks it to, so the server runs one (`payout-agent` in `deploy/docker-compose.cd.yml`, image `glassbox-agent`, built from `agents/Dockerfile`).
+It polls the gateway for signed approvals and pays each one from the treasury. It is given only its two tokens, not `.env.vm`'s database URL or internal token.
+
+It needs two bearer tokens, both from `POST /v1/delegations` as admin (shown once, so save them in a password manager), both with the agent's `did:key`:
+
+* `GLASSBOX_PAYOUT_TOKEN`: `{"agent_did": ..., "tools": ["treasury.pay"], "per_tx_usd": 500, "per_period_usd": 1000, "period_secs": 86400, "ttl_secs": ...}`. This one is registered on chain
+  with `chainctl delegations register` (section 4), with the same agent address and token hash.
+* `GLASSBOX_PAYOUT_READER_TOKEN`: `{"agent_did": ..., "tools": ["approval.pending"], "ttl_secs": ...}`. Finding work and moving money are separate permissions. It moves no money, so it is not registered on chain.
+
+Put both in `~/glassbox/.env.vm` on the server, then `docker compose -f docker-compose.cd.yml --env-file .env.vm up -d payout-agent`. The compose file refuses to start without them.
+`docker compose ... logs -f payout-agent` prints `PAID`, `WAITING` (the recipient's identity is not verified yet) or a refusal for each case.
+
+To rotate: issue a new delegation, register the money one on chain, replace the value in `.env.vm`, and restart the agent.
+
 ## If something goes wrong
 
 * **A store step fails with out of gas**: nothing is stored; raise the gas limit and fee and run again with a fresh `--out`.

@@ -1,6 +1,6 @@
 name: deploy
 
-# CD: once the "ci" workflow passes on main, build the five images, push them to Docker Hub tagged with the commit sha,
+# CD: once the "ci" workflow passes on main, build the six images, push them to Docker Hub tagged with the commit sha,
 # and roll them out to the VM over SSH (deploy/docker-compose.cd.yml). Secrets and variables: deploy/README.md.
 on:
   workflow_run:
@@ -30,6 +30,7 @@ jobs:
           - { name: gateway, file: services/gateway/Dockerfile }
           - { name: anchor, file: services/anchor/Dockerfile }
           - { name: web, file: web/Dockerfile }
+          - { name: agent, file: agents/Dockerfile }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -140,7 +141,7 @@ jobs:
                 echo "ERROR: API did not become healthy in 120s"
                 # Caddy is left out: public scanners fill its log and hide the services' own errors.
                 $COMPOSE ps
-                $COMPOSE logs --no-color --tail 25 log api gateway anchor web
+                $COMPOSE logs --no-color --tail 25 log api gateway anchor web payout-agent
                 exit 1
               fi
               sleep 5
