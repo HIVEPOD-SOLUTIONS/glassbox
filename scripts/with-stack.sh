@@ -21,6 +21,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The demos, the red-team cases and the browser tests make many cases from one test phone number and expect each to be approved on its own. The repeat
+# check (docs/repeat-applicants.md) would hold the later ones for a person, so it is off here. A server sets REPEAT_APPLICANT_DAYS itself.
+export REPEAT_APPLICANT_DAYS="${REPEAT_APPLICANT_DAYS:-0}"
 export DONATION_MODE=demo   # the demo funds its pool through the public donate endpoint; the API default (verified) refuses that
 export GLASSBOX_DEV_KEYS=1 INTERNAL_TOKEN="${INTERNAL_TOKEN:-dev-internal-token}" STAFF_TOKEN="${STAFF_TOKEN:-dev-staff-token}"
 export SPECS_DIR="$root/specs" TOOLS_DIR="$root/services/gateway/tools"
