@@ -44,8 +44,16 @@ export function Shell({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState(0);
   useEffect(() => {
     if (path === "/") return; // the landing page has no top bar to put a count on
-    // Only signed-in reviewers get a count; everyone else sees none.
-    staffCall<unknown[]>("/v1/review-queue").then((q) => setPending(q.length), () => setPending(0));
+    // Only signed-in reviewers get a count; everyone else sees none. It is read again every minute and when the tab is shown again, so it does not go stale.
+    const load = () => staffCall<unknown[]>("/v1/review-queue").then((q) => setPending(q.length), () => setPending(0));
+    load();
+    const timer = setInterval(load, 60_000);
+    const onShow = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onShow);
+    };
   }, [path]);
 
   // What this deployment really is, from the API. Until it answers (or if it cannot), no label is shown rather than a guess.
@@ -105,7 +113,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
           <div className="topbar-right">
             <Link
-              href="/charity"
+              href="/charity#review"
               className="icon-btn bell"
               aria-label={pending ? `${pending} case waiting for review` : "No cases waiting for review"}
               title="Review queue"
