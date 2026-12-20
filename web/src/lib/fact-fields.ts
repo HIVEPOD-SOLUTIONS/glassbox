@@ -13,11 +13,17 @@ export function humanize(key: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Numeric questions from a schema, in the schema's own order. Non-numeric facts are not asked here yet. */
+/**
+ * Numeric questions from a schema, in the order its `required` list gives them (the API sends `properties` as a map,
+ * which arrives sorted by key), then any optional ones. Non-numeric facts are not asked here yet.
+ */
 export function schemaFields(schema: FactSchema | undefined): FactField[] {
   const props = schema?.properties ?? {};
-  const required = new Set(schema?.required ?? []);
+  const order = schema?.required ?? [];
+  const required = new Set(order);
+  const rank = (k: string) => (required.has(k) ? order.indexOf(k) : order.length);
   return Object.entries(props)
+    .sort(([a], [b]) => rank(a) - rank(b))
     .filter(([, p]) => p.type === "number" || p.type === "integer")
     .map(([key, p]) => ({
       key,
