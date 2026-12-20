@@ -24,7 +24,13 @@ type Manifest struct {
 	Secrets    []string `yaml:"secrets"`
 	TimeoutS   int      `yaml:"timeout_s"`
 	MemoryMB   int      `yaml:"memory_mb"`
+	// LogAllowed is whether an ALLOWED call of this tool is written to the public log (and the API's audit table). Left out it is true, which is the rule:
+	// every action an agent takes is a signed record. A tool that only reads, and is called on a timer to look for work (approval.pending), sets it false, or its
+	// polling would fill the log with records nobody reads. It changes nothing else: every check still runs, and a call that is DENIED is always recorded.
+	LogAllowed *bool `yaml:"log_allowed"`
 }
+
+func (m Manifest) logsAllowedCalls() bool { return m.LogAllowed == nil || *m.LogAllowed }
 
 func LoadManifests(dir string) (map[string]Manifest, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*.yaml"))

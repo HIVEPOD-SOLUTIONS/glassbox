@@ -7,3 +7,5 @@ filesystem: read_only
 secrets: []
 timeout_s: 10
 memory_mb: 128
+# The payout agent calls this every few seconds to look for work. Allowed calls are not written to the public log (denied ones always are).
+log_allowed: false

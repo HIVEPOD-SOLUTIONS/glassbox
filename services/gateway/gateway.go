@@ -250,7 +250,10 @@ func (g *Gateway) process(ctx context.Context, token []byte, tool string, args j
 		}
 		return map[string]any{"error": err.Error()}, status
 	}
-	// Step 9: log the allowed action with args and result hashes.
+	// Step 9: log the allowed action with args and result hashes. (A read-only polling tool opts out in its manifest; see Manifest.LogAllowed.)
+	if !manifest.logsAllowedCalls() {
+		return map[string]any{"result": json.RawMessage(out)}, http.StatusOK
+	}
 	resultHash := lib.SHA256Hex(mustJCS(out))
 	idx, err := g.appendRecord(ctx, "agent.action", boundedField(firstNonEmpty(caseID, delegationID)), agentActionBody(delegationID, tool, argsHash, resultHash))
 	if err != nil {

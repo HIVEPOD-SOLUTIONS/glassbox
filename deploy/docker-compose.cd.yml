@@ -30,8 +30,8 @@ services:
     restart: unless-stopped
     environment:
       GATEWAY_URL: http://gateway:8082
-      # The gateway writes a signed record to the public log for every call, and each poll is a call. Every 3 seconds (the agent's own default) is a thousand
-      # records an hour of "approval.pending" that nobody needs to read and every visitor's browser has to verify. A payout starts within this many seconds.
+      # How often the agent asks the gateway for work (an allowed "approval.pending" call is not written to the public log, but it is still a request to
+      # the gateway and the API). An approved payout starts within this many seconds.
       PAYOUT_POLL_SECONDS: ${PAYOUT_POLL_SECONDS:-30}
       GLASSBOX_PAYOUT_TOKEN: ${GLASSBOX_PAYOUT_TOKEN:?GLASSBOX_PAYOUT_TOKEN is not set in .env.vm}
       GLASSBOX_PAYOUT_READER_TOKEN: ${GLASSBOX_PAYOUT_READER_TOKEN:?GLASSBOX_PAYOUT_READER_TOKEN is not set in .env.vm}

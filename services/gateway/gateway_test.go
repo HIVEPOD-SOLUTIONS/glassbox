@@ -407,3 +407,37 @@ func TestToolTimeoutAndSecretScoping(t *testing.T) {
 		t.Fatalf("timeout not enforced: %v after %s", err, time.Since(start))
 	}
 }
+
+func TestAReadOnlyPollIsNotWrittenToThePublicLogButARefusedOneIs(t *testing.T) {
+	r := newRig(t, payCaps)
+	r.g.runner = NewBuiltinRunner(map[string]ToolFunc{"approval.pending": func(context.Context, Call) (any, error) { return map[string]any{"pending": []any{}}, nil }})
+	tok, err := delegation.Issue(r.api.charity.Priv, r.agent.DID, delegation.Caps{Tools: []string{"approval.pending"}}, r.now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := base64.URLEncoding.EncodeToString(tok)
+	r.api.delegations[lib.SHA256Hex(tok)] = &delState{id: "dlg_reader"}
+	poll := map[string]any{"tool": "approval.pending", "args": map[string]any{}}
+
+	// Allowed polls: the answer comes back, and nothing is written to the log or the audit table.
+	for i := 0; i < 3; i++ {
+		if code, out := r.call(reader, "approval", poll); code != http.StatusOK || out["pending"] == nil {
+			t.Fatalf("poll %d: %d %v", i, code, out)
+		}
+	}
+	if len(r.api.log) != 0 || r.api.audits != 0 {
+		t.Fatalf("allowed polls wrote %d log records and %d audit rows", len(r.api.log), r.api.audits)
+	}
+
+	// A token without the permission is refused, and that IS recorded.
+	if code, _ := r.call(r.token, "approval", poll); code != http.StatusForbidden || r.lastBlock() == nil {
+		t.Fatalf("a refused poll: %d, block %v", code, r.lastBlock())
+	}
+	// And a tool that does not opt out still logs its allowed calls (payments are covered by TestPayWithValidApprovalIsAllowedAndLogged).
+	if m := r.g.manifests["treasury.pay"]; !m.logsAllowedCalls() {
+		t.Fatal("treasury.pay no longer logs its allowed calls")
+	}
+	if m := r.g.manifests["approval.pending"]; m.logsAllowedCalls() {
+		t.Fatal("approval.pending should be the one tool that does not")
+	}
+}

@@ -31,7 +31,7 @@ The public pages of the live app (taken with `scripts/screenshots.sh`; staff and
 
 - **The rule decides, not the AI.** Models extract facts, the applicant confirms them, a signed CEL rule decides.
 - **Agents only do what a signed permission allows.** Every tool call goes through the gateway.
-- **Everything important is logged and signed.**
+- **Everything important is logged and signed.** Every action an agent takes is a signed record, except a read-only poll for work that the gateway allows (`log_allowed: false` in the tool's manifest); a refused call is always recorded.
 - **No personal data in public.** The log holds hash commitments only.
 - **Pluggable connectors.** ME Network is the first anchor and payout connector.
 
