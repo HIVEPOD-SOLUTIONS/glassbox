@@ -58,6 +58,6 @@ shoot fairness    /fairness                        1000  15000
 shoot ledger      /explorer                        1200  20000
 shoot verify      /verify                          1000  12000
 shoot models      /models                          1000  8000
-shoot network     /network                         1400  12000
+shoot network     /network                         1400  40000
 shoot developers  /developers                      1000  8000
 if [ "${#failed[@]}" -gt 0 ]; then echo "Not captured: ${failed[*]}"; exit 1; fi

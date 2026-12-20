@@ -6,6 +6,9 @@ import { LogAudit } from "@/components/log-audit";
 
 export const dynamic = "force-dynamic";
 
+/** How many of the newest anchors this page fetches and checks. A count equal to this means "at least this many", not the total. */
+const ANCHORS_SHOWN = 50;
+
 async function up(url: string) {
   try {
     return (await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(2500) })).ok;
@@ -18,7 +21,7 @@ export default async function NetworkPage() {
   const gateway = process.env.GATEWAY_URL ?? "http://localhost:8082";
   const [cp, anchors, logUp, apiUp, gwUp, net, lastPayout] = await Promise.all([
     getCheckpoint(),
-    recentEntries(50, "checkpoint.anchor"),
+    recentEntries(ANCHORS_SHOWN, "checkpoint.anchor"),
     up(`${LOG_BASE}/healthz`),
     up(`${API_BASE}/healthz`),
     up(`${gateway}/healthz`),
@@ -109,7 +112,8 @@ export default async function NetworkPage() {
               Latest checkpoint anchored on <strong>{String(last.record.body.chain)}</strong> at {formatTs(last.record.ts)}: {String(last.record.body.log_size)} records, tx{" "}
               <span className="mono">{String(last.record.body.tx_hash)}</span>.
             </p>
-            <p className="caption">{lag === 0 ? "The anchor covers the whole log." : `${lag} newer record(s) are not anchored yet.`} {anchors && `${anchors.entries.length} anchor(s) so far.`}</p>
+            <p className="caption">{lag === 0 ? "The anchor covers the whole log." : `${lag} newer record(s) are not anchored yet.`}{" "}
+              {anchors && (anchors.entries.length >= ANCHORS_SHOWN ? `The ${ANCHORS_SHOWN} most recent anchors are checked below.` : `${anchors.entries.length} anchor(s) so far.`)}</p>
             {["mock"].includes(String(last.record.body.chain)) && (
               <p className="status status-quiet"><ClockIcon />This is a simulated chain: nothing is recorded outside this log.</p>
             )}
