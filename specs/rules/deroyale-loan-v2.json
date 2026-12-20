@@ -1,0 +1,26 @@
+{
+  "rule_id": "deroyale-loan",
+  "version": 2,
+  "description": "De' Royale Cooperative: member loans",
+  "facts_schema": "specs/facts/coop-loan-v1.json",
+  "eligible": "((facts.unbroken_weekly_savings_weeks >= 12 && facts.has_shares_account >= 1) || facts.unbroken_monthly_savings_months >= 6) && facts.guarantor_form_completed >= 1 && facts.savings_balance_naira > 0.0 && facts.loan_requested_naira > 0.0",
+  "amount": "(facts.loan_requested_naira < ((facts.unbroken_weekly_savings_weeks >= 12 && facts.has_shares_account >= 1) ? 3.0 : 2.0) * facts.savings_balance_naira ? facts.loan_requested_naira : ((facts.unbroken_weekly_savings_weeks >= 12 && facts.has_shares_account >= 1) ? 3.0 : 2.0) * facts.savings_balance_naira) / 1500.0",
+  "reasons": {
+    "no_guarantor": "facts.guarantor_form_completed < 1",
+    "no_loan_amount": "!(facts.loan_requested_naira > 0.0)",
+    "no_savings": "!(facts.savings_balance_naira > 0.0)",
+    "no_shares_account": "facts.unbroken_weekly_savings_weeks >= 12 && facts.has_shares_account < 1 && facts.unbroken_monthly_savings_months < 6",
+    "savings_too_short": "facts.unbroken_weekly_savings_weeks < 12 && facts.unbroken_monthly_savings_months < 6"
+  },
+  "reason_texts": {
+    "eligible": "You qualify for a De' Royale loan. Interest is 2% on the reducing balance.",
+    "no_guarantor": "You need a completed guarantor form.",
+    "no_loan_amount": "Please give the amount you want to borrow.",
+    "no_savings": "You need savings in your account first.",
+    "no_shares_account": "Weekly members need a shares account.",
+    "savings_too_short": "Save without a break for 12 weeks (weekly) or 6 months (monthly) first."
+  },
+  "human_review_above_usd": 0,
+  "max_award_usd": 66.67,
+  "effective_from": "2026-12-20T00:00:00Z"
+}

@@ -9,7 +9,7 @@ import (
 // De' Royale's member-loan rule, taken from the society's "Qualification for Obtained Loans", run on the cases its
 // officers will see. Naira is converted at N1,500 = $1.
 func TestCoopLoanRule(t *testing.T) {
-	raw, err := os.ReadFile("../../specs/rules/deroyale-loan-v1.json")
+	raw, err := os.ReadFile("../../specs/rules/deroyale-loan-v2.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestCoopLoanRule(t *testing.T) {
 
 // Version 2 of the emergency rule closes that programme: every application is refused with a pointer to the loans.
 func TestCoopEmergencyClosed(t *testing.T) {
-	raw, err := os.ReadFile("../../specs/rules/deroyale-emergency-v2.json")
+	raw, err := os.ReadFile("../../specs/rules/deroyale-emergency-v3.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestCoopEmergencyClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Outcome != "denied" || out.ReasonCode != "closed" || !strings.Contains(out.ReasonText, "member loans") {
+	if out.Outcome != "denied" || out.ReasonCode != "closed" || !strings.Contains(out.ReasonText, "member loan") {
 		t.Fatalf("got %+v", out)
 	}
 }

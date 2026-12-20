@@ -1,0 +1,17 @@
+{
+  "rule_id": "deroyale-emergency",
+  "version": 3,
+  "description": "De' Royale Cooperative: emergency support (closed)",
+  "facts_schema": "specs/facts/coop-emergency-v1.json",
+  "eligible": "false",
+  "amount": "0.0",
+  "reasons": {
+    "closed": "true"
+  },
+  "reason_texts": {
+    "closed": "This programme has closed. Apply for a De' Royale member loan instead."
+  },
+  "human_review_above_usd": 0,
+  "max_award_usd": 1,
+  "effective_from": "2026-12-20T00:00:00Z"
+}
