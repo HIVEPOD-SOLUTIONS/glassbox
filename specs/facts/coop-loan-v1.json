@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://glassbox.example/specs/facts/coop-loan-v1.json",
+  "title": "Facts for a cooperative member loan (v1)",
+  "description": "For a cooperative paying loans to its own members against their savings, as De' Royale's loan rules set out. Naira amounts are what the member sees in their passbook. The applicant confirms these facts before any rule runs, and an officer checks them against the passbook before payment. Property titles and descriptions are the questions shown to people.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["unbroken_weekly_savings_weeks", "unbroken_monthly_savings_months", "has_shares_account", "guarantor_form_completed", "savings_balance_naira", "loan_requested_naira"],
+  "properties": {
+    "unbroken_weekly_savings_weeks": { "type": "integer", "minimum": 0, "title": "Weeks you have saved every week without a break (weekly members)", "description": "Enter 0 if you are not a weekly member" },
+    "unbroken_monthly_savings_months": { "type": "integer", "minimum": 0, "title": "Months you have saved every month without a break (monthly members)", "description": "Enter 0 if you are not a monthly member" },
+    "has_shares_account": { "type": "integer", "minimum": 0, "maximum": 1, "title": "Do you have a shares account? (1 = yes, 0 = no)", "description": "Weekly members need one to borrow" },
+    "guarantor_form_completed": { "type": "integer", "minimum": 0, "maximum": 1, "title": "Have you completed the guarantor form? (1 = yes, 0 = no)", "description": "Every loan needs a guarantor" },
+    "savings_balance_naira": { "type": "number", "minimum": 0, "title": "Savings account balance (₦)", "description": "As shown in your passbook" },
+    "loan_requested_naira": { "type": "number", "minimum": 0, "title": "Loan you are asking for (₦)", "description": "Weekly members can borrow up to 3 times their savings, monthly members up to 2 times" }
+  }
+}

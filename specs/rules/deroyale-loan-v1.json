@@ -1,0 +1,26 @@
+{
+  "rule_id": "deroyale-loan",
+  "version": 1,
+  "description": "De' Royale (Ikorodu North) Cooperative Multipurpose Society Ltd (LSCS 17244): member loans, as set out in the society's Qualification for Obtained Loans. Weekly members: 12 unbroken weeks of savings and a shares account, up to 3x savings, repaid within 6 months. Monthly members: 6 unbroken months of savings, up to 2x savings, repaid within 10 months. Interest 2% on the reducing balance. A guarantor form is needed. Naira is converted at N1,500 = $1.",
+  "facts_schema": "specs/facts/coop-loan-v1.json",
+  "eligible": "((facts.unbroken_weekly_savings_weeks >= 12 && facts.has_shares_account >= 1) || facts.unbroken_monthly_savings_months >= 6) && facts.guarantor_form_completed >= 1 && facts.savings_balance_naira > 0.0 && facts.loan_requested_naira > 0.0",
+  "amount": "(facts.loan_requested_naira < ((facts.unbroken_weekly_savings_weeks >= 12 && facts.has_shares_account >= 1) ? 3.0 : 2.0) * facts.savings_balance_naira ? facts.loan_requested_naira : ((facts.unbroken_weekly_savings_weeks >= 12 && facts.has_shares_account >= 1) ? 3.0 : 2.0) * facts.savings_balance_naira) / 1500.0",
+  "reasons": {
+    "no_guarantor": "facts.guarantor_form_completed < 1",
+    "no_loan_amount": "!(facts.loan_requested_naira > 0.0)",
+    "no_savings": "!(facts.savings_balance_naira > 0.0)",
+    "no_shares_account": "facts.unbroken_weekly_savings_weeks >= 12 && facts.has_shares_account < 1 && facts.unbroken_monthly_savings_months < 6",
+    "savings_too_short": "facts.unbroken_weekly_savings_weeks < 12 && facts.unbroken_monthly_savings_months < 6"
+  },
+  "reason_texts": {
+    "eligible": "You qualify for a De' Royale loan: up to 3 times your savings for weekly members, or 2 times for monthly members. Interest is 2% on the reducing balance. Weekly members repay within 6 months, monthly members within 10 months.",
+    "no_guarantor": "Every De' Royale loan needs a completed guarantor form.",
+    "no_loan_amount": "Please give the amount you want to borrow.",
+    "no_savings": "Loans are based on your savings balance, so you need savings in your account first.",
+    "no_shares_account": "Weekly members need a shares account before they can borrow.",
+    "savings_too_short": "Weekly members can borrow after saving every week for 12 weeks without a break. Monthly members can borrow after saving every month for 6 months without a break."
+  },
+  "human_review_above_usd": 0,
+  "max_award_usd": 66.67,
+  "effective_from": "2026-12-20T00:00:00Z"
+}
