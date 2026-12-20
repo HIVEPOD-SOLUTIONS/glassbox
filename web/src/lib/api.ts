@@ -222,16 +222,62 @@ export const getRules = () => get<PublishedRule[]>(API_BASE, "/v1/rules");
 export const getTracking = (token: string) => get<Tracking>(API_BASE, `/track/${encodeURIComponent(token)}`);
 export const getCharity = () => get<Charity>(API_BASE, "/v1/charity");
 export const getCheckpoint = () => get<Checkpoint>(LOG_BASE, "/checkpoint");
+
+/** What this deployment runs on (GET /v1/network): the chain, its contracts and a live read of its latest block. `chain` is null when none is configured. */
+export type NetworkInfo = {
+  payout_rail: string;
+  anchor_chain: string;
+  chain: null | {
+    chain_id: string;
+    rest_url: string;
+    contracts: { role: string; address: string }[];
+    reachable: boolean;
+    height?: number;
+    block_time?: string;
+    checked_at: string;
+  };
+};
+export const getNetwork = () => get<NetworkInfo>(API_BASE, "/v1/network");
 export const getEntry = (i: number) => get<LogEntry>(LOG_BASE, `/v1/entries/${i}`);
 
-/** Newest-first window of the log. */
+const ENTRIES_PAGE = 500;
+
+/**
+ * Every entry of one type from index `from` to the end of the log, oldest first. The log answers `limit` MATCHES, scanning forward from `from`
+ * (services/log/store.go, List), so a page is full only when it holds `limit` of them, and the next one starts after its last.
+ */
+async function entriesOfType(type: string, from: number): Promise<LogEntry[] | null> {
+  const out: LogEntry[] = [];
+  let f = from;
+  for (;;) {
+    const res = await get<{ entries: LogEntry[] }>(LOG_BASE, `/v1/entries?from=${f}&limit=${ENTRIES_PAGE}&type=${encodeURIComponent(type)}`);
+    if (!res) return out.length ? out : null;
+    out.push(...res.entries);
+    if (res.entries.length < ENTRIES_PAGE) return out;
+    f = res.entries[res.entries.length - 1].index + 1;
+  }
+}
+
+/**
+ * Newest-first window of the log. With a type it is the newest `n` records OF THAT TYPE: it looks at the tail of the log and widens the stretch it
+ * looks at until it has found `n` or reached the start. (Asking the log for the first `n` matches would return the oldest ones, which is wrong once there
+ * are more than `n`.)
+ */
 export async function recentEntries(n: number, type = ""): Promise<{ size: number; entries: LogEntry[] } | null> {
   const cp = await getCheckpoint();
   if (!cp) return null;
-  const q = type ? `&type=${encodeURIComponent(type)}` : "";
-  const from = type ? 0 : Math.max(0, cp.size - n);
-  const res = await get<{ size: number; entries: LogEntry[] }>(LOG_BASE, `/v1/entries?from=${from}&limit=${Math.min(n, 500)}${q}`);
-  return res ? { size: cp.size, entries: [...res.entries].reverse() } : null;
+  if (!type) {
+    const res = await get<{ size: number; entries: LogEntry[] }>(LOG_BASE, `/v1/entries?from=${Math.max(0, cp.size - n)}&limit=${Math.min(n, 500)}`);
+    return res ? { size: cp.size, entries: [...res.entries].reverse() } : null;
+  }
+  let window = Math.max(n * 20, 2000);
+  for (;;) {
+    const from = Math.max(0, cp.size - window);
+    const found = await entriesOfType(type, from);
+    if (!found) return null;
+    if (found.length >= n || from === 0) return { size: cp.size, entries: found.slice(-n).reverse() };
+    window *= 4;
+  }
 }
 
 /** Most records a page holds at once, on the server and in the browser, so both compute over the same set. */

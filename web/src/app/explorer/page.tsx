@@ -9,9 +9,11 @@ import { LogAudit } from "@/components/log-audit";
 
 const FILTERS: { label: string; types: string[] | null }[] = [
   { label: "All", types: null },
-  { label: "Decisions", types: ["case.decision", "rule.publish"] },
+  { label: "Decisions", types: ["case.decision", "rule.publish", "appeal.opened", "appeal.resolved"] },
   { label: "Money", types: ["donation.received", "payout.sent", "payout.resolution"] },
   { label: "Agents", types: ["agent.action", "delegation.grant", "delegation.revoke"] },
+  { label: "Treasury", types: ["treasury.admin"] },
+  { label: "Models", types: ["model.manifest", "inference.receipt"] },
   { label: "Blocked", types: ["gateway.block"] },
   { label: "Anchors", types: ["checkpoint.anchor"] },
 ];

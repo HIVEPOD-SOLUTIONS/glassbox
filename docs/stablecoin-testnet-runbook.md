@@ -131,6 +131,11 @@ It needs two bearer tokens, both from `POST /v1/delegations` as admin (shown onc
 Put both in `~/glassbox/.env.vm` on the server, then `docker compose -f docker-compose.cd.yml --env-file .env.vm up -d payout-agent`. The compose file refuses to start without them.
 `docker compose ... logs -f payout-agent` prints `PAID`, `WAITING` (the recipient's identity is not verified yet) or a refusal for each case.
 
+**How often it polls.** Every poll is a call through the gateway, and the gateway signs a record for each call onto the public log. At the agent's own default of 3 seconds
+that is about a thousand `agent.action: approval.pending` records an hour, which fills the Ledger and makes the in-browser verification of the whole log slower every day.
+The compose file therefore polls every 30 seconds (`PAYOUT_POLL_SECONDS` in `.env.vm` changes it): an approved payout starts within that long. For a demo, set it to `3`
+for the length of the demo and back afterwards.
+
 To rotate: issue a new delegation, register the money one on chain, replace the value in `.env.vm`, and restart the agent.
 
 ## If something goes wrong

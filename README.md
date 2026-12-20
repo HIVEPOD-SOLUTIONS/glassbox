@@ -5,15 +5,27 @@ public, append-only log anyone can verify. First application: aid disbursement. 
 publish eligibility rules as code, AI agents handle intake and payouts within signed limits,
 and donors can trace every dollar.
 
-> Status: the Go services, web app, Python agents, red-team suite and provenance CLI are built and tested
-> locally. The contracts (anchor, delegations, treasury with admin controls, and an admin multisig) are written for
-> CosmWasm and run, deployed through our own tooling, on an in-process chain built from the ME Hub's exact software
-> (wasmd v0.43.0, wasmvm v1.4.1): [ADR 0002](docs/adr/0002-cosmwasm-contracts.md), [docs/me-testnet.md](docs/me-testnet.md).
-> **Nothing has been sent to a public chain, AWS, SNS, a mobile-money provider or a Kubernetes cluster**: the live ME
-> testnet, real AWS (KMS, Secrets Manager, Terraform apply), real SMS, the four mobile-money rails (M-Pesa, MTN MoMo,
-> Flutterwave, Paystack: [docs/payout-rails.md](docs/payout-rails.md)), real Nitro attestation
-> ([docs/attestation.md](docs/attestation.md)) and a real cluster are all untested; each is built and tested against fakes
-> or synthetic data only. Local runs simulate the payout rail and the anchor chain. The full spec is in [docs/reference/Glassbox_Build_Specification.pdf](docs/reference/Glassbox_Build_Specification.pdf).
+> **Status.** Glassbox is running on the **ME Hub testnet** (`mechain_400-1`) at https://glassbox.hivepoddigitalsolutions.tech
+> (Docker Compose on one AWS instance, Postgres on Aiven). Four contracts are deployed and in use: the treasury, the delegations
+> registry, the anchor and a test stablecoin (tUSD). A donor can sign up with a passkey, give from a wallet whose network fees the
+> charity pays through fee grants, and a recipient was paid from the treasury by the payout agent, all on chain. Every record is on a
+> public log whose checkpoints are anchored on chain; [Run records](#run-records) lists the transactions and how to check each one.
+> The test network has no real stablecoin, so tUSD is a test token with no market value, and the mobile-money partner behind top-ups
+> is a sandbox. **Not run for real**: the four mobile-money payout rails ([docs/payout-rails.md](docs/payout-rails.md)), Nitro
+> attestation ([docs/attestation.md](docs/attestation.md)), a Kubernetes cluster, SMS through SNS, and any mainnet. The full spec is in
+> [docs/reference/Glassbox_Build_Specification.pdf](docs/reference/Glassbox_Build_Specification.pdf).
+
+## Screenshots
+
+The public pages of the live app (taken with `scripts/screenshots.sh`; staff and donor screens need a sign-in and are not shown).
+
+| | |
+|---|---|
+| ![Home](docs/screenshots/home.png)<br>**Home** | ![Donate](docs/screenshots/donate.png)<br>**Donate**: give from a wallet or by mobile money |
+| ![Find help](docs/screenshots/find-help.png)<br>**Find help** | ![Apply](docs/screenshots/apply.png)<br>**Apply**: the rule decides, and proof of need can be attached |
+| ![Rules](docs/screenshots/rules.png)<br>**Rules**: eligibility as published code | ![Fairness](docs/screenshots/fairness.png)<br>**Fairness**: the decisions in aggregate |
+| ![Ledger](docs/screenshots/ledger.png)<br>**Ledger**: every signed record, filterable | ![Verify](docs/screenshots/verify.png)<br>**Verify**: checked in your browser |
+| ![Network](docs/screenshots/network.png)<br>**Network**: the log, the chain and the contracts, live | ![Models](docs/screenshots/models.png)<br>**Models**: what ran, with receipts |
 
 ## Design principles
 
@@ -29,8 +41,8 @@ and donors can trace every dollar.
 |---|---|---|
 | `lib/` | Go | Shared: RFC 8785 JCS, did:key signing, log records, RFC 6962 Merkle proofs, Biscuit delegations |
 | `services/log` | Go | Transparency log (RFC 6962 tree, file store, tiles), signed checkpoints, proofs |
-| `services/api` | Go | Cases, rules, donations, appeals, tracking |
-| `services/gateway` | Go | MCP proxy, policy checks, sandbox runner |
+| `services/api` | Go | Cases, rules, donations, appeals, tracking; donor accounts and wallets, the mobile-money ramp, notifications (email, text, push), repeat-applicant checks, proof of need |
+| `services/gateway` | Go | MCP proxy, policy checks, sandbox runner; signs the treasury payment for each approved payout |
 | `services/anchor` | Go | Anchors checkpoints to ME Network |
 | `services/chainsync` | Go | Registers money delegations on chain from the public log, keeps fee accounts funded within a budget, mirrors chain admin events into the log (dry run by default; see docs/kms.md) |
 | `crates/delegation` | Rust | Biscuit issue / verify / attenuate, revocation |
@@ -38,11 +50,13 @@ and donors can trace every dollar.
 | `crates/delegation-wasm` | Rust to WASM | Reads and tests delegation tokens in the browser |
 | `crates/attest`, `lib/attest` | Rust to WASM, Go | Verify AWS Nitro Enclave attestation documents (COSE, X.509 chain to the pinned AWS root, PCR policy) in the browser and on the server, against shared cross-language vectors |
 | `enclave/` | Python | Reference Nitro Enclave application and vsock proxy for attested inference (cannot be run without a Nitro instance) |
-| `contracts/` | CosmWasm (Rust) | anchor, delegations, treasury, multisig (`contracts/build.sh` builds the four with Rust 1.81.0; run on an in-process Hub-version chain; not deployed publicly) |
-| `agents/` | Python | intake, payout, support (verification and reporting are grant-phase, not built) |
+| `contracts/` | CosmWasm (Rust) | anchor, delegations, treasury (native coin or an MRC20 token), multisig and the tUSD test stablecoin (`contracts/build.sh`; deployed on the ME Hub testnet, see [Run records](#run-records)) |
+| `agents/` | Python | intake, payout, support (verification and reporting are grant-phase, not built). The payout agent runs on the server as the `payout-agent` service (`agents/Dockerfile`) |
 | `redteam/` | Python | Attack corpus (YAML) and harness |
 | `provenance/` | Python | Model manifests, inference receipts, signing CLI, shared record formats |
-| `web/` | TypeScript / Next.js | Donor, recipient, charity, explorer |
+| `web/` | TypeScript / Next.js | Donor, recipient and charity screens, the ledger explorer, the network page and the in-browser verifier |
+| `deploy/` | Compose, Caddy | The server's compose file, Caddyfile and env template (`deploy/vm.env.example`); CI builds six images and rolls them out |
+| `scripts/` | shell | `with-stack.sh` (a local stack without Docker), `e2e.sh`, `screenshots.sh` |
 | `specs/` | JSON Schema | Log records, approvals, receipts, manifests, rules |
 | `infra/` | Terraform, k8s | AWS keys, IAM and secrets; VPC, Postgres and EKS (both validated, never applied); hardened manifests (see docs/hosting.md) |
 
@@ -52,11 +66,18 @@ and donors can trace every dollar.
   crate, and amounts in tokens are integer cents (`amount_cents`). The log is a local append-only file, not
   Tessera on S3. The tool runner is in-process (timeout and secret scoping only); gVisor isolation, Cedar
   policy is not implemented. Valkey (a cache, [docs/valkey.md](docs/valkey.md)) and NATS JetStream (event notifications, [docs/nats.md](docs/nats.md)) are optional and off by default. Staff sign in with a passkey (`STAFF_AUTH=passkey|both`, see [docs/passkeys.md](docs/passkeys.md)) or, by default, a shared token plus `X-Staff-Id`.
-- **ME Network is built but unverified**: `MEAnchorer` (`ANCHOR_CHAIN=me`) and `MEConnector` (`PAYOUT_RAIL=me`) sign and
-  submit CosmWasm transactions through `lib/chain`, and `lib/chain/cmd/chainctl` registers and revokes delegations on chain (every sending command prints a plan and needs `--yes` and `ME_EXPECT_CHAIN_ID`).
-  They have only run against an in-process fake node and `cw-multi-test`, never a real chain; the items in
-  [docs/verify-checklist.md](docs/verify-checklist.md) are still open. Local runs use a simulated payout rail and a mock anchor chain.
-  Chain payouts need a recipient `payout_address`; the web apply form asks for one when `CHAIN_PAYOUTS=1`. Delegations are registered on chain, the fee accounts funded and admin events mirrored by `services/chainsync`; Messages to an applicant go through the gateway, which looks up the case's own phone number and/or email address (whichever the applicant switched on, in their contact settings) so an agent can never choose one (`SMS_PROVIDER=aws-sns`, `EMAIL_PROVIDER=aws-ses` for real sends; see [`docs/notifications.md`](docs/notifications.md)).
+- **ME Network is live on the testnet.** The anchor service (`ANCHOR_CHAIN=me`) and the gateway's payout rail (`PAYOUT_RAIL=me`) sign and submit
+  CosmWasm transactions through `lib/chain`. `lib/chain/cmd/chainctl` deploys the contracts, registers and revokes delegations, hands the admin role
+  to a multisig, and mints, reads and transfers tUSD (every sending command prints a plan and needs `--yes` and `ME_EXPECT_CHAIN_ID`). Signing keys
+  are in AWS KMS. The steps that were run, and the settings, are in [docs/stablecoin-testnet-runbook.md](docs/stablecoin-testnet-runbook.md) and
+  [docs/me-testnet.md](docs/me-testnet.md); the items in [docs/verify-checklist.md](docs/verify-checklist.md) that need a live run are still open.
+  Chain payouts need a recipient `payout_address`. The Hub's ME ID module can be required for recipients (`treasury.require_me_id`,
+  `ME_ID_REQUIRED=1`): it is off on this deployment, so a payment to an address without an ME ID is allowed.
+- **People and messages.** Donors have passkey accounts with a wallet each; the charity pays their network fees by fee grant, so a donor needs only the token
+  ([docs/donor-accounts.md](docs/donor-accounts.md), [docs/stablecoin.md](docs/stablecoin.md), [docs/ramp.md](docs/ramp.md)). Applicants, donors and staff each choose
+  whether to be told about events by email, text or browser push; nothing is on until the person switches it on ([docs/notifications.md](docs/notifications.md)).
+  A person supported recently who applies again goes to a reviewer ([docs/repeat-applicants.md](docs/repeat-applicants.md)), and applicants can attach proof of
+  need, kept encrypted in the database or in S3 and open only to reviewers ([docs/evidence.md](docs/evidence.md)).
 - **Dev keys**: `GLASSBOX_DEV_KEYS=1` derives insecure keys for every role. Never use it outside local development.
   Production keys go in AWS KMS (`GLASSBOX_KEY_PROVIDER=aws-kms`, see [docs/kms.md](docs/kms.md); tested against a fake, not yet run on real AWS).
   Shared secrets (`INTERNAL_TOKEN`, `STAFF_TOKEN`, `DATABASE_URL`) can come from AWS Secrets Manager with `GLASSBOX_SECRETS_PROVIDER=aws-secretsmanager`
@@ -84,22 +105,27 @@ pip install -e provenance -e agents -e redteam   # once, for make demo / redteam
 make dev      # postgres, valkey, nats, minio, the Go services and the web app on :3000
 make seed     # demo charity, rule v1, staff, agent delegations, test funds
 make demo     # scripted end-to-end run: agents, gateway, blocked attack, browser-style verification
-make redteam  # 22 attacks against the real services; fails if any succeeds
+make redteam  # 23 attacks against the real services; fails if any succeeds
 make test     # all unit tests
 ```
 
-## Run records (fill in for judging)
+## Run records
 
-| Item | Value | Explorer link |
+All on `mechain_400-1`. Each link is the testnet node's own answer, so you can check it without trusting this page
+(`https://beta-hub-1317.explorer-testnet.me`; a transaction answers with `"code": 0` when it succeeded).
+
+| Item | Value | Check it |
 |---|---|---|
-| Anchor contract | | |
-| Delegations contract | | |
-| Treasury contract | | |
-| Deposit tx | | |
-| Delegation register / revoke tx | | |
-| Successful pay tx | | |
-| Rejected pay tx | | |
-| Anchor txs | | |
+| Anchor contract (code 200) | `me1awy02qhqkvyvvd9cl44n7gzr9w20hr7qhd7k9gzmxwerst3nhnsq8wr0vn` | [contract](https://beta-hub-1317.explorer-testnet.me/cosmwasm/wasm/v1/contract/me1awy02qhqkvyvvd9cl44n7gzr9w20hr7qhd7k9gzmxwerst3nhnsq8wr0vn) |
+| Delegations contract (code 201) | `me1pa3r57x5jpwxnff48vcznn6nvcsyx587vup96xwgdd8y0ssnawkshf39k9` | [contract](https://beta-hub-1317.explorer-testnet.me/cosmwasm/wasm/v1/contract/me1pa3r57x5jpwxnff48vcznn6nvcsyx587vup96xwgdd8y0ssnawkshf39k9) |
+| Stablecoin, tUSD (code 202) | `me1lz05uuudpwl6ws9dtku3mvs5kefm0wme9hg07q2ulvf8gwdud35qm7y4jv` | [contract](https://beta-hub-1317.explorer-testnet.me/cosmwasm/wasm/v1/contract/me1lz05uuudpwl6ws9dtku3mvs5kefm0wme9hg07q2ulvf8gwdud35qm7y4jv) |
+| Treasury contract (code 203) | `me185z4fh9p98vczpgt8q75s6tnquvesg8lsqfktkthstj7xhmuc8kssxvx2x` | [contract](https://beta-hub-1317.explorer-testnet.me/cosmwasm/wasm/v1/contract/me185z4fh9p98vczpgt8q75s6tnquvesg8lsqfktkthstj7xhmuc8kssxvx2x) |
+| Deposit tx: a donor's $10 tUSD gift into the treasury, fee paid by a fee grant (block 5931466) | `0456B0145698F279761F71757FB5812B08D4506A8FBFCBA196631816BB6161CC` | [tx](https://beta-hub-1317.explorer-testnet.me/cosmos/tx/v1beta1/txs/0456B0145698F279761F71757FB5812B08D4506A8FBFCBA196631816BB6161CC) |
+| Delegation register tx: the payout agent's permission, $500 per payment and $1,000 a day (block 5932414) | `DB83440B5AACF1E6433F97D377257C671FB0AC9C9ADB44C87BB03EEBFD182337` | [tx](https://beta-hub-1317.explorer-testnet.me/cosmos/tx/v1beta1/txs/DB83440B5AACF1E6433F97D377257C671FB0AC9C9ADB44C87BB03EEBFD182337) |
+| Successful pay tx: $2 to a recipient, sent by the payout agent (block 5933054) | `DB7E32A7F6121767CAFA6D978D2274881F0A1C3172FF26E56DC76A0F91272CE7` | [tx](https://beta-hub-1317.explorer-testnet.me/cosmos/tx/v1beta1/txs/DB7E32A7F6121767CAFA6D978D2274881F0A1C3172FF26E56DC76A0F91272CE7) |
+| Failed pay attempt: out of gas (`code 11`), retried by the agent and paid (block 5933048) | `F6EB53544B3F085DDC4C99C2C50F54FC600E1DD1B9F81FE3B17B469F1AC875CC` | [tx](https://beta-hub-1317.explorer-testnet.me/cosmos/tx/v1beta1/txs/F6EB53544B3F085DDC4C99C2C50F54FC600E1DD1B9F81FE3B17B469F1AC875CC) |
+| Rejected pay tx | none on the live chain. A payment the permission or the approval does not allow is refused by the gateway before anything is sent and is recorded as a `gateway.block` record; the live log has none yet, and the red-team suite covers them | [Ledger, Blocked filter](https://glassbox.hivepoddigitalsolutions.tech/explorer) |
+| Anchor txs | 214 checkpoints anchored so far, one every few minutes; the newest when this was written: `E7944FC77F082E5340701899A6DF08D3D4175D14A059050F8E723AF0F945D265` (block 5945632, an `anchor` call on the anchor contract) | [tx](https://beta-hub-1317.explorer-testnet.me/cosmos/tx/v1beta1/txs/E7944FC77F082E5340701899A6DF08D3D4175D14A059050F8E723AF0F945D265) |
 
 ## Licence
 

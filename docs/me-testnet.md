@@ -2,11 +2,26 @@
 
 A runbook for the **owner**, with the owner's own funded testnet account.
 
-**No one has run this against the live chain.** The author had no funded account and sent nothing to any
-public node. What has been exercised is the tooling against (a) a fake REST node (`lib/chain/chaintest`) and
-(b) an in-process chain built from the Hub's own software versions (`lib/chain/chainsim`, see "What was and
-was not verified"). Treat the first live deployment as the real test, start with `dry-run`, and expect to
-adjust gas.
+**Status (2026-12-20): this has been run on the live testnet.** The four contracts (anchor, delegations, stablecoin,
+treasury) are deployed on `mechain_400-1` and in use; the addresses and the transactions that show it working are
+in the README's [Run records](../README.md#run-records), and the steps that were run are in
+[stablecoin-testnet-runbook.md](stablecoin-testnet-runbook.md). The rest of this page was written before that run
+and is kept as the reference for the tooling; "What was and was not verified" below says what each test covered.
+
+What the live run found that the in-process chain did not:
+
+- **Gas.** A payout from a token treasury (the treasury makes a token transfer) used 400,256 gas, just over the 400,000
+  limit this page recommends, and the first attempt failed out of gas (`code 11`). A live deployment that pays a token
+  should use `ME_GAS_LIMIT=600000` with `ME_FEE_AMOUNT=15000` (the node's minimum gas price is 0.02 umec per gas).
+- **Fee grants work.** A donor wallet holding no `umec` gave tUSD to the treasury; the reserve wallet paid the fee.
+- **ME ID is per network.** An ME ID created in ME Pass on mainnet is unknown to the testnet's registry, so the testnet
+  lookup answers "no ME ID" for it.
+- **The testnet node is uneven.** It answers one request and times out the next; reads are retried (`retryRead`).
+- **Anchoring runs on chain**: 214 checkpoints anchored so far, each an `anchor` call on the anchor contract.
+
+Still untested live: the contract admin controls. This deployment's treasury was deployed with no admin or pausers, so pause,
+sweep, cap changes and the multisig handover were not exercised on it (an earlier deployment did exercise some of them).
+So is every item in [verify-checklist.md](verify-checklist.md) that the README run records do not cover.
 
 ## Chain facts
 

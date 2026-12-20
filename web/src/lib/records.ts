@@ -36,12 +36,24 @@ export function describeRecord(r: LogRecord): RecordSummary {
       return { title: `Log anchored on ${chain}`, detail: `${b.log_size} records, tx ${b.tx_hash}` };
     case "treasury.admin":
       return describeTreasuryAdmin(b);
+    case "appeal.opened":
+      return { title: "Decision appealed", detail: `Case ${b.case_id} was appealed${b.reason_code ? `: the decision was ${String(b.reason_code).replace(/_/g, " ")}` : ""}` };
+    case "appeal.resolved":
+      return {
+        title: b.outcome === "overturned" ? "Appeal upheld: decision overturned" : "Appeal reviewed: decision stands",
+        detail: `A ${String(b.reviewer_role ?? "staff").replace(/_/g, " ")} reviewed ${b.case_id}`,
+        amount: b.outcome === "overturned" && b.amount ? formatUsd(Number(b.amount)) : undefined,
+      };
+    case "model.manifest":
+      return { title: `Model registered: ${b.model}`, detail: `Digest ${String(b.model_digest ?? "").slice(0, 19)}, licence ${b.license}` };
+    case "inference.receipt":
+      return { title: "Model inference receipt", detail: `${b.model ?? "A model"} ran for ${r.subject}` };
     default:
       return { title: r.type, detail: r.subject };
   }
 }
 
-const CONTRACT_LABEL: Record<string, string> = { treasury: "Treasury", anchor: "Anchor", delegations: "Delegations" };
+const CONTRACT_LABEL: Record<string, string> = { treasury: "Treasury", anchor: "Anchor", delegations: "Delegations", stablecoin: "Stablecoin", multisig: "Admin multisig" };
 
 function attr(b: Record<string, any>, key: string): string | undefined {
   const list = Array.isArray(b.attributes) ? b.attributes : [];

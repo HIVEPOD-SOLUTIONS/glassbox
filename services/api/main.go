@@ -296,6 +296,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /v1/programs", h(a.programs))
 	mux.HandleFunc("GET /v1/rules", h(a.listRules))
 	mux.HandleFunc("GET /v1/treasury", h(a.treasury))
+	mux.HandleFunc("GET /v1/network", h(a.networkInfo))
 	mux.HandleFunc("GET /v1/me-id/{address}", h(a.meIDStatus))
 	mux.HandleFunc("GET /track/{token}", h(a.track))
 	mux.HandleFunc("POST /v1/donations", a.donationGate(h(a.createDonation)))

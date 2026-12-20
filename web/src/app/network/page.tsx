@@ -1,5 +1,5 @@
 // Network health: the log, its signer, its anchors and the services around it, measured now.
-import { API_BASE, LOG_BASE, getCheckpoint, recentEntries } from "@/lib/api";
+import { API_BASE, LOG_BASE, getCheckpoint, getNetwork, recentEntries } from "@/lib/api";
 import { CheckIcon, ClockIcon, BlockIcon } from "@/components/icons";
 import { formatTs } from "@/lib/format";
 import { LogAudit } from "@/components/log-audit";
@@ -16,19 +16,31 @@ async function up(url: string) {
 
 export default async function NetworkPage() {
   const gateway = process.env.GATEWAY_URL ?? "http://localhost:8082";
-  const [cp, anchors, logUp, apiUp, gwUp] = await Promise.all([
+  const [cp, anchors, logUp, apiUp, gwUp, net, lastPayout] = await Promise.all([
     getCheckpoint(),
     recentEntries(50, "checkpoint.anchor"),
     up(`${LOG_BASE}/healthz`),
     up(`${API_BASE}/healthz`),
     up(`${gateway}/healthz`),
+    getNetwork(),
+    recentEntries(1, "payout.sent"),
   ]);
+  const chain = net?.chain ?? null;
+  const blockAge = chain?.block_time ? Math.max(0, Math.round((Date.now() - Date.parse(chain.block_time)) / 1000)) : null;
+  const payout = lastPayout?.entries[0];
   const last = anchors?.entries[0];
   const lag = cp && last ? cp.size - Number(last.record.body.log_size) : null;
   const rows = [
     { name: "Transparency log", detail: cp ? `${cp.size} records, signer ${cp.signer.slice(0, 22)}…` : "", ok: logUp },
     { name: "Case API and rules engine", detail: "", ok: apiUp },
     { name: "Tool gateway", detail: "", ok: gwUp },
+    ...(chain
+      ? [{
+          name: "Meta Earth chain",
+          detail: chain.reachable ? `${chain.chain_id}, block ${chain.height}${blockAge !== null ? `, ${blockAge} s old` : ""}` : `${chain.chain_id}: the node did not answer`,
+          ok: chain.reachable,
+        }]
+      : []),
   ];
 
   return (
@@ -55,6 +67,39 @@ export default async function NetworkPage() {
           ))}
         </ul>
       </section>
+
+      {chain ? (
+        <section className="panel stack-12" aria-labelledby="contracts">
+          <h2 id="contracts" className="section-heading">Contracts on {chain.chain_id}</h2>
+          <p className="small">
+            Money is held and paid by these contracts, not by the website. Each address is public: open one to read it straight from the chain&apos;s own node.
+            Payouts go through the {net?.payout_rail === "me" ? "treasury contract" : `${net?.payout_rail} rail`}
+            {payout ? `; the last payment was recorded ${formatTs(payout.record.ts)}.` : "; no payment has been recorded yet."}
+          </p>
+          <ul className="rows">
+            {chain.contracts.map((c) => (
+              <li key={c.address} className="row">
+                <div className="row-main">
+                  <p className="row-title">{c.role}</p>
+                  <p className="caption mono" style={{ overflowWrap: "anywhere" }}>{c.address}</p>
+                </div>
+                <a className="text-action" href={`${chain.rest_url.replace(/\/$/, "")}/cosmwasm/wasm/v1/contract/${c.address}`} target="_blank" rel="noreferrer">
+                  Read it on the chain
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : (
+        <section className="panel stack-8">
+          <h2 className="section-heading">Chain</h2>
+          <p className="small">
+            {net
+              ? "No chain is configured on this deployment: payouts and anchors are simulated."
+              : "The case API did not answer with its network details just now, so the chain and its contracts are not shown. Try again in a moment."}
+          </p>
+        </section>
+      )}
 
       <section className="panel stack-12" aria-labelledby="anchor">
         <h2 id="anchor" className="section-heading">Anchoring</h2>

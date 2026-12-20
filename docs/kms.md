@@ -686,7 +686,7 @@ implemented: the vault holds a single key.
 - Secrets Manager: the Go adapter was checked against a local HTTP stand-in (request and response shape of
   `GetSecretValue`), not against AWS; rotation behaviour (the AWSCURRENT stage, the refresh timings above) was tested with an
   in-memory fake. The Python KMS and Secrets Manager adapters were tested with boto3-shaped stubs; boto3 was not installed or called.
-- The live ME ID query was made once, by hand and read-only, to learn the response shape; the API code was never run against a real node.
+- The API's ME ID lookup now runs against the live testnet node (the Apply page shows its answer). It was first made once, by hand and read-only, to learn the response shape; the rest of this list is unchanged.
 - The interop module (`lib/chain/interop`, the official Cosmos SDK types) was not run: the transaction
   encoder did not change. KMS transactions were checked with the in-process node's independent verifier
   (64 bytes, scalars in range, low-S, valid for the account's public key).
