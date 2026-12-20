@@ -1,0 +1,24 @@
+{
+  "rule_id": "deroyale-emergency",
+  "version": 1,
+  "description": "De' Royale Co-operative Multipurpose Society: emergency support for members in good standing",
+  "facts_schema": "specs/facts/coop-emergency-v1.json",
+  "eligible": "facts.months_as_member >= 6 && facts.missed_contributions <= 1 && facts.times_supported_last_6_months < 1 && facts.emergency_cost_usd > 0.0",
+  "amount": "facts.emergency_cost_usd < 30.0 ? facts.emergency_cost_usd : 30.0",
+  "reasons": {
+    "new_member": "facts.months_as_member < 6",
+    "contributions_behind": "facts.missed_contributions > 1",
+    "recently_supported": "!(facts.times_supported_last_6_months < 1)",
+    "no_cost": "!(facts.emergency_cost_usd > 0.0)"
+  },
+  "reason_texts": {
+    "eligible": "You are a member in good standing, so the cooperative's published rule pays toward your emergency.",
+    "new_member": "Members can get emergency support after 6 months in the cooperative.",
+    "contributions_behind": "Emergency support needs your contributions to be up to date: no more than 1 missed in the last 6 months.",
+    "recently_supported": "Each member can get emergency support once every 6 months.",
+    "no_cost": "Please give the cost of the emergency."
+  },
+  "human_review_above_usd": 20,
+  "max_award_usd": 30,
+  "effective_from": "2026-12-20T00:00:00Z"
+}
