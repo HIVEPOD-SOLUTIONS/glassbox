@@ -2,6 +2,8 @@
 
 A donor can keep a private account. A passkey signs them in, the service makes a wallet for them, and one passkey approval pays a programme from it. Nothing in an account reaches the public log: a gift records the programme, amount and time, and is tied to an account only in the private database.
 
+![The Donate page: give from a wallet, or sign in or create an account](screenshots/donate.png)
+
 Off unless `DONOR_ACCOUNTS=1`. Anyone can still give without an account (a pasted transaction hash, a one-time deposit address, a card payment where one is set up).
 
 ## What a donor sees

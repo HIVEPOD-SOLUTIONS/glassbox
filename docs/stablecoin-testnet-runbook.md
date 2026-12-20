@@ -117,6 +117,11 @@ deposits are checked against the new treasury's token. Donor wallets made earlie
 What to watch: `docker compose logs api | grep "fee sponsor"` (anything printed is a sponsorship that was refused or failed, with why), and the `donor_fee_sponsorships` table
 (one row per grant or drip, `status = done`).
 
+After the gift and the payout the public pages show them: the Ledger lists the records (the Money filter has the gift and the payout), and the Network page shows the chain,
+the four contracts and the newest anchor, each anchor checked against the chain in your browser.
+
+![The Ledger](screenshots/ledger.png)
+
 ## 7. The payout agent
 
 The gateway pays only when a payout agent asks it to, so the server runs one (`payout-agent` in `deploy/docker-compose.cd.yml`, image `glassbox-agent`, built from `agents/Dockerfile`).

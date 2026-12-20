@@ -8,6 +8,10 @@ in the README's [Run records](../README.md#run-records), and the steps that were
 [stablecoin-testnet-runbook.md](stablecoin-testnet-runbook.md). The rest of this page was written before that run
 and is kept as the reference for the tooling; "What was and was not verified" below says what each test covered.
 
+What a healthy deployment looks like: the Network page reads the chain and the contracts live, and checks each anchor against the chain's own record in your browser.
+
+![The Network page of the live deployment](screenshots/network.png)
+
 What the live run found that the in-process chain did not:
 
 - **Gas.** A payout from a token treasury (the treasury makes a token transfer) used 400,256 gas, just over the 400,000
