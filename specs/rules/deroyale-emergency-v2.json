@@ -1,0 +1,17 @@
+{
+  "rule_id": "deroyale-emergency",
+  "version": 2,
+  "description": "De' Royale Co-operative Multipurpose Society: emergency support. Closed. Version 1 used placeholder terms that are not in the society's rules. Members should apply under De' Royale member loans (deroyale-loan).",
+  "facts_schema": "specs/facts/coop-emergency-v1.json",
+  "eligible": "false",
+  "amount": "0.0",
+  "reasons": {
+    "closed": "true"
+  },
+  "reason_texts": {
+    "closed": "This programme has closed. De' Royale members can apply under De' Royale member loans instead."
+  },
+  "human_review_above_usd": 0,
+  "max_award_usd": 1,
+  "effective_from": "2026-12-20T00:00:00Z"
+}

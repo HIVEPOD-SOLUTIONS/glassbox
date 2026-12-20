@@ -73,3 +73,22 @@ func TestCoopLoanRule(t *testing.T) {
 		t.Fatal("has_shares_account must be 0 or 1")
 	}
 }
+
+// Version 2 of the emergency rule closes that programme: every application is refused with a pointer to the loans.
+func TestCoopEmergencyClosed(t *testing.T) {
+	raw, err := os.ReadFile("../../specs/rules/deroyale-emergency-v2.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := ParseRule(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.Evaluate(map[string]any{"months_as_member": 24.0, "missed_contributions": 0.0, "times_supported_last_6_months": 0.0, "emergency_cost_usd": 15.0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Outcome != "denied" || out.ReasonCode != "closed" || !strings.Contains(out.ReasonText, "member loans") {
+		t.Fatalf("got %+v", out)
+	}
+}
