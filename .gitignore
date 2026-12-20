@@ -68,3 +68,7 @@ web/playwright-report/
 # Personal notes and grant planning: never committed
 private/
 Glassbox-GSMA-Innovation-Fund-notes.pdf
+
+# Private business documents (kept locally, never committed)
+/*.pdf
+/*.docx
