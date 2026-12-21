@@ -187,3 +187,27 @@ func TestAStablecoinTreasuryNeedsAFeeCoinConfigured(t *testing.T) {
 		t.Fatalf("a payment began with no fee coin configured: %d %v", code, out)
 	}
 }
+
+// The public treasury totals come from the charity's records; what the contract holds is read from the chain and shown beside them, so a
+// reader can see the two side by side.
+func TestTheTreasuryShowsWhatTheContractHoldsBesideTheRecords(t *testing.T) {
+	e, node, _, _ := tokenDonor(t)
+	node.creditToken(testTreasury, 4_000_000)
+	code, out := e.call("GET", "/v1/treasury", nil, nil)
+	if code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	oc, _ := out["on_chain"].(map[string]any)
+	if oc == nil || oc["asset"] != "tUSD" || oc["units"] != "4000000" || oc["balance"] != 4.0 || oc["contract"] != testTreasury {
+		t.Fatalf("on_chain %v", out["on_chain"])
+	}
+	if _, ok := out["donated"]; !ok {
+		t.Fatalf("the records' totals are gone: %v", out)
+	}
+	// With no chain to ask, the records are shown alone.
+	e.app.chainVerify = nil
+	_, out = e.call("GET", "/v1/treasury", nil, nil)
+	if out["on_chain"] != nil {
+		t.Fatalf("on_chain without a chain: %v", out["on_chain"])
+	}
+}

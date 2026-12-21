@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/big"
 	"net/http"
 	"os"
 	"regexp"
@@ -308,8 +309,36 @@ func (a *App) treasury(w http.ResponseWriter, r *http.Request) error {
 		out = append(out, *p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	lib.WriteJSON(w, http.StatusOK, map[string]any{"donated": total.Donated, "paid_out": total.PaidOut, "balance": total.Donated - total.PaidOut, "programs": out})
+	// "donated", "paid_out" and "balance" come from this charity's own records. "on_chain" is what the treasury contract holds right now, read
+	// from the chain, so the two can be compared: gifts made in other ways (a card, a simulated rail) are in the records but not in the contract.
+	lib.WriteJSON(w, http.StatusOK, map[string]any{"donated": total.Donated, "paid_out": total.PaidOut, "balance": total.Donated - total.PaidOut, "programs": out, "on_chain": a.onChainBalance(r.Context())})
 	return nil
+}
+
+// onChainBalance is what the treasury contract holds, in its own asset, or nil when the API has no chain to ask or the chain does not answer
+// (the records are then shown alone; a slow chain must not take the page down).
+func (a *App) onChainBalance(ctx context.Context) map[string]any {
+	v := a.chainVerify
+	if v == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cfg, err := v.config(ctx)
+	if err != nil {
+		return nil
+	}
+	units, err := v.assetBalance(ctx, cfg, v.contract)
+	if err != nil {
+		return nil
+	}
+	perCent, ok := new(big.Int).SetString(cfg.UnitsPerCent, 10)
+	if !ok || perCent.Sign() == 0 {
+		return nil
+	}
+	cents := new(big.Int).Div(units, perCent)
+	usd, _ := new(big.Float).Quo(new(big.Float).SetInt(cents), big.NewFloat(100)).Float64()
+	return map[string]any{"asset": cfg.Denom, "contract": v.contract, "units": units.String(), "balance": usd}
 }
 
 func (a *App) programs(w http.ResponseWriter, r *http.Request) error {

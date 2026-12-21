@@ -92,7 +92,7 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
   return (
     <main className="col-wide stack-24">
       <section className="col" style={{ padding: 0 }}>
-        <HeroAmount value={treasury?.balance ?? 0} label="Treasury balance" />
+        <HeroAmount value={treasury?.balance ?? 0} label="Balance in the records" />
         <div className="actions" style={{ marginTop: -8 }}>
           <div className="panel" style={{ padding: 16 }}>
             <p className="label">Donated</p>
@@ -102,7 +102,18 @@ function Dashboard({ staff, signOut }: { staff: StaffMember; signOut: () => void
             <p className="label">Paid out</p>
             <p className="row-value" style={{ textAlign: "left", fontSize: 20 }}>{formatUsd(treasury?.paid_out ?? 0)}</p>
           </div>
+          {treasury?.on_chain && (
+            <div className="panel" style={{ padding: 16 }}>
+              <p className="label">Held on chain ({treasury.on_chain.asset})</p>
+              <p className="row-value" style={{ textAlign: "left", fontSize: 20 }}>{formatUsd(treasury.on_chain.balance)}</p>
+            </div>
+          )}
         </div>
+        {treasury?.on_chain && (
+          <p className="caption" style={{ marginTop: 8 }}>
+            The records count every gift, including ones made outside the chain. The treasury contract holds only what was given or paid on chain.
+          </p>
+        )}
       </section>
 
       <p className="small" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>

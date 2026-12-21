@@ -131,6 +131,8 @@ export type Treasury = {
   paid_out: number;
   balance: number;
   programs: { id: string; donated: number; paid_out: number; balance: number }[];
+  /** What the treasury contract holds right now, read from the chain. Absent when the chain cannot be asked. */
+  on_chain?: { asset: string; contract: string; units: string; balance: number } | null;
 };
 /** The JSON Schema subset fact schemas use (specs/facts/*.json). */
 export type FactSchema = {
