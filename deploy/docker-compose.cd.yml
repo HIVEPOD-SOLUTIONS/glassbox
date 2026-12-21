@@ -41,6 +41,7 @@ services:
       GLASSBOX_KEY_PROVIDER: ${GLASSBOX_KEY_PROVIDER:-}
       GLASSBOX_INFERENCE_KMS_KEY: ${GLASSBOX_INFERENCE_KMS_KEY:-}
       AWS_REGION: ${AWS_REGION:-}
+      AWS_DEFAULT_REGION: ${AWS_REGION:-}   # boto3 (Python) reads this one; the Go services read AWS_REGION
     depends_on: [log, api]
 
   # Pays signed approvals from the treasury through the gateway. It gets only its two bearer tokens, not .env.vm: no

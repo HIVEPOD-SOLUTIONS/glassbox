@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, suggestFacts } from "./api";
-import { applySuggestions, type FactField } from "./fact-fields";
+import { applySuggestions, readerFits, type FactField } from "./fact-fields";
 
 const field = (key: string, integer = false): FactField => ({ key, label: key, hint: "", integer, required: true });
 const fields = [field("monthly_income_usd"), field("arrears_months", true), field("arrears_usd"), field("household_size", true)];
@@ -89,5 +89,14 @@ describe("applySuggestions after the applicant changed their words", () => {
     const again = applySuggestions(afterFirst.values, {}, f, { facts: first, keys: afterFirst.suggested });
     expect(again.values.arrears_months).toBe("");
     expect(again.suggested).toEqual([]);
+  });
+});
+
+describe("readerFits", () => {
+  it("is true for a programme that asks for any of the facts the reader reads, and false for one that asks for others", () => {
+    expect(readerFits(fields)).toBe(true);
+    expect(readerFits([field("household_size", true), field("weeks_saved", true)])).toBe(true);
+    expect(readerFits([field("weeks_saved", true), field("has_shares_account", true), field("guarantor_form_done", true)])).toBe(false);
+    expect(readerFits([])).toBe(false);
   });
 });

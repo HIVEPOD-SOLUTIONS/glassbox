@@ -72,6 +72,17 @@ export function readAnswer(f: FactField, raw: string): { error?: string; value?:
   return { value: n };
 }
 
+/** The facts the message reader knows how to read (the rent programme's). */
+export const READER_FACT_KEYS = ["monthly_income_usd", "arrears_months", "arrears_usd", "household_size"] as const;
+
+/**
+ * Whether the message reader can help with a programme: only when the programme asks for at least one of the facts it reads. A different programme (a
+ * savings loan, say) asks for other facts, so the reader is not called and the applicant fills the form in as before.
+ */
+export function readerFits(fields: FactField[]): boolean {
+  return fields.some((f) => (READER_FACT_KEYS as readonly string[]).includes(f.key));
+}
+
 /**
  * Puts the numbers a reader found into the fields the page shows. Anything the applicant has already typed stays as it is,
  * and keys that are not one of the page's fields are dropped, so a reader can never add a fact the programme does not ask for.

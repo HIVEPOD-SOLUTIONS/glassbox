@@ -21,6 +21,8 @@ import threading
 import time
 from typing import Callable, Mapping, Protocol
 
+from .awsregion import aws_region
+
 ENV_PROVIDER = "GLASSBOX_SECRETS_PROVIDER"
 PROVIDER_LOCAL = "local"
 PROVIDER_AWS = "aws-secretsmanager"
@@ -47,9 +49,12 @@ class Boto3SecretsClient:
                 from botocore.config import Config
             except ImportError as e:  # pragma: no cover
                 raise SecretsError(f'{ENV_PROVIDER}={PROVIDER_AWS} needs boto3: pip install "glassbox-provenance[aws]"') from e
-            client = boto3.client("secretsmanager", config=Config(connect_timeout=5, read_timeout=10, retries={"max_attempts": 3}))
+            try:
+                client = boto3.client("secretsmanager", region_name=aws_region(), config=Config(connect_timeout=5, read_timeout=10, retries={"max_attempts": 3}))
+            except Exception as e:  # botocore's NoRegionError and friends, raised when the client is made
+                raise SecretsError(f"could not create the Secrets Manager client: {e}. Set AWS_REGION (or AWS_DEFAULT_REGION)") from e
             if not client.meta.region_name:
-                raise SecretsError("AWS region is not set: set AWS_REGION")
+                raise SecretsError("AWS region is not set: set AWS_REGION (or AWS_DEFAULT_REGION)")
         self._c = client
 
     def get_secret_string(self, secret_id: str) -> str:

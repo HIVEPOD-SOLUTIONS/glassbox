@@ -14,7 +14,7 @@ import { EvidenceUpload } from "@/components/evidence-upload";
 import { ApplicantNotifySettings } from "@/components/notify-settings";
 import { RuleAudit } from "@/components/rule-audit";
 import { MeIdStatusLine, WalletHelp } from "./me-wallet";
-import { applySuggestions, clearPrefill, loadPrefill, programFields, readAnswer, ruleFor, type FactField } from "@/lib/fact-fields";
+import { applySuggestions, clearPrefill, loadPrefill, programFields, readAnswer, readerFits, ruleFor, type FactField } from "@/lib/fact-fields";
 
 type Step = "describe" | "confirm" | "result";
 
@@ -91,7 +91,7 @@ export default function ApplyPage() {
     setContactErrors(next);
     if (Object.keys(next).length) return;
     const text = story.trim();
-    if (!intake || text === "") {
+    if (!intake || text === "" || !readerFits(fields)) {
       setReadState("");
       setSuggested([]);
       return setStep("confirm");

@@ -24,6 +24,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
+from .awsregion import aws_region
+
 ENV_PROVIDER = "GLASSBOX_KEY_PROVIDER"
 PROVIDER_LOCAL = "local"
 PROVIDER_AWS_KMS = "aws-kms"
@@ -67,9 +69,12 @@ class Boto3KmsClient:
                 raise KmsError(
                     f'{ENV_PROVIDER}={PROVIDER_AWS_KMS} needs boto3: pip install "glassbox-provenance[aws]"'
                 ) from e
-            client = boto3.client("kms", config=Config(connect_timeout=5, read_timeout=10, retries={"max_attempts": 3}))
+            try:
+                client = boto3.client("kms", region_name=aws_region(), config=Config(connect_timeout=5, read_timeout=10, retries={"max_attempts": 3}))
+            except Exception as e:  # botocore's NoRegionError and friends, raised when the client is made
+                raise KmsError(f"could not create the KMS client: {e}. Set AWS_REGION (or AWS_DEFAULT_REGION)") from e
             if not client.meta.region_name:
-                raise KmsError("AWS region is not set: set AWS_REGION")
+                raise KmsError("AWS region is not set: set AWS_REGION (or AWS_DEFAULT_REGION)")
         self._c = client
 
     def sign(self, key_id: str, message: bytes) -> bytes:
