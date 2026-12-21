@@ -14,6 +14,7 @@ import { EvidenceUpload } from "@/components/evidence-upload";
 import { ApplicantNotifySettings } from "@/components/notify-settings";
 import { RuleAudit } from "@/components/rule-audit";
 import { MeIdStatusLine, WalletHelp } from "./me-wallet";
+import { programDetail, programLabel } from "@/lib/program-label";
 import { applySuggestions, clearPrefill, loadPrefill, programFields, readAnswer, readerFits, ruleFor, type FactField } from "@/lib/fact-fields";
 
 type Step = "describe" | "confirm" | "result";
@@ -187,7 +188,13 @@ export default function ApplyPage() {
       {step === "describe" && (
         <section className="stack-16 fade-in">
           <div className="stack-8">
-            <h1 className="page-heading">{program?.description || "Apply for support"}</h1>
+            <h1 className="page-heading">{program ? programLabel(program) : "Apply for support"}</h1>
+            {program && programDetail(program) !== "" && (
+              <details>
+                <summary className="text-action">About this programme</summary>
+                <p className="small" style={{ marginTop: 8 }}>{programDetail(program)}</p>
+              </details>
+            )}
             <p className="support">Tell us what is happening. You will check every detail before anything is decided.</p>
           </div>
           {programs && programs.length > 1 && (
@@ -196,7 +203,7 @@ export default function ApplyPage() {
               <div className="segments" role="group" aria-label="Choose a programme">
                 {programs.map((p) => (
                   <button key={p.id} type="button" className="segment" aria-pressed={program?.id === p.id} onClick={() => setProgram(p)}>
-                    {p.description || p.id}
+                    {programLabel(p)}
                   </button>
                 ))}
               </div>

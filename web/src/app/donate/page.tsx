@@ -2,6 +2,7 @@
 
 // Donor flow: choose a programme (by rule, not by story) and an amount, then get a tracking link.
 // Payment is not connected yet: the gift is recorded on the log as reported, and no money is charged.
+import { programDetail, programLabel } from "@/lib/program-label";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getPrograms, send, type Program } from "@/lib/api";
@@ -90,8 +91,14 @@ export default function DonatePage() {
               />
               <span>
                 <span className="row-title" style={{ display: "block" }}>
-                  {p.description}
+                  {programLabel(p)}
                 </span>
+                {programDetail(p) !== "" && (
+                  <details style={{ display: "block" }}>
+                    <summary className="caption text-action">About this programme</summary>
+                    <span className="small" style={{ display: "block", marginTop: 8 }}>{programDetail(p)}</span>
+                  </details>
+                )}
                 <span className="small" style={{ display: "block" }}>
                   Payments above ${p.human_review_above_usd} are checked by a named staff member.
                 </span>

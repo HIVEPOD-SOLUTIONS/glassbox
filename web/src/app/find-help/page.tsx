@@ -3,6 +3,7 @@
 // Find help: every programme open now, and a check of which ones are likely to fit, worked out in this
 // browser from each programme's published rule. Answers are not sent anywhere until the person
 // chooses to apply. Discovery only goes one way: people find programmes, nobody can browse people.
+import { programDetail, programLabel } from "@/lib/program-label";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { getPrograms, getRules, type Program, type PublishedRule } from "@/lib/api";
@@ -154,7 +155,13 @@ export default function FindHelpPage() {
               return (
                 <article key={program.id} className="panel stack-12">
                   <div className="stack-8">
-                    <h3 className="row-title">{program.description || program.id}</h3>
+                    <h3 className="row-title">{programLabel(program)}</h3>
+                    {programDetail(program) !== "" && (
+                      <details>
+                        <summary className="caption text-action">About this programme</summary>
+                        <p className="small" style={{ marginTop: 8 }}>{programDetail(program)}</p>
+                      </details>
+                    )}
                     <p className="caption">
                       Decided by {rule ? `${rule.rule_id} v${rule.version}, signed by ${rule.approved_by || "the programme lead"}` : program.rule}.
                       {" "}A staff member checks awards over {formatUsd(program.human_review_above_usd)}.
