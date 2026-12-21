@@ -16,12 +16,32 @@ services:
   api:
     <<: *service
     image: ${IMAGE_PREFIX}/glassbox-api:${TAG:-latest}
+    # Where the Apply page's message reader lives (the intake service below). It is optional: if it is down the page asks for the numbers directly.
+    environment: { INTAKE_URL: "http://intake:8090" }
     depends_on: [log]
 
   gateway:
     <<: *service
     image: ${IMAGE_PREFIX}/glassbox-gateway:${TAG:-latest}
     depends_on: [log]
+
+  # The message reader behind the Apply page (docs/intake.md). It runs the built-in rule-based reader, so what an applicant writes is read inside this container and goes
+  # nowhere else, and it is reachable only from inside the compose network (Caddy has no route to it). INTAKE_RECEIPTS=on (in .env.vm) makes every read leave a
+  # signed receipt on the public log; it then needs the signing key below.
+  intake:
+    image: ${IMAGE_PREFIX}/glassbox-agent:${TAG:-latest}
+    restart: unless-stopped
+    entrypoint: ["python", "-m", "glassbox_agents.intake_service"]
+    environment:
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?INTERNAL_TOKEN is not set in .env.vm}
+      INTAKE_READER: builtin
+      INTAKE_RECEIPTS: ${INTAKE_RECEIPTS:-off}
+      LOG_URL: http://log:8081
+      API_URL: http://api:8080
+      GLASSBOX_KEY_PROVIDER: ${GLASSBOX_KEY_PROVIDER:-}
+      GLASSBOX_INFERENCE_KMS_KEY: ${GLASSBOX_INFERENCE_KMS_KEY:-}
+      AWS_REGION: ${AWS_REGION:-}
+    depends_on: [log, api]
 
   # Pays signed approvals from the treasury through the gateway. It gets only its two bearer tokens, not .env.vm: no
   # database URL, no internal token. Both are Biscuit tokens from POST /v1/delegations (see docs/stablecoin-testnet-runbook.md).

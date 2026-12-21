@@ -1,4 +1,5 @@
 // Model chain of custody and inference receipts, read from model.manifest and inference.receipt log records.
+import { BUILTIN_READER_DIGEST } from "@/lib/builtin-reader";
 import Link from "next/link";
 import { allEntries } from "@/lib/api";
 import { modelFigures } from "@/lib/stats";
@@ -72,9 +73,19 @@ export default async function ModelsPage() {
 
       {unknown.map(([digest, u]) => (
         <section key={digest} className="panel stack-8">
-          <h2 className="section-heading">{digest === `sha256:${"0".repeat(64)}` ? "Unrecorded model" : "Model with no manifest on the log"}</h2>
+          <h2 className="section-heading">
+            {digest === BUILTIN_READER_DIGEST ? "Built-in message reader (rules, not a model)" : digest === `sha256:${"0".repeat(64)}` ? "Unrecorded model" : "Model with no manifest on the log"}
+          </h2>
           <p className="mono">{digest}</p>
-          <p className="small num">{u.count} receipt(s), mode {[...u.modes].join(", ")}. Nobody has published a manifest for this digest, so its origin cannot be checked. A rule-based extractor with no weights also appears here.</p>
+          {digest === BUILTIN_READER_DIGEST ? (
+            <p className="small num">
+              {u.count} receipt(s), mode {[...u.modes].join(", ")}. This is the reader behind the Apply page: a fixed set of rules in the open source code that finds numbers such as
+              &quot;two months behind&quot; in what an applicant writes. It has no model weights, so there is nothing to put in a manifest, and the applicant&apos;s words are read on the
+              charity&apos;s own server and never sent anywhere. Each receipt holds hashes only, never the text. The applicant checks every number it finds before anything is decided.
+            </p>
+          ) : (
+            <p className="small num">{u.count} receipt(s), mode {[...u.modes].join(", ")}. Nobody has published a manifest for this digest, so its origin cannot be checked.</p>
+          )}
           {!root.error && [...u.modes].some((m) => m === "aws-nitro") && (
             <AttestationCheck receipts={receiptsFor(digest)} manifests={manifests} testRootPem={root.pem} />
           )}

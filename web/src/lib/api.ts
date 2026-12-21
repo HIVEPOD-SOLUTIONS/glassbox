@@ -213,7 +213,7 @@ export type Tracking = {
   anchor: LogEntry | null;
   approvals?: SignedApproval[];
 };
-export type Charity = { id: string; name: string; root_did: string; rules_did: string; api_did: string; chain_payouts?: boolean; /** Parts of this deployment that are still simulated; empty means none. Absent from an older API. */ simulated?: string[] };
+export type Charity = { id: string; name: string; root_did: string; rules_did: string; api_did: string; chain_payouts?: boolean; /** The message reader is set up, so the Apply page may offer to pre-fill facts. */ intake?: boolean; /** Parts of this deployment that are still simulated; empty means none. Absent from an older API. */ simulated?: string[] };
 export type ConsistencyProof = { from: number; to: number; from_root: string; to_root: string; proof: string[] };
 
 export const getTreasury = () => get<Treasury>(API_BASE, "/v1/treasury");
@@ -221,6 +221,9 @@ export const getPrograms = () => get<Program[]>(API_BASE, "/v1/programs");
 export const getRules = () => get<PublishedRule[]>(API_BASE, "/v1/rules");
 export const getTracking = (token: string) => get<Tracking>(API_BASE, `/track/${encodeURIComponent(token)}`);
 export const getCharity = () => get<Charity>(API_BASE, "/v1/charity");
+/** What the reader found in an applicant's own words (POST /v1/intake/suggest). `facts` holds only what it found; `missing` is the rest. */
+export type IntakeSuggestion = { facts: Record<string, number>; missing: string[]; reader: string };
+export const suggestFacts = (text: string) => send<IntakeSuggestion>("/v1/intake/suggest", { text });
 export const getCheckpoint = () => get<Checkpoint>(LOG_BASE, "/checkpoint");
 
 /** What this deployment runs on (GET /v1/network): the chain, its contracts and a live read of its latest block. `chain` is null when none is configured. */

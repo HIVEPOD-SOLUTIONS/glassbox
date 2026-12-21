@@ -72,6 +72,38 @@ export function readAnswer(f: FactField, raw: string): { error?: string; value?:
   return { value: n };
 }
 
+/**
+ * Puts the numbers a reader found into the fields the page shows. Anything the applicant has already typed stays as it is,
+ * and keys that are not one of the page's fields are dropped, so a reader can never add a fact the programme does not ask for.
+ */
+export function applySuggestions(
+  current: Record<string, string>,
+  facts: Record<string, number>,
+  fields: FactField[],
+  /**
+   * An earlier reading of different words, when there was one. A number that came from it and is still exactly as it was read has not been touched by the
+   * applicant, so it is cleared and read again; one they edited, or typed themselves, is kept.
+   */
+  previous?: { facts: Record<string, number> | null; keys: string[] },
+): { values: Record<string, string>; suggested: string[] } {
+  const values = { ...current };
+  const suggested: string[] = [];
+  const kept: string[] = [];
+  for (const k of previous?.keys ?? []) {
+    const was = previous?.facts?.[k];
+    if (typeof was === "number" && values[k] === String(was)) values[k] = "";
+    else if ((values[k] ?? "").trim() !== "") kept.push(k); // edited by the applicant: still theirs, and still marked as started from the message
+  }
+  for (const f of fields) {
+    const n = Object.prototype.hasOwnProperty.call(facts, f.key) ? facts[f.key] : undefined;
+    if (typeof n !== "number" || !Number.isFinite(n)) continue;
+    if ((values[f.key] ?? "").trim() !== "") continue;
+    values[f.key] = String(n);
+    suggested.push(f.key);
+  }
+  return { values, suggested: [...suggested, ...kept.filter((k) => !suggested.includes(k))] };
+}
+
 const PREFILL_KEY = "glassbox.findhelp.answers";
 
 export function savePrefill(answers: Record<string, string>) {

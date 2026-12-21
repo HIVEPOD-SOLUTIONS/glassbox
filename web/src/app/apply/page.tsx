@@ -1,11 +1,11 @@
 "use client";
 
 // Recipient flow: describe situation -> confirm facts -> see what the published rule says.
-// The intake agent is not connected yet, so facts are entered directly in step 2.
+// When the message reader is on, step 2 starts pre-filled from what was written; otherwise facts are entered directly.
 // Details go to the API, the applicant confirms them, and the published rule decides.
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { getCharity, getPrograms, getRules, send, type Decision, type Program, type PublishedRule } from "@/lib/api";
+import { getCharity, getPrograms, getRules, send, suggestFacts, type Decision, type Program, type PublishedRule } from "@/lib/api";
 import { formatUsd, splitUsd } from "@/lib/format";
 import { BlockIcon, CheckIcon, ClockIcon, InfoIcon } from "@/components/icons";
 import { DecisionAudit } from "@/components/decision-audit";
@@ -14,7 +14,7 @@ import { EvidenceUpload } from "@/components/evidence-upload";
 import { ApplicantNotifySettings } from "@/components/notify-settings";
 import { RuleAudit } from "@/components/rule-audit";
 import { MeIdStatusLine, WalletHelp } from "./me-wallet";
-import { clearPrefill, loadPrefill, programFields, readAnswer, ruleFor, type FactField } from "@/lib/fact-fields";
+import { applySuggestions, clearPrefill, loadPrefill, programFields, readAnswer, ruleFor, type FactField } from "@/lib/fact-fields";
 
 type Step = "describe" | "confirm" | "result";
 
@@ -50,6 +50,14 @@ export default function ApplyPage() {
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [contactErrors, setContactErrors] = useState<{ phone?: string; email?: string }>({});
+  // The message reader: on when this deployment has one; what it found is only ever a suggestion the applicant checks.
+  const [intake, setIntake] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [suggested, setSuggested] = useState<string[]>([]);
+  // "ok" = it read the message (it may have found nothing), "failed" = it could not this time, "" = not asked.
+  const [readState, setReadState] = useState<"" | "ok" | "failed">("");
+  // The last text sent, with its answer, so Back then Continue with the same words does not ask again.
+  const [lastRead, setLastRead] = useState<{ text: string; facts: Record<string, number> | null } | null>(null);
 
   useEffect(() => {
     // ?program=<id> opens that programme (Find help links here); with one programme open, it is that one.
@@ -60,7 +68,10 @@ export default function ApplyPage() {
       setProgram(pick ?? null);
     });
     getRules().then(setRules);
-    getCharity().then((c) => setChainPayouts(c?.chain_payouts === true));
+    getCharity().then((c) => {
+      setChainPayouts(c?.chain_payouts === true);
+      setIntake(c?.intake === true);
+    });
     const carried = loadPrefill();
     if (Object.keys(carried).length) {
       setValues(carried);
@@ -71,15 +82,53 @@ export default function ApplyPage() {
   useEffect(() => setRule(program ? ruleFor(program, rules) : null), [program, rules]);
   const fields: FactField[] = program ? (programFields(program, rule).length ? programFields(program, rule) : RENT_FIELDS) : [];
 
-  function continueToConfirm() {
+  async function continueToConfirm() {
     const next: { phone?: string; email?: string } = {};
     const p = phone.trim();
     const e = email.trim();
     if (p !== "" && !/^\+[1-9][0-9]{6,14}$/.test(p)) next.phone = "Use the international form, like +254700000000.";
     if (e !== "" && (e.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(e))) next.email = "That does not look like an email address.";
     setContactErrors(next);
-    if (!Object.keys(next).length) setStep("confirm");
+    if (Object.keys(next).length) return;
+    const text = story.trim();
+    if (!intake || text === "") {
+      setReadState("");
+      setSuggested([]);
+      return setStep("confirm");
+    }
+    let facts: Record<string, number> | null;
+    if (lastRead && lastRead.text === text) {
+      facts = lastRead.facts;
+    } else {
+      setReading(true);
+      try {
+        // A slow reader must never hold the applicant up: after ten seconds they go on and fill the numbers in themselves.
+        const found = await Promise.race([
+          suggestFacts(text),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 10_000)),
+        ]);
+        facts = found.facts ?? {};
+      } catch {
+        facts = null;
+      }
+      setLastRead({ text, facts });
+      setReading(false);
+    }
+    if (facts === null) {
+      setReadState("failed");
+      setSuggested([]);
+    } else {
+      // What the applicant typed or edited, and anything from Find help, is kept. A number from an earlier reading that they did not touch is read again if the words changed.
+      const applied = applySuggestions(values, facts, fields, lastRead && lastRead.text !== text ? { facts: lastRead.facts, keys: suggested } : undefined);
+      setValues(applied.values);
+      setSuggested(applied.suggested);
+      setReadState("ok");
+    }
+    setStep("confirm");
   }
+
+  // Fields the reader left empty, named for the note on step 2 (a typed or Find help value counts as found).
+  const notFound = fields.filter((f) => !suggested.includes(f.key) && (values[f.key] ?? "").trim() === "");
 
   async function appeal() {
     if (!session) return;
@@ -220,9 +269,13 @@ export default function ApplyPage() {
               <Link href="/settings" className="text-action">Contact settings</Link>.
             </p>
           </div>
-          <button className="btn btn-primary btn-block" onClick={continueToConfirm} disabled={!program}>
-            Continue
+          <button className="btn btn-primary btn-block" onClick={continueToConfirm} disabled={!program || reading} aria-busy={reading}>
+            {reading && <span className="spinner" aria-hidden />}
+            {reading ? "Reading your message" : "Continue"}
           </button>
+          <p className="caption" role="status" aria-live="polite">
+            {reading ? "Reading your message to fill in the numbers. This can take a few seconds." : ""}
+          </p>
           <p className="caption">
             Do not include ID numbers or bank details. Your name and phone stay private and never appear on the public log.
           </p>
@@ -235,18 +288,33 @@ export default function ApplyPage() {
             <h1 className="page-heading">Check your details</h1>
             <p className="support">The rule uses only these facts. Correct anything that is wrong.</p>
           </div>
-          <p className="notice">
+          <p className="notice" role="status" aria-live="polite">
             <InfoIcon />
             <span>
               {prefilled
                 ? "We filled in the answers you gave on Find help. Check each one before you confirm."
-                : "The intake assistant is not connected yet, so please fill these in yourself."}
+                : readState === "failed"
+                  ? "We could not read your message this time. Please fill the numbers in yourself."
+                  : readState === "ok" && suggested.length > 0
+                    ? "We read these from your message. Check every number and correct anything that is wrong: nothing is decided until you confirm."
+                    : readState === "ok"
+                      ? "We could not find any numbers in your message. Please fill these in yourself."
+                      : "Please fill these in yourself."}
+              {readState === "ok" && suggested.length > 0 && notFound.length > 0 && (
+                <>
+                  <br />
+                  We could not find: {notFound.map((f) => f.label).join(", ")}.
+                </>
+              )}
             </span>
           </p>
           <div className="panel stack-16">
             {fields.map((f) => (
               <label key={f.key} className="field">
-                <span className="label">{f.label}</span>
+                <span className="label">
+                  {f.label}
+                  {suggested.includes(f.key) && <span className="caption"> (From your message)</span>}
+                </span>
                 <input
                   className="input"
                   inputMode={f.integer ? "numeric" : "decimal"}

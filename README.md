@@ -51,7 +51,7 @@ The public pages of the live app (taken with `scripts/screenshots.sh`; staff and
 | `crates/attest`, `lib/attest` | Rust to WASM, Go | Verify AWS Nitro Enclave attestation documents (COSE, X.509 chain to the pinned AWS root, PCR policy) in the browser and on the server, against shared cross-language vectors |
 | `enclave/` | Python | Reference Nitro Enclave application and vsock proxy for attested inference (cannot be run without a Nitro instance) |
 | `contracts/` | CosmWasm (Rust) | anchor, delegations, treasury (native coin or an MRC20 token), multisig and the tUSD test stablecoin (`contracts/build.sh`; deployed on the ME Hub testnet, see [Run records](#run-records)) |
-| `agents/` | Python | intake, payout, support (verification and reporting are grant-phase, not built). The payout agent runs on the server as the `payout-agent` service (`agents/Dockerfile`) |
+| `agents/` | Python | intake, payout, support (verification and reporting are grant-phase, not built). The payout agent runs on the server as `payout-agent`, and the message reader behind the Apply page as `intake` ([docs/intake.md](docs/intake.md)); both use `agents/Dockerfile` |
 | `redteam/` | Python | Attack corpus (YAML) and harness |
 | `provenance/` | Python | Model manifests, inference receipts, signing CLI, shared record formats |
 | `web/` | TypeScript / Next.js | Donor, recipient and charity screens, the ledger explorer, the network page and the in-browser verifier |
@@ -83,8 +83,10 @@ The public pages of the live app (taken with `scripts/screenshots.sh`; staff and
   Shared secrets (`INTERNAL_TOKEN`, `STAFF_TOKEN`, `DATABASE_URL`) can come from AWS Secrets Manager with `GLASSBOX_SECRETS_PROVIDER=aws-secretsmanager`
   (rotation without restart), the Python signers and agents follow the same rules (`pip install -e "./provenance[aws]"`), and `infra/terraform/aws` creates
   the AWS side (validated, never applied). An optional API-side ME ID check (`ME_ID_REQUIRED=1`) refuses chain payouts to addresses without an active ME ID.
-- **Agents**: the intake agent uses an OpenAI-compatible model when `MODEL_NAME`/`MODEL_BASE_URL`/`MODEL_DIGEST` are set,
-  otherwise a deterministic rule-based extractor that says so in every receipt. Receipts are `unattested`. No model server is bundled.
+- **Agents**: the intake agent can use an OpenAI-compatible model when `MODEL_NAME`/`MODEL_BASE_URL`/`MODEL_DIGEST` are set, otherwise a deterministic
+  rule-based extractor that says so in every receipt. Receipts are `unattested`. No model server is bundled. The Apply page's message reader (which pre-fills the
+  facts from what an applicant writes, for them to check) runs the rule-based extractor only, so the text never leaves the server, unless `INTAKE_READER=model` is
+  set on purpose: [docs/intake.md](docs/intake.md).
 - **Without Docker**: `DATABASE_URL=postgres://… scripts/with-stack.sh <command>` builds and runs the four services on dev keys,
   seeds, runs your command and tears down (used by CI for the demo and red-team suite).
 - **Tests**: `make test` (Go, Rust, Python, web unit tests). Set `TEST_DATABASE_URL` to a throwaway Postgres to include the API

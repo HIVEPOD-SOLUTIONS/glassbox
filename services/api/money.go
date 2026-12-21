@@ -365,7 +365,7 @@ func (a *App) charity(w http.ResponseWriter, r *http.Request) error {
 	// chain_payouts tells the web app whether this deployment pays recipients on chain, so it only
 	// asks for a wallet address when one can be used.
 	lib.WriteJSON(w, http.StatusOK, map[string]any{"id": a.charityID, "name": name, "root_did": a.charityDID, "rules_did": a.rulesKey.DID, "api_did": a.apiKey.DID,
-		"chain_payouts": lib.EnvOr("CHAIN_PAYOUTS", "") == "1", "simulated": stackStatus(os.Getenv)})
+		"chain_payouts": lib.EnvOr("CHAIN_PAYOUTS", "") == "1", "intake": intakeURL() != "", "simulated": stackStatus(os.Getenv)})
 	return nil
 }
 
